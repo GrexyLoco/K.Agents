@@ -21,15 +21,16 @@
     "tool_logging": {
       "type": "boolean",
       "title": "Werkzeug-Protokoll",
-      "description": "Protokolliert jeden Werkzeugaufruf (Eingabe-Vorschau, Sitzungszusammenfassung) unter ${CLAUDE_PLUGIN_DATA}/logs. Blockaden und Umgehungen der Schutz-Hooks werden unabhaengig davon ohne Befehlstext notiert.",
+      "description": "Protokolliert jeden Werkzeugaufruf unter ${CLAUDE_PLUGIN_DATA}/logs. Das Protokoll enthält Auszüge der Eingaben (Befehle, Pfade, gekürzt auf 200 Zeichen; bekannte Secret-Muster werden geschwärzt) und Sitzungszusammenfassungen. Blockaden und Umgehungen der Schutz-Hooks werden unabhängig davon ohne Befehlstext notiert.",
       "default": false
     },
     "log_retention_days": {
       "type": "number",
       "title": "Aufbewahrung in Tagen",
-      "description": "Protokolle, die aelter sind, werden beim Sitzungsstart geloescht.",
+      "description": "Protokolle, die älter sind, werden beim Sitzungsstart gelöscht (1 bis 365 Tage).",
       "default": 14,
-      "min": 1
+      "min": 1,
+      "max": 365
     }
   }
 }

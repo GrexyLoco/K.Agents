@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 try {
     . (Join-Path $PSScriptRoot 'HookHelpers.ps1')
     if (-not (Get-HookLogDir)) { exit 0 }
-    $null = & (Join-Path $PSScriptRoot '..' 'tools' 'cleanup-logs.ps1') -RetentionDays (Get-LogRetentionDays)
+    $null = & (Join-Path $PSScriptRoot '..' 'tools' 'cleanup-logs.ps1') -RetentionDays (Get-LogRetentionSetting)
 } catch {
     $null = $_
 }

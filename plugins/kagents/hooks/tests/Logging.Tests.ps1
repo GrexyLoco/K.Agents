@@ -323,3 +323,154 @@ Describe 'Aufbewahrung beim Sitzungsstart' {
         $r.ExitCode | Should -Be 0
     }
 }
+
+Describe 'Guard-Blockaden von releaseflow-guardrail und lint-guard' {
+    BeforeEach {
+        $script:Root = New-TempDir
+        $script:Data = New-TempDir
+        $script:Env = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $script:Data }
+    }
+    AfterEach { Remove-Item $script:Root, $script:Data -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'lint-guard notiert Block mit festem Regelnamen, ohne Inhalt und Pfad' {
+        $r = Invoke-HookScript 'crossplatform-lint-guard.ps1' @{ tool_name = 'Write'; session_id = 's7'; tool_input = @{ file_path = 'pfad-geheim.ps1'; content = "$($script:Wh) inhalt-geheim" } } $script:Env
+        ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
+        $l = @(Get-LogLines $script:Data)
+        $l[0].event | Should -Be 'lint_guard_block'
+        $l[0].pattern_name | Should -Be $script:Wh
+        $l[0].session_id | Should -Be 's7'
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') | Get-Content -Raw
+        $raw | Should -Not -Match 'inhalt-geheim'
+        $raw | Should -Not -Match 'pfad-geheim'
+    }
+
+    It 'releaseflow-guardrail notiert Block mit Checknamen, ohne Befehlstext' {
+        $repo = New-TempDir
+        try {
+            Set-Content (Join-Path $repo '.releaseflow') ''
+            git -C $repo init -q -b feature/x 2>$null
+            $r = Invoke-HookScript 'releaseflow-guardrail.ps1' @{ tool_name = 'Bash'; session_id = 's6'; cwd = $repo; tool_input = @{ command = 'gh pr create --base master --title zweig-xyz' } } $script:Env
+            ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
+            $l = @(Get-LogLines $script:Data)
+            $l[0].event | Should -Be 'releaseflow_guardrail_block'
+            $l[0].pattern_name | Should -Match 'gh pr create'
+            $l[0].PSObject.Properties.Name | Should -Not -Contain 'command'
+            (Get-ChildItem (Join-Path $script:Data 'logs') | Get-Content -Raw) | Should -Not -Match 'zweig-xyz'
+        } finally { Remove-Item $repo -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'Aufraeumen bleibt im eigenen Logordner' {
+    BeforeEach {
+        $script:Root = New-TempDir
+        $script:Work = New-TempDir
+    }
+    AfterEach { Remove-Item $script:Root, $script:Work -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'loescht bei relativem CLAUDE_PLUGIN_DATA (<Value>) nichts' -ForEach @(@{ Value = '.' }, @{ Value = 'rel' }, @{ Value = './x' }) {
+        $wl = Join-Path $script:Work 'logs'
+        $null = New-Item -ItemType Directory $wl -Force
+        New-AgedFile (Join-Path $wl 'alt.jsonl') 400
+        $nested = Join-Path $script:Work 'rel' 'logs'
+        $null = New-Item -ItemType Directory $nested -Force
+        New-AgedFile (Join-Path $nested 'alt.jsonl') 400
+        $blockCmd = 'git reset ' + '--hard'
+        Push-Location $script:Work
+        try {
+            Invoke-HookScript 'session_start.ps1' @{ session_id = 's' } @{ CLAUDE_PLUGIN_DATA = $Value } | Out-Null
+            Invoke-HookScript 'destructive-command-guard.ps1' @{ tool_name = 'Bash'; session_id = 's'; tool_input = @{ command = $blockCmd } } @{ CLAUDE_PLUGIN_DATA = $Value } | Out-Null
+        } finally { Pop-Location }
+        Test-Path (Join-Path $wl 'alt.jsonl') | Should -BeTrue
+        Test-Path (Join-Path $nested 'alt.jsonl') | Should -BeTrue
+        @(Get-ChildItem $script:Work -Recurse -File).Count | Should -Be 2
+    }
+
+    It 'folgt keinem Link als logs-Ordner' {
+        $target = Join-Path $script:Work 'ziel'
+        $null = New-Item -ItemType Directory $target
+        New-AgedFile (Join-Path $target 'alt.jsonl') 400
+        $link = Join-Path $script:Root 'logs'
+        $type = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        New-Item -ItemType $type -Path $link -Target $target | Out-Null
+        $r = Invoke-HookScript 'session_start.ps1' @{ session_id = 's' } @{ CLAUDE_PLUGIN_DATA = $script:Root }
+        $r.ExitCode | Should -Be 0
+        Test-Path (Join-Path $target 'alt.jsonl') | Should -BeTrue
+        # Link selbst entfernen, ohne das Ziel anzufassen
+        (Get-Item $link -Force).Delete()
+    }
+}
+
+Describe 'Aufbewahrung ueber dem Maximum' {
+    BeforeEach {
+        $script:Data = New-TempDir
+        $script:LogDir = Join-Path $script:Data 'logs'
+        $null = New-Item -ItemType Directory $script:LogDir
+    }
+    AfterEach { Remove-Item $script:Data -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'kuerzt <Value> auf das Maximum statt auf 14 zurueckzufallen' -ForEach @(@{ Value = '1000' }, @{ Value = '99999999999' }) {
+        New-AgedFile (Join-Path $script:LogDir '2020-03-01.jsonl') 100
+        New-AgedFile (Join-Path $script:LogDir '2020-03-02.jsonl') 400
+        Invoke-HookScript 'session_start.ps1' @{ session_id = 's' } @{ CLAUDE_PLUGIN_DATA = $script:Data; CLAUDE_PLUGIN_OPTION_LOG_RETENTION_DAYS = $Value } | Out-Null
+        Test-Path (Join-Path $script:LogDir '2020-03-01.jsonl') | Should -BeTrue
+        Test-Path (Join-Path $script:LogDir '2020-03-02.jsonl') | Should -BeFalse
+    }
+    It 'Manifest nutzt dasselbe Maximum' {
+        $m = Get-Content (Join-Path $script:PluginDir '.claude-plugin' 'plugin.json') -Raw | ConvertFrom-Json
+        $m.userConfig.log_retention_days.max | Should -Be 365
+    }
+}
+
+Describe 'Schwaerzung von Geheimnissen im Werkzeug-Protokoll' {
+    BeforeEach {
+        $script:Root = New-TempDir
+        $script:Data = New-TempDir
+        $script:Env = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $script:Data; CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = 'true' }
+    }
+    AfterEach { Remove-Item $script:Root, $script:Data -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'pre protokolliert kein Geheimnis im Klartext' {
+        Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = "echo $($script:Secret)" } } $script:Env | Out-Null
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') -Filter '*.jsonl' | Get-Content -Raw
+        $raw | Should -Not -Match 'BBBB'
+        $raw | Should -Match 'REDACTED'
+    }
+    It 'schwaerzt vor dem Kuerzen (Geheimnis ueber der 200-Zeichen-Grenze)' {
+        $cmd = ('x' * 170) + " $($script:Secret)"
+        Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = $cmd } } $script:Env | Out-Null
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') -Filter '*.jsonl' | Get-Content -Raw
+        $raw | Should -Not -Match 'ghp_'
+        $raw | Should -Not -Match 'BBBB'
+    }
+    It 'post schwaerzt den Fehlertext' {
+        Invoke-HookScript 'post_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'x' }; tool_response = @{ is_error = $true; error = "auth failed $($script:Secret)" } } $script:Env | Out-Null
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') -Filter '*.jsonl' | Get-Content -Raw
+        $raw | Should -Not -Match 'BBBB'
+        $raw | Should -Match 'auth failed'
+    }
+    It 'Manifest-Beschreibung weist auf Eingabe-Auszuege hin' {
+        $m = Get-Content (Join-Path $script:PluginDir '.claude-plugin' 'plugin.json') -Raw | ConvertFrom-Json
+        $m.userConfig.tool_logging.description | Should -Match 'Auszüge|Auszuege'
+    }
+}
+
+Describe 'Schreibkonflikte' {
+    It 'wiederholt kurz, damit ein Ereignis bei kurzer Sperre nicht verloren geht' {
+        $dir = New-TempDir
+        try {
+            $script = @'
+param([string]$Helpers, [string]$File)
+. $Helpers
+$fs = [System.IO.File]::Open($File, 'OpenOrCreate', 'Write', 'None')
+$null = Start-ThreadJob -ScriptBlock { param($s) Start-Sleep -Milliseconds 40; $s.Dispose() } -ArgumentList $fs
+Write-HookLogEntry -LogFile $File -Entry ([ordered]@{ event = 'konflikt' })
+'@
+            $sp = Join-Path $dir 'lock.ps1'
+            Set-Content $sp $script
+            $f = Join-Path $dir 'x.jsonl'
+            pwsh -NoProfile -NonInteractive -File $sp (Join-Path $script:HooksDir 'HookHelpers.ps1') $f 2>$null | Out-Null
+            Start-Sleep -Milliseconds 100
+            (Get-Content $f -Raw) | Should -Match 'konflikt'
+        } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}

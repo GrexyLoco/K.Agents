@@ -21,7 +21,7 @@
     # Loescht Log-Dateien, die aelter als 3 Tage sind
 #>
 param(
-    [ValidateRange(1, 36500)]
+    [ValidateRange(1, 365)]
     [int]$RetentionDays = 14
 )
 

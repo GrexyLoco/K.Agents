@@ -3,6 +3,9 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
+    $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
+    $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
+    $script:PrevToolLogging = $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING
     $script:PluginRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     $env:CLAUDE_PLUGIN_ROOT = $script:PluginRoot
     $script:PluginData = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
@@ -29,7 +32,9 @@ BeforeAll {
 
 AfterAll {
     Remove-Item $script:PluginRoot, $script:PluginData -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:CLAUDE_PLUGIN_DATA, Env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING -ErrorAction SilentlyContinue
+    $env:CLAUDE_PLUGIN_ROOT = $script:PrevPluginRoot
+    $env:CLAUDE_PLUGIN_DATA = $script:PrevPluginData
+    $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = $script:PrevToolLogging
 }
 
 Describe 'post_tool_call' {

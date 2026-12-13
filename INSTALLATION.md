@@ -253,6 +253,8 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 **Log-Format:** JSONL (ein JSON-Objekt pro Zeile), eine Datei pro Tag.
 **Log-Pfad:** `${CLAUDE_PLUGIN_DATA}/logs/` (überlebt Plugin-Updates; ohne `CLAUDE_PLUGIN_DATA` wird nichts protokolliert). Das Protokoll jedes Werkzeugaufrufs ist per Plugin-Einstellung `tool_logging` zuschaltbar (Standard: aus); Blockaden und Umgehungen werden immer ohne Befehlstext notiert. Aufbewahrung: `log_retention_days` (Standard 14 Tage), Aufräumen beim Sitzungsstart.
 
+**Hinweis:** Hooks, die über `Install-Hooks.ps1` registriert werden, bekommen kein `CLAUDE_PLUGIN_DATA` und protokollieren daher nichts (auch keine Blockaden). Das Protokoll gibt es nur bei Installation als Plugin.
+
 Die Hooks sind in `plugins/kagents/hooks/hooks.json` (Claude Code Format) definiert. Die Datei verwendet `${CLAUDE_PLUGIN_ROOT}` Token-Syntax und OS-spezifische Command-Overrides.
 
 **VS Code:** Hooks werden automatisch beim Plugin-Start aktiviert — keine manuelle Konfiguration nötig.

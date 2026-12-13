@@ -53,21 +53,12 @@ $hookData = Read-HookStdin
 
 # --- Break-Glass: KAGENTS_SECRET_BYPASS=1 (VOR allem anderen) ---
 if ($env:KAGENTS_SECRET_BYPASS -eq '1') {
-    Write-GuardEvent -Event 'secret_scanner_bypass' -HookData $hookData
+    Write-GuardEvent -EventName 'secret_scanner_bypass' -HookData $hookData
     exit 0
 }
 
 # --- Secret-Patterns ---
-$patterns = [ordered]@{
-    'GitHub PAT'              = 'ghp_[A-Za-z0-9]{36}'
-    'GitHub Fine-grained PAT' = 'github_pat_[A-Za-z0-9_]{82}'
-    'AWS Access Key'          = 'AKIA[A-Z0-9]{16}'
-    'AWS Secret Key'          = '(?i)aws.{0,20}[''"][0-9a-zA-Z/+]{40}[''"]'
-    'OpenAI Key'              = 'sk-[A-Za-z0-9]{48}'
-    'Azure Connection String' = '(?i)(AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}'
-    'Private Key'             = '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
-    'JWT'                     = 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}'
-}
+$patterns = Get-SecretPatternMap
 
 # --- tool_input als JSON-String serialisieren (scannt alle Felder) ---
 $inputJson = $hookData['tool_input'] | ConvertTo-Json -Compress -Depth 10
@@ -77,7 +68,7 @@ foreach ($entry in $patterns.GetEnumerator()) {
     $patternName = $entry.Key
     $regex       = $entry.Value
     if ($inputJson -match $regex) {
-        Write-GuardEvent -Event 'secret_scanner_block' -HookData $hookData -PatternName $patternName
+        Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName $patternName
         Write-Output (ConvertTo-Json ([ordered]@{
             decision = 'block'
             reason   = "Secret Scanner: Pattern '$patternName' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
@@ -89,7 +80,7 @@ foreach ($entry in $patterns.GetEnumerator()) {
 # --- Generic Hex Token: nur bei Bash-Tool-Aufrufen ---
 if ($hookData['tool_name'] -eq 'Bash') {
     if ($inputJson -match '[a-fA-F0-9]{40,}') {
-        Write-GuardEvent -Event 'secret_scanner_block' -HookData $hookData -PatternName 'Generic Hex Token'
+        Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName 'Generic Hex Token'
         Write-Output (ConvertTo-Json ([ordered]@{
             decision = 'block'
             reason   = "Secret Scanner: Pattern 'Generic Hex Token' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"

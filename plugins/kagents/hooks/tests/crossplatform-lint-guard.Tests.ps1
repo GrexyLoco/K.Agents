@@ -3,6 +3,8 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
+    $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
+    $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
     $script:GuardPath = Join-Path $PSScriptRoot '..' 'crossplatform-lint-guard.ps1'
@@ -19,6 +21,12 @@ BeforeAll {
         } | ConvertTo-Json -Compress -Depth 10 |
             pwsh -NoProfile -NonInteractive -File $script:GuardPath 2>$null
     }
+}
+
+AfterAll {
+    Remove-Item $env:CLAUDE_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_DATA -Recurse -Force -ErrorAction SilentlyContinue
+    $env:CLAUDE_PLUGIN_ROOT = $script:PrevPluginRoot
+    $env:CLAUDE_PLUGIN_DATA = $script:PrevPluginData
 }
 
 Describe 'crossplatform-lint-guard' {

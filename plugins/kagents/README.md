@@ -192,36 +192,49 @@ Format: **JSONL** — eine JSON-Zeile pro Event, ein File pro Tag.
 
 ### 1.9.2 Events
 
+Immer notiert (ohne Befehlstext, Dateipfad oder Inhalt; nur `timestamp`, `session_id`, `event`, `tool_name`, optional `pattern_name`):
+
 | Event | Trigger |
 |-------|---------|
-| `agent_start` | Agent beginnt Aufgabe (pre_tool_call) |
-| `agent_handoff` | Delegation an anderen Agenten |
-| `agent_complete` | Agent fertig |
-| `error` | Fehler aufgetreten |
-| `fallback` | CLI-Wechsel wegen Rate Limit |
+| `destructive_guard_block` / `destructive_guard_bypass` | destructive-command-guard blockiert (Mustername) / Bypass genutzt |
+| `secret_scanner_block` / `secret_scanner_bypass` | secret-scanner blockiert (Mustername) / Bypass genutzt |
+| `releaseflow_guardrail_block` / `releaseflow_guardrail_bypass` | releaseflow-guardrail blockiert (Check-Name) / Bypass genutzt |
+| `lint_guard_block` / `lint_guard_bypass` | crossplatform-lint-guard blockiert (Regelname) / Bypass genutzt |
+
+Nur mit `tool_logging` = `true` (enthält Auszüge der Eingaben, gekürzt auf 200 Zeichen, bekannte Secret-Muster geschwärzt):
+
+| Event | Trigger |
+|-------|---------|
+| `pre_tool_use` | vor jedem Werkzeugaufruf (Bash, Write, Edit, NotebookEdit) |
+| `post_tool_use` / `post_tool_use_failure` | nach dem Aufruf, Erfolg bzw. Fehler |
+| `session_summary` | beim Wechsel der Sitzung, Zusammenfassung der vorigen |
 
 ### 1.9.3 Log analysieren
 
-```powershell
-# Alle Fehler von heute
-Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' "$(Get-Date -Format 'yyyy-MM-dd').jsonl") |
-    ConvertFrom-Json |
-    Where-Object { $_.event -eq 'error' }
+`CLAUDE_PLUGIN_DATA` ist nur in den Hook-Prozessen gesetzt, nicht in der eigenen Shell. Vorher selbst setzen, z. B. auf den dokumentierten Ort `~/.claude/plugins/data/<plugin-id>/`:
 
-# Haeufigkeit pro Agent
+```powershell
+$env:CLAUDE_PLUGIN_DATA = Join-Path $HOME '.claude' 'plugins' 'data' '<plugin-id>'
+
+# Alle Blockaden
 Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' '*.jsonl') |
     ConvertFrom-Json |
-    Group-Object agent |
+    Where-Object { $_.event -like '*_block' }
+
+# Haeufigkeit pro Muster
+Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' '*.jsonl') |
+    ConvertFrom-Json |
+    Group-Object pattern_name |
     Sort-Object Count -Descending
 ```
 
 ### 1.9.4 Log-Rotation
 
+Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14, höchstens 365) gelöscht. Manuell (mit gesetztem `CLAUDE_PLUGIN_DATA`, siehe oben):
+
 ```powershell
-# Aufbewahrung: beim Sitzungsstart werden *.jsonl älter als log_retention_days (Standard 14) gelöscht; manuell:
 & (Join-Path $env:CLAUDE_PLUGIN_ROOT 'tools' 'cleanup-logs.ps1') -RetentionDays 14
 ```
-
 ## 1.10 ReleaseFlow-Guardrail
 
 K.Agents schuetzt den [K.Actions.ReleaseFlow](https://github.com/GrexyLoco/K.Actions.ReleaseFlow)-Prozess

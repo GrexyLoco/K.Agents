@@ -61,7 +61,7 @@ if ($isError) {
         session_id     = $hookData['session_id']
         event          = 'post_tool_use_failure'
         tool_name      = $hookData['tool_name']
-        error          = $errorMsg
+        error          = (Hide-SecretText -Text $errorMsg)
         is_interrupt   = $isInterrupt
         agent_type     = $hookData['agent_type']
     })
