@@ -903,7 +903,7 @@ function Get-HexRule {
         Jedes Teilmuster prueft nur die Umgebung an der Stelle, an der die Hexfolge beginnt. Alle Wiederholungen
         sind begrenzt, damit die Laufzeit linear bleibt.
     .OUTPUTS
-        Hashtable mit Deny und Allow, je Name -> Muster.
+        Hashtable mit Deny und Allow, je Name -> Muster, und Keyword (Muster der Schluesselwoerter).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -922,6 +922,8 @@ function Get-HexRule {
     $open = '[\\"''`$@(\[{<+\s]{0,40}'
     $quotedOpen = '[\\$@(\[{]{0,5}["''][\\"'']{0,5}'
     $scheme = '(?:[\w-]{1,20}\s{1,8}[\\"''`]{0,3})?'
+    $separator = '(?:[\\"''`]{1,3}\s{0,3},|[\\"''`]{0,3}\s)' + $open
+    $marker = '(?:sha(?:-?(?:1|256))?|commit|rev|ref|head|digest|checksum|hash|(?<![a-z])base)'
     $checksumTool = '(?:sha(?:1|256)?sum|Get-FileHash)'
 
     $deny = [ordered]@{
@@ -930,12 +932,12 @@ function Get-HexRule {
         # "token": x, TOKEN: "x", token:x. Fliesstext wie 'Reverts auth: <sha>' ist keine Zuweisung
         'Name und Wert'   = "(?<=(?<!--force-with-lease=\S{0,100})$keyword[\w.-]{0,60}" +
             "(?:[\\]{0,3}[""'][ \t]{0,20}:$open|[ \t]{0,20}:\s{0,40}$quotedOpen|:))"
-        # api_key: x am Zeilenanfang (YAML), nur Namen mit Unterstrich
-        'YAML'            = "(?<=(?:^|[\r\n])[ \t-]{0,40}(?=[\w.-]{0,60}_)$secretName[ \t]{0,20}:\s{0,40})"
+        # api_key: x am Zeilenanfang oder hinter einem Anfuehrungszeichen, auch `x`. Nur Namen mit Unterstrich
+        'Beschriftung'    = "(?<=(?:^|[\r\n""'])[ \t-]{0,40}(?=[\w.-]{0,60}_)$secretName[ \t]{0,20}:\s{0,40}[\\``]{0,3})"
         # <token>x</token>
         'Element'         = "(?<=<$secretName>\s{0,10})"
         # --token x, -Token x, '--token', 'x'
-        'Option'          = "(?<=(?<![\w./\\-])--?$secretName(?:[\\""'``]{1,3}\s{0,3},|[\\""'``]{0,3}\s)$open)"
+        'Option'          = "(?<=(?<![\w./\\-])--?$secretName$separator)"
         # Authorization: token x, Bearer x, -H "X-Api-Key: x", http.extraHeader="X-Api-Key: x"
         'Kopfzeile'       = "(?<=authorization[\\""'\s]{0,6}[:=,]$open$scheme|(?<![\w-])bearer\s{1,8}$open|" +
             "(?:(?:\s-H|--header|extraheader)[\\""'\s=]{0,6}|(?<![\w-])(?=x-))$secretName\s{0,5}:\s{0,8}$scheme)"
@@ -949,11 +951,19 @@ function Get-HexRule {
 
     # Hinter <sha>.. oder <sha>... gilt der Bezug der ersten Folge
     $range = "(?:$hex{40}\.{2,3})?"
+    $compare = '(?:==?|!=|-[ic]?(?:eq|ne))'
+    $gitBody = 'git\s(?![^()]{0,200}\b(?:config|credential)\b)[^;|&()\r\n]{1,200}\)'
+    $gitCall = "\($gitBody"
     $allow = [ordered]@{
         # Regel 2: sha=x, "sha": "x", BASE_SHA=x, rev: x, ?ref=x, sha256:x, sha-256 x. Nicht passwordhash=, TOKEN_SHA=
         'Kennung'         = "(?<=(?<![\w.-])(?![\w.-]{0,60}?$keyword)[\w.-]{0,60}" +
-            "(?:sha(?:-?(?:1|256))?|commit|rev|ref|head|digest|checksum|hash|(?<![a-z])base)$close(?:$equals|:)$open$range|" +
+            "$marker$close(?:$equals|:)$open$range|" +
             "(?<![\w.-])sha-?(?:1|256)\s{1,10})"
+        # Regel 2 als Option mit Leerraum: --base x, --head-sha x, -CommitSha 'x', --from x. Nicht --token-sha x
+        'Option'          = "(?<=(?<![\w./\\-])--?(?![\w.-]{0,60}?$keyword)(?:[\w.-]{0,60}$marker|from|to)$separator$range)"
+        # "$(git rev-parse HEAD)" = x, (git rev-parse HEAD) -eq 'x' und umgekehrt. Nicht git config und git credential
+        'Git-Vergleich'   = "(?<=$gitCall(?:\.Trim\(\))?[\\""'\]\s]{0,6}$compare[\\""'\s]{1,6})|" +
+            "(?=$hex{40,64}[\\""'\]\s]{1,6}$compare[\s""'`$(]{1,6}(?<=\()$gitBody)"
         # Regel 3: owner/repo@<40>, /commit/<40>, /compare/main...<40>, raw.githubusercontent.com/owner/repo/<40>
         'Pfad'            = "(?<=(?<![\w.-])[\w.-]{1,60}/[\w./-]{1,100}@)(?=$hex{40}(?!$hex))|" +
             "(?<=/(?:commits?|tree|blob|archive|raw)/|/compare/(?:[\w.%/-]{1,100}\.{2,3})?|raw\.githubusercontent\.com/[\w.-]{1,60}/[\w.-]{1,100}/)"
@@ -965,7 +975,7 @@ function Get-HexRule {
         # Regel 4: Zeile einer Pruefsummendatei, '<64>  name' oder '<64> *name'
         'Pruefsummenzeile' = "(?<=^|[\r\n""'])(?=$hex{64}(?:  | \*)[\w./])"
     }
-    @{ Deny = $deny; Allow = $allow }
+    @{ Deny = $deny; Allow = $allow; Keyword = $keyword }
 }
 
 function Get-HexPattern {

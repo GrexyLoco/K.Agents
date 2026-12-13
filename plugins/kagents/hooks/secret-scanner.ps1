@@ -34,10 +34,13 @@ $ErrorActionPreference = 'Stop'
 
       1. in einem Befehl git oder gh, auch in Nachrichten und Heredocs
          (nicht git config, git credential, gh secret, variable, auth, ssh-key, gpg-key, codespace)
-      2. hinter einer Kennung: sha=, "sha": , rev: , commit: , ref=, digest=, checksum=, BASE_SHA=, sha256:
-         (nicht, wenn der Name ein Schluesselwort enthaelt, z. B. passwordhash=)
+         und als Wert einer Variable, die git als Argument bekommt: OLD=<sha>; git diff $OLD
+      2. hinter einer Kennung: sha=, "sha": , rev: , commit: , ref=, digest=, checksum=, BASE_SHA=, sha256:,
+         auch als Option: --base <sha>, --head-sha <sha>, -CommitSha <sha>, --from <sha>, --to <sha>
+         (nicht, wenn der Name ein Schluesselwort enthaelt, z. B. passwordhash= oder --token-sha)
       3. in Pfaden und Festlegungen: owner/repo@<sha>, /commit/<sha>, /compare/<sha>...<sha>, image@sha256:<digest>
-      4. als Argument von sha256sum, shasum oder Get-FileHash und in Zeilen der Form '<sha256>  datei'
+      4. als Argument von sha256sum, shasum oder Get-FileHash, in Zeilen der Form '<sha256>  datei' und im
+         Vergleich mit deren Ergebnis oder dem von git: "$(git rev-parse HEAD)" = "<sha>"
 
     Eine Zuweisung, Option, Kopfzeile oder Anmeldung direkt davor blockiert immer, auch in git und gh:
     token=<hex>, TOKEN: "<hex>", --token <hex>, Authorization: Bearer <hex>, https://user:<hex>@host.

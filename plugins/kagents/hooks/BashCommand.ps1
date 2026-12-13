@@ -806,9 +806,29 @@ function Test-RevisionCommand {
         if ($Arguments[$i].StartsWith('-')) { continue }
         if ($Arguments[$i] -in $denied -or $Arguments[$i] -notmatch '^[\w-]+$') { return $false }
         # gh api repos/o/r/actions/secrets/X ist dasselbe wie gh secret
-        return -not ($tool -eq 'gh' -and $Arguments[$i] -eq 'api' -and ($Arguments -match '/(?:secrets|variables)(?:/|$)'))
+        return -not ($tool -eq 'gh' -and $Arguments[$i] -eq 'api' -and ($Arguments -match '/(?:secrets|variables)(?:[/?#]|$)'))
     }
     $false
+}
+
+function Get-RevisionVariableName {
+    <#
+    .SYNOPSIS
+        Liefert die Variablen, deren Wert als Commit-Nummer gilt: git bekommt sie als Argument, der Name enthaelt kein
+        Schluesselwort, und kein Argument setzt sie in eine Adresse oder Kopfzeile ein (https://$X@host).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments)
+
+    $keyword = (Get-HexRule).Keyword
+    $used = [System.Collections.Generic.HashSet[string]]::new()
+    $refused = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($argument in $Arguments) {
+        $isAddress = $argument -match '://|header'
+        foreach ($match in [regex]::Matches($argument, '\$\{?(\w+)')) { $null = if ($isAddress) { $refused.Add($match.Groups[1].Value) } else { $used.Add($match.Groups[1].Value) } }
+    }
+    foreach ($name in $used) { if (-not $refused.Contains($name) -and $name -notmatch $keyword) { $name } }
 }
 
 function Get-RevisionCommandRange {
@@ -819,6 +839,8 @@ function Get-RevisionCommandRange {
     .DESCRIPTION
         Dazu zaehlen Nachrichten und Heredocs, auch als "$(cat <<'EOF' ...)". Ein anderer Befehl in $(...) gehoert
         nicht dazu, ebenso wenig Zuweisungen davor, Umleitungsziele und Kommentare.
+        Zusaetzlich: der Wert einer einfachen Zuweisung oder Schleifenliste, wenn git die Variable bekommt
+        (OLD=<sha>; git diff $OLD). Der Wert muss allein aus der Commit-Nummer oder einem Bereich bestehen.
     .OUTPUTS
         PSCustomObject mit Start und End, ueberschneidungsfrei.
     #>
@@ -826,6 +848,8 @@ function Get-RevisionCommandRange {
     [OutputType([pscustomobject])]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell)
 
+    $revision = '^[a-fA-F0-9]{40,64}(?:\.{2,3}[a-fA-F0-9]{40,64})?$'
+    $gitArguments = [System.Collections.Generic.List[string]]::new()
     if ($PowerShell) {
         # Sehr viele Klammern: Schutz vor Stapelueberlauf im Parser
         if (($Command -replace '[^({\[]', '').Length -gt 2000) { throw [System.FormatException]::new('Zu viele Klammern') }
@@ -835,7 +859,9 @@ function Get-RevisionCommandRange {
         foreach ($call in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
             $values = [string[]]@(foreach ($el in $call.CommandElements) { if ($el.PSObject.Properties['Value']) { "$($el.Value)" } else { $el.Extent.Text } })
             if (-not (Test-RevisionCommand -Name "$($call.GetCommandName())" -Arguments @($values | Select-Object -Skip 1))) { continue }
+            $isGit = $call.GetCommandName() -match '(?:^|[\\/])git(?:\.exe)?$'
             foreach ($el in ($call.CommandElements | Select-Object -Skip 1)) {
+                if ($isGit) { $gitArguments.Add($el.Extent.Text) }
                 $inner = [System.Collections.Generic.List[int[]]]::new()
                 $last = -1
                 foreach ($nested in $el.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
@@ -844,6 +870,18 @@ function Get-RevisionCommandRange {
                     $inner.Add(@($nested.Extent.StartOffset, $last))
                 }
                 Get-RemainingRange -Start $el.Extent.StartOffset -End $el.Extent.EndOffset -Without $inner
+            }
+        }
+        $names = @(Get-RevisionVariableName -Arguments $gitArguments)
+        if ($names.Count -eq 0) { return }
+        foreach ($node in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -or $n -is [System.Management.Automation.Language.ForEachStatementAst] }, $true)) {
+            $isLoop = $node -is [System.Management.Automation.Language.ForEachStatementAst]
+            $variable = if ($isLoop) { $node.Variable } else { $node.Left -as [System.Management.Automation.Language.VariableExpressionAst] }
+            if (-not $variable -or $variable.VariablePath.UserPath -notin $names) { continue }
+            $source = if ($isLoop) { $node.Condition } else { $node.Right }
+            if ($source.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -or $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) { continue }
+            foreach ($text in $source.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)) {
+                if ($text.Value -match $revision) { [pscustomobject]@{ Start = $text.Extent.StartOffset; End = $text.Extent.EndOffset } }
             }
         }
         return
@@ -867,8 +905,25 @@ function Get-RevisionCommandRange {
             if ($part.Name -cnotin 'cat', 'echo', 'printf' -or $segment.PipeTo -or -not $owner) { continue }
             if (-not $belongs.ContainsKey($owner) -or $part.First -lt $belongs[$owner]) { continue }
         }
-        for ($i = $part.Index; $i -lt $part.Words.Count; $i++) { Get-RemainingRange -Start $part.Words[$i].Start -End $part.Words[$i].End -Without $part.Words[$i].Subs }
+        $isGit = $part.Name -match '(?:^|[\\/])git(?:\.exe)?$'
+        for ($i = $part.Index; $i -lt $part.Words.Count; $i++) {
+            if ($isGit) { $gitArguments.Add($part.Words[$i].Value) }
+            Get-RemainingRange -Start $part.Words[$i].Start -End $part.Words[$i].End -Without $part.Words[$i].Subs
+        }
         foreach ($doc in $segment.Heredocs) { Get-RemainingRange -Start $doc.Start -End $doc.End -Without $doc.Subs }
+    }
+    $names = @(Get-RevisionVariableName -Arguments $gitArguments)
+    if ($names.Count -eq 0) { return }
+    foreach ($part in $parts) {
+        $words = $part.Words
+        if ($part.Index -lt 0) {
+            # Nur Zuweisungen: OLD=<sha> NEW=<sha>
+            foreach ($word in $words) {
+                if ($word.Value -match '^(\w+)=(.*)$' -and $Matches[1] -cin $names -and $Matches[2] -match $revision) { [pscustomobject]@{ Start = $word.Start; End = $word.End } }
+            }
+        } elseif ($part.Name -ceq 'for' -and $words.Count -gt $part.Index + 3 -and $words[$part.Index + 1].Value -cin $names -and $words[$part.Index + 2].Value -ceq 'in') {
+            foreach ($word in ($words | Select-Object -Skip ($part.Index + 3))) { if ($word.Value -match $revision) { [pscustomobject]@{ Start = $word.Start; End = $word.End } } }
+        }
     }
 }
 
