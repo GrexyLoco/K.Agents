@@ -16,12 +16,15 @@ $train = & "${env:CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Get-ReleaseTrain.ps1"
 
 ## 1.2 Schritt 2: Entscheidung
 
-| `PushAllowed` | `Phase` | Aktion |
-|---------------|---------|--------|
-| `YES` | Alpha | `git push -u origin <branch>` — PR geht nach `dev/vX.Y.Z` |
-| `YES` | Beta | `git push -u origin <branch>` — nur `fix/*`, PR geht nach `release/vX.Y.Z` |
-| `NO` | Freeze | Warten — nur Bugfixes via `fix/*` erlaubt |
-| `NO` | Stable/None | Neuen Train starten via `plan-release.yml` |
+Zuerst `TrainState` lesen (`Active`, `None`, `Unknown`); `PushAllowed` und `Phase` folgen diesem Feld.
+
+| `TrainState` | `PushAllowed` | `Phase` | Aktion |
+|--------------|---------------|---------|--------|
+| `Unknown` | `UNKNOWN` | Unknown | GitHub war nicht erreichbar (Netz, Anmeldung, API). Nicht blind pushen: kurz warten, Abfrage wiederholen, ggf. `gh auth status` prüfen |
+| `None` | `NO` | Stable/None | Kein Train (auch bei verwaistem Alpha-Tag): neuen Train starten via `plan-release.yml` |
+| `Active` | `YES` | Alpha | `git push -u origin <branch>` — PR geht nach `dev/vX.Y.Z` |
+| `Active` | `YES` | Beta | `git push -u origin <branch>` — nur `fix/*`, PR geht nach `release/vX.Y.Z` |
+| `Active` | `NO` | Freeze | Warten — nur Bugfixes via `fix/*` erlaubt |
 
 ## 1.3 Schritt 3: Push ausführen
 

@@ -65,8 +65,14 @@ Describe 'Invoke-GetReleaseTrain' {
                     return '[{"tagName":"v1.18.1","isDraft":false,"isPrerelease":false}]'
                 }
 
+                # Draft-Release (Intent) des Trains: Pflicht fuer einen aktiven Train (#285)
+                if ($joined -match 'api .*/releases') {
+                    $script:LASTEXITCODE = 0
+                    return '[{"tag_name":"v1.19.0","draft":true,"prerelease":false}]'
+                }
+
                 # offene Milestones: v1.19.0 ist offen
-                if ($joined -match 'milestones\?state=open') {
+                if ($joined -match 'milestones.*state=open') {
                     $script:LASTEXITCODE = 0
                     return '[{"title":"v1.19.0","html_url":"https://github.com/Owner/Repo/milestone/17","number":17}]'
                 }
@@ -147,8 +153,14 @@ Describe 'Invoke-GetReleaseTrain' {
                     return '[{"tagName":"v1.19.0-freeze","isDraft":false,"isPrerelease":true},{"tagName":"v1.19.0-beta1","isDraft":false,"isPrerelease":true}]'
                 }
 
+                # Draft-Release (Intent) des Trains: Pflicht fuer einen aktiven Train (#285)
+                if ($joined -match 'api .*/releases') {
+                    $script:LASTEXITCODE = 0
+                    return '[{"tag_name":"v1.19.0","draft":true,"prerelease":false}]'
+                }
+
                 # offene Milestones: v1.19.0 ist offen
-                if ($joined -match 'milestones\?state=open') {
+                if ($joined -match 'milestones.*state=open') {
                     $script:LASTEXITCODE = 0
                     return '[{"title":"v1.19.0","html_url":"https://github.com/Owner/Repo/milestone/17","number":17}]'
                 }
@@ -217,7 +229,7 @@ Describe 'Invoke-GetReleaseTrain' {
                 }
 
                 # offene Milestones: keine
-                if ($joined -match 'milestones\?state=open') {
+                if ($joined -match 'milestones.*state=open') {
                     $script:LASTEXITCODE = 0
                     return '[]'
                 }
@@ -274,7 +286,7 @@ Describe 'Invoke-GetReleaseTrain' {
                 }
 
                 # offene Milestones: v1.19.0 ist offen (stale/abgebrochen)
-                if ($joined -match 'milestones\?state=open') {
+                if ($joined -match 'milestones.*state=open') {
                     $script:LASTEXITCODE = 0
                     return '[{"title":"v1.19.0","html_url":"https://github.com/Owner/Repo/milestone/17","number":17}]'
                 }
@@ -309,6 +321,12 @@ Describe 'Invoke-GetReleaseTrain' {
                     return '[]'
                 }
 
+                # Schreibrecht des Nutzers (kein Draft sichtbar: wird dann abgefragt)
+                if ($joined -match '^api repos/Owner/Repo( --jq .*)?$') {
+                    $script:LASTEXITCODE = 0
+                    return 'true'
+                }
+
                 # Fallback
                 $script:LASTEXITCODE = 0
                 return '[]'
@@ -329,5 +347,115 @@ Describe 'Invoke-GetReleaseTrain' {
             $result = Invoke-GetReleaseTrain -Repo 'Owner/Repo'
             $result.Version | Should -Be '1.18.1'
         }
+    }
+}
+
+Describe 'Get-ActiveReleaseTrain (#285)' {
+
+    BeforeAll {
+        # Szenariogesteuerte gh-Attrappe: $script:Fake mit Milestones, Drafts, Branches, Schreibrecht, Fehlerart
+        $script:Fake = $null
+        $script:GhCalls = [System.Collections.Generic.List[string]]::new()
+        Mock gh {
+            $joined = $args -join ' '
+            $script:GhCalls.Add($joined)
+            $f = $script:Fake
+            if ($joined -match 'api .*/milestones') {
+                if ($f.Fail -eq 'milestones') { $script:LASTEXITCODE = 1; return 'gh: HTTP 500' }
+                $script:LASTEXITCODE = 0
+                return (ConvertTo-Json -InputObject @($f.Milestones) -Compress)
+            }
+            if ($joined -match 'api .*/releases') {
+                $script:LASTEXITCODE = 0
+                return (ConvertTo-Json -InputObject @($f.Drafts | ForEach-Object { @{ tag_name = $_; draft = $true } }) -Compress)
+            }
+            if ($joined -match 'api .*/branches/(.+)$') {
+                $name = $Matches[1]
+                if ($f.BranchError -eq $name) { $script:LASTEXITCODE = 1; return 'gh: Bad Gateway (HTTP 502)' }
+                if ($f.Branches -contains $name) { $script:LASTEXITCODE = 0; return '{"name":"x"}' }
+                $script:LASTEXITCODE = 1
+                return 'gh: Not Found (HTTP 404)'
+            }
+            if ($joined -match 'jq .permissions\.push') { $script:LASTEXITCODE = 0; return "$($f.Push)".ToLowerInvariant() }
+            $script:LASTEXITCODE = 1
+            return 'unerwartet'
+        }
+        function script:New-Fake($Milestones, $Drafts, $Branches, [bool]$Push = $true, $Fail = '', $BranchError = '') {
+            $script:GhCalls.Clear()
+            $script:Fake = @{
+                Milestones  = @($Milestones | ForEach-Object { @{ title = $_; html_url = "https://example.test/$_" } })
+                Drafts      = @($Drafts)
+                Branches    = @($Branches)
+                Push        = $Push
+                Fail        = $Fail
+                BranchError = $BranchError
+            }
+        }
+    }
+
+    It 'meldet bei mehreren Kandidaten die hoechste vollstaendige Version (v1.10.0 vor v1.9.0)' {
+        New-Fake @('v1.9.0', 'v1.10.0') @('v1.9.0', 'v1.10.0') @('dev/v1.9.0', 'release/v1.9.0', 'dev/v1.10.0', 'release/v1.10.0')
+        $r = Get-ActiveReleaseTrain -Repo 'Owner/Repo'
+        $r.State | Should -Be 'Active'
+        $r.Version | Should -Be '1.10.0'
+        $r.DevBranch | Should -Be 'dev/v1.10.0'
+        $r.ReleaseBranch | Should -Be 'release/v1.10.0'
+        $r.DraftVisible | Should -BeTrue
+    }
+
+    It 'faellt auf die naechste Version zurueck, wenn der hoechste Kandidat keine Branches hat' {
+        New-Fake @('v1.9.0', 'v1.10.0') @('v1.9.0', 'v1.10.0') @('dev/v1.9.0', 'release/v1.9.0')
+        (Get-ActiveReleaseTrain -Repo 'Owner/Repo').Version | Should -Be '1.9.0'
+    }
+
+    It 'meldet None bei Draft ohne Milestone' {
+        New-Fake @() @('v1.22.0') @('dev/v1.22.0', 'release/v1.22.0')
+        (Get-ActiveReleaseTrain -Repo 'Owner/Repo').State | Should -Be 'None'
+    }
+
+    It 'meldet None bei Milestone ohne Draft, wenn der Nutzer Schreibrecht hat' {
+        New-Fake @('v1.22.0') @() @('dev/v1.22.0', 'release/v1.22.0') $true
+        $r = Get-ActiveReleaseTrain -Repo 'Owner/Repo'
+        $r.State | Should -Be 'None'
+        $r.DraftVisible | Should -BeTrue
+    }
+
+    It 'entscheidet ohne Schreibrecht nach Milestone und Branches und setzt DraftVisible = false' {
+        New-Fake @('v1.22.0') @() @('dev/v1.22.0', 'release/v1.22.0') $false
+        $r = Get-ActiveReleaseTrain -Repo 'Owner/Repo'
+        $r.State | Should -Be 'Active'
+        $r.DraftVisible | Should -BeFalse
+        $r.Reason | Should -Match 'nicht sichtbar'
+    }
+
+    It 'wertet einen fehlenden Branch (HTTP 404) als nicht vorhanden' {
+        New-Fake @('v1.22.0') @('v1.22.0') @('dev/v1.22.0')
+        (Get-ActiveReleaseTrain -Repo 'Owner/Repo').State | Should -Be 'None'
+    }
+
+    It 'wertet einen anderen Branch-Fehler (HTTP 502) als unbekannt' {
+        New-Fake @('v1.22.0') @('v1.22.0') @('dev/v1.22.0', 'release/v1.22.0') -BranchError 'release/v1.22.0'
+        (Get-ActiveReleaseTrain -Repo 'Owner/Repo').State | Should -Be 'Unknown'
+    }
+
+    It 'wertet einen API-Fehler als unbekannt' {
+        New-Fake @('v1.22.0') @('v1.22.0') @() -Fail 'milestones'
+        (Get-ActiveReleaseTrain -Repo 'Owner/Repo').State | Should -Be 'Unknown'
+    }
+
+    It 'wertet ein fehlendes Repo als unbekannt' {
+        (Get-ActiveReleaseTrain -Repo '').State | Should -Be 'Unknown'
+    }
+
+    It 'fragt Milestones und Releases mit per_page=100 ab und braucht bei aktivem Train 4 Aufrufe' {
+        New-Fake @('v1.22.0') @('v1.22.0') @('dev/v1.22.0', 'release/v1.22.0')
+        Get-ActiveReleaseTrain -Repo 'Owner/Repo' | Out-Null
+        $script:GhCalls.Count | Should -Be 4
+        @($script:GhCalls | Where-Object { $_ -match 'per_page=100' }).Count | Should -Be 2
+    }
+
+    It 'gibt nur das Ergebnisobjekt aus (keine weitere Ausgabe)' {
+        New-Fake @('v1.22.0') @('v1.22.0') @('dev/v1.22.0', 'release/v1.22.0')
+        @(Get-ActiveReleaseTrain -Repo 'Owner/Repo').Count | Should -Be 1
     }
 }

@@ -12,6 +12,23 @@
     GitHub-Repo im Format 'Owner/Repo'. Optional — wird per `gh repo view` ermittelt
     wenn nicht angegeben.
 
+.PARAMETER ActiveOnly
+    Liefert nur das Ergebnis von Get-ActiveReleaseTrain (State Active | None | Unknown) ohne
+    weitere Abfragen und Ausgaben. Der Guardrail ruft das Skript so auf.
+
+    Das Result-Objekt enthaelt zusaetzlich TrainState, DraftVisible und TrainReason. Draft-Releases
+    sieht nur, wer Schreibrecht hat; ohne Schreibrecht ist DraftVisible = $false und der Train wird
+    aus Milestone und Branches erkannt.
+
+    Felder folgen dem Feld TrainState:
+      Active  - Phase, PushAllowed, AllowedBranches und AllowedTarget aus dem Stand des Trains.
+      None    - kein Train: PushAllowed 'NO', AllowedBranches 'none', AllowedTarget $null. Phase ist
+                'Stable', wenn der neueste Release-Tag stabil ist, sonst 'None' (auch bei einem
+                verwaisten Pre-Release-Tag wie vX.Y.Z-alpha3).
+      Unknown - GitHub konnte nicht befragt werden: PushAllowed 'UNKNOWN', AllowedBranches 'unknown',
+                AllowedTarget $null, Phase 'Unknown', dazu eine Warnung. Nicht blind pushen:
+                spaeter erneut abfragen.
+
 .EXAMPLE
     .\Get-ReleaseTrain.ps1
     # Gibt Train-Status des aktuellen Repos aus
@@ -22,7 +39,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Repo = ''
+    [string]$Repo = '',
+    [switch]$ActiveOnly
 )
 
 Set-StrictMode -Version Latest
@@ -57,6 +75,163 @@ function Get-VersionFromTag {
     return ''
 }
 
+# ─── Zug-Erkennung (einzige Stelle mit der Regel) ───────────────────────────
+
+function Invoke-GhApiRaw {
+    <#
+    .SYNOPSIS
+        Ruft gh auf und liefert Exit-Code und Ausgabe. Output ist stdout; stderr kommt nur bei Exit-Code ungleich 0 dazu.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string[]]$GhArgs)
+
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $global:LASTEXITCODE = 0
+        $all  = @(& gh @GhArgs 2>&1)
+        $code = $LASTEXITCODE
+        # stdout (JSON) und stderr getrennt halten; stderr nur bei Exit-Code ungleich 0 anhaengen
+        $stdout = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+        $stderr = @($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+        $text   = if ($code -eq 0) { $stdout -join "`n" } else { (@($stdout) + @($stderr)) -join "`n" }
+        return [PSCustomObject]@{
+            ExitCode = [int]$code
+            Output   = $text
+        }
+    } catch {
+        return [PSCustomObject]@{ ExitCode = -1; Output = "$($_.Exception.Message)" }
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+}
+
+function Get-TrainStateObject {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Active', 'None', 'Unknown')][string]$State,
+        [string]$Reason = '',
+        [object]$DraftVisible = $null,
+        [string]$Version = '',
+        [string]$MilestoneUrl = ''
+    )
+
+    [PSCustomObject]@{
+        State          = $State
+        Version        = $Version
+        DevBranch      = if ($Version) { "dev/v${Version}" } else { $null }
+        ReleaseBranch  = if ($Version) { "release/v${Version}" } else { $null }
+        MilestoneTitle = if ($Version) { "v${Version}" } else { $null }
+        MilestoneUrl   = $MilestoneUrl
+        DraftVisible   = $DraftVisible
+        Reason         = $Reason
+    }
+}
+
+function ConvertFrom-JsonArray {
+    # Liefert die Elemente eines JSON-Arrays; wirft, wenn die Ausgabe kein JSON-Array ist
+    [CmdletBinding()]
+    param([string]$Text)
+
+    if ($null -eq $Text -or $Text.TrimStart() -notmatch '^\[') { throw 'Antwort ist kein JSON-Array.' }
+    $parsed = ConvertFrom-Json -InputObject $Text -NoEnumerate
+    , @($parsed)
+}
+
+function Get-ActiveReleaseTrain {
+    <#
+    .SYNOPSIS
+        Beantwortet die Frage "Laeuft ein Train?" - die einzige Stelle mit dieser Regel.
+
+    .DESCRIPTION
+        Aktiv heisst: offener Milestone vX.Y.Z UND Draft-Release vX.Y.Z UND dev/vX.Y.Z-Branch UND
+        release/vX.Y.Z-Branch. plan-release legt alles gemeinsam an; der Draft bleibt Pflicht, weil
+        auto-pr.yml ohne ihn scheitert. Bei mehreren Kandidaten gewinnt die hoechste Version.
+
+        Draft-Releases sehen nur Nutzer mit Schreibrecht. Ohne Schreibrecht (permissions.push) wird
+        aus Milestone und Branches entschieden und DraftVisible = $false gesetzt.
+
+        Rueckgabe (State): Active (mit Version und Branches), None, Unknown. Unknown heisst:
+        API-, Anmelde- oder Netzwerkfehler oder nicht auswertbare Ausgabe. Ein Branch gilt nur bei
+        HTTP 404 als nicht vorhanden; jeder andere Fehler ergibt Unknown.
+
+        API-Aufrufe: Milestones, Releases, Schreibrecht (nur wenn kein passender Draft sichtbar ist),
+        dann dev- und release-Branch des Gewinners. Aktiv mit sichtbarem Draft: 4 Aufrufe; kein Draft
+        bei Schreibrecht: 3; ohne Schreibrecht: 5; ohne Milestone: 1. Weitere Kandidaten kosten je
+        hoechstens 2 Branch-Aufrufe.
+
+    .PARAMETER Repo
+        GitHub-Repo 'Owner/Repo'.
+    #>
+    [CmdletBinding()]
+    param([string]$Repo = '')
+
+    if ([string]::IsNullOrWhiteSpace($Repo)) {
+        return Get-TrainStateObject -State Unknown -Reason 'Kein Repo angegeben.'
+    }
+
+    try {
+        # 1. Offene Milestones der Form vX.Y.Z (hoechste Version zuerst)
+        $ms = Invoke-GhApiRaw -GhArgs @('api', '-X', 'GET', "repos/$Repo/milestones", '-f', 'state=open', '-f', 'per_page=100')
+        if ($ms.ExitCode -ne 0) { return Get-TrainStateObject -State Unknown -Reason 'Milestones nicht abfragbar.' }
+        $milestones = ConvertFrom-JsonArray $ms.Output
+        $candidates = @($milestones | Where-Object { $_.title -match '^v\d+\.\d+\.\d+$' } |
+            Sort-Object { [System.Version]($_.title -replace '^v', '') } -Descending)
+        if ($candidates.Count -eq 0) {
+            return Get-TrainStateObject -State None -Reason 'Kein offener Milestone vX.Y.Z.'
+        }
+
+        # 2. Draft-Releases vX.Y.Z (nur mit Schreibrecht sichtbar)
+        $rel = Invoke-GhApiRaw -GhArgs @('api', '-X', 'GET', "repos/$Repo/releases", '-f', 'per_page=100')
+        if ($rel.ExitCode -ne 0) { return Get-TrainStateObject -State Unknown -Reason 'Releases nicht abfragbar.' }
+        $releaseItems = ConvertFrom-JsonArray $rel.Output
+        $draftTags = @($releaseItems |
+            Where-Object { $_.draft -eq $true -and $_.tag_name -match '^v\d+\.\d+\.\d+$' } |
+            ForEach-Object { $_.tag_name })
+
+        $withDraft = @($candidates | Where-Object { $draftTags -contains $_.title })
+        if ($withDraft.Count -gt 0) {
+            $draftVisible = $true
+            $pool = $withDraft
+        } else {
+            # Kein passender Draft: sichtbar nur mit Schreibrecht entscheiden
+            $perm = Invoke-GhApiRaw -GhArgs @('api', "repos/$Repo", '--jq', '.permissions.push')
+            if ($perm.ExitCode -ne 0) { return Get-TrainStateObject -State Unknown -Reason 'Schreibrecht nicht abfragbar.' }
+            switch ($perm.Output.Trim()) {
+                'true'  { return Get-TrainStateObject -State None -DraftVisible $true -Reason 'Kein Draft-Release vX.Y.Z zu einem offenen Milestone.' }
+                'false' { $draftVisible = $false; $pool = $candidates }
+                default { return Get-TrainStateObject -State Unknown -Reason 'Schreibrecht nicht auswertbar.' }
+            }
+        }
+
+        # 3. dev/- und release/-Branch; nur HTTP 404 heisst "nicht vorhanden"
+        $firstMissing = ''
+        foreach ($m in $pool) {
+            $v = $m.title -replace '^v', ''
+            $missing = $false
+            foreach ($branch in "dev/v${v}", "release/v${v}") {
+                $b = Invoke-GhApiRaw -GhArgs @('api', "repos/$Repo/branches/$branch")
+                if ($b.ExitCode -eq 0) { continue }
+                if ($b.Output -match 'HTTP 404|"status"\s*:\s*"404"') {
+                    $missing = $true
+                    if (-not $firstMissing) { $firstMissing = $branch }
+                    break
+                }
+                return Get-TrainStateObject -State Unknown -Reason "Branch $branch nicht abfragbar."
+            }
+            if (-not $missing) {
+                $reason = if ($draftVisible) { 'Milestone, Draft-Release und Branches vorhanden.' }
+                          else { 'Draft-Release ohne Schreibrecht nicht sichtbar; Milestone und Branches vorhanden.' }
+                return Get-TrainStateObject -State Active -DraftVisible $draftVisible -Version $v `
+                    -MilestoneUrl "$($m.html_url)" -Reason $reason
+            }
+        }
+        return Get-TrainStateObject -State None -DraftVisible $draftVisible -Reason "Branch $firstMissing fehlt."
+    } catch {
+        return Get-TrainStateObject -State Unknown -Reason "Antwort nicht auswertbar: $($_.Exception.Message)"
+    }
+}
+
 # ─── Hauptlogik ─────────────────────────────────────────────────────────────
 
 function Invoke-GetReleaseTrain {
@@ -65,54 +240,55 @@ function Invoke-GetReleaseTrain {
 
     # Repo ermitteln
     if ([string]::IsNullOrEmpty($Repo)) {
-        $Repo = (gh repo view --json nameWithOwner -q .nameWithOwner 2>$null).Trim()
+        $repoView = Invoke-GhApiRaw -GhArgs @('repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner')
+        if ($repoView.ExitCode -eq 0) { $Repo = $repoView.Output.Trim() }
     }
     if ([string]::IsNullOrEmpty($Repo)) {
         Write-Error 'Kein Repo ermittelt. Bitte -Repo angeben oder gh auth login ausfuehren.'
         return
     }
 
-    # ── 1. Release-Liste holen ───────────────────────────────────────────────
-    $releaseJson = gh release list --repo $Repo --json tagName,isDraft,isPrerelease --limit 20 2>$null
-    $releases    = if ($releaseJson) { $releaseJson | ConvertFrom-Json } else { @() }
+    # ── 1. Aktiven Train ermitteln (gemeinsame Regel: Get-ActiveReleaseTrain) ──
+    # Unknown: keine weiteren Abfragen, GitHub war nicht erreichbar.
+    $trainInfo = Get-ActiveReleaseTrain -Repo $Repo
+    $trainState = $trainInfo.State
 
-    # Neuesten Non-Draft Release-Tag finden (Fallback-Quelle)
+    $releases  = @()
     $latestTag = ''
-    foreach ($rel in $releases) {
-        if (-not $rel.isDraft) {
-            $latestTag = $rel.tagName
-            break
+    if ($trainState -ne 'Unknown') {
+        $relList = Invoke-GhApiRaw -GhArgs @('release', 'list', '--repo', $Repo, '--json', 'tagName,isDraft,isPrerelease', '--limit', '20')
+        $relOk = $relList.ExitCode -eq 0
+        if ($relOk) {
+            try { $releases = if ($relList.Output) { @($relList.Output | ConvertFrom-Json) } else { @() } }
+            catch { $relOk = $false }
+        }
+        if (-not $relOk) {
+            Write-Warning 'Release-Liste konnte nicht gelesen werden.'
+            $releases = @()
+            # Ein aktiver Train ohne Release-Liste hat keine verlaessliche Phase
+            if ($trainState -eq 'Active') { $trainState = 'Unknown'; $trainInfo.Reason = 'Release-Liste nicht abfragbar.' }
+        }
+        # Neuesten Non-Draft Release-Tag finden (Fallback-Quelle)
+        foreach ($rel in $releases) {
+            if (-not $rel.isDraft) {
+                $latestTag = $rel.tagName
+                break
+            }
         }
     }
 
-    # ── 1b. Aktiven Train ermitteln (offener Milestone + dev/ + release/-Branch) ──
     $activeTrain = $null
-    $openMilestonesJson = gh api "repos/$Repo/milestones?state=open" 2>$null
-    $openMilestones     = if ($openMilestonesJson) { $openMilestonesJson | ConvertFrom-Json } else { @() }
-
-    # Nur Milestones der Form vX.Y.Z beachten; hoechste SemVer gewinnt
-    $trainCandidates = @($openMilestones | Where-Object { $_.title -match '^v\d+\.\d+\.\d+$' })
-    foreach ($ms in ($trainCandidates | Sort-Object {
-        $t = $_.title -replace '^v', ''
-        [System.Version]$t
-    } -Descending)) {
-        $msVersion = $ms.title -replace '^v', ''
-        $devCandidate     = "dev/v${msVersion}"
-        $releaseCandidate = "release/v${msVersion}"
-        gh api "repos/$Repo/branches/$devCandidate"     2>$null | Out-Null
-        $devExists     = $LASTEXITCODE -eq 0
-        gh api "repos/$Repo/branches/$releaseCandidate" 2>$null | Out-Null
-        $releaseExists = $LASTEXITCODE -eq 0
-        if ($devExists -and $releaseExists) {
-            $activeTrain = [PSCustomObject]@{
-                Version         = $msVersion
-                DevBranch       = $devCandidate
-                ReleaseBranch   = $releaseCandidate
-                MilestoneTitle  = $ms.title
-                MilestoneUrl    = $ms.html_url
-            }
-            break
+    if ($trainState -eq 'Active') {
+        $activeTrain = [PSCustomObject]@{
+            Version         = $trainInfo.Version
+            DevBranch       = $trainInfo.DevBranch
+            ReleaseBranch   = $trainInfo.ReleaseBranch
+            MilestoneTitle  = $trainInfo.MilestoneTitle
+            MilestoneUrl    = $trainInfo.MilestoneUrl
         }
+    }
+    if ($trainState -eq 'Unknown') {
+        Write-Warning "GitHub konnte nicht befragt werden ($($trainInfo.Reason)). PushAllowed ist UNKNOWN: spaeter erneut abfragen, nicht blind pushen."
     }
 
     # ── 2. Phase + Version ───────────────────────────────────────────────────
@@ -139,10 +315,20 @@ function Invoke-GetReleaseTrain {
                 Select-Object -First 1
             $phase = if ($mostAdvancedPhase) { $mostAdvancedPhase } else { 'Alpha' }
         }
+    } elseif ($trainState -eq 'Unknown') {
+        $phase   = 'Unknown'
+        $version = ''
     } else {
-        # Kein aktiver Train: Fallback auf letzten Non-Draft-Tag
-        $phase   = Get-PhaseFromTag $latestTag
-        $version = Get-VersionFromTag $latestTag
+        # Kein Train (None): nur ein stabiler neuester Tag zaehlt als Phase Stable;
+        # ein verwaister Pre-Release-Tag (z.B. vX.Y.Z-alpha3) ergibt Phase None.
+        $tagPhase = Get-PhaseFromTag $latestTag
+        if ($tagPhase -eq 'Stable') {
+            $phase   = 'Stable'
+            $version = Get-VersionFromTag $latestTag
+        } else {
+            $phase   = 'None'
+            $version = ''
+        }
     }
 
     # ── 3. Branch-Namen ableiten ─────────────────────────────────────────────
@@ -156,31 +342,41 @@ function Invoke-GetReleaseTrain {
         $devBranch     = $activeTrain.DevBranch
         $releaseBranch = $activeTrain.ReleaseBranch
     } elseif ($releaseBranch) {
-        gh api "repos/$Repo/branches/$releaseBranch" 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) { $releaseBranch = $null }
+        $branchCheck = Invoke-GhApiRaw -GhArgs @('api', "repos/$Repo/branches/$releaseBranch")
+        if ($branchCheck.ExitCode -ne 0) { $releaseBranch = $null }
     }
 
-    # ── 4. AllowedBranches + PushAllowed aus Phase ───────────────────────────
-    switch ($phase) {
-        'Alpha'  {
-            $allowedBranches = 'feature/*, fix/*'
-            $allowedTarget   = $devBranch
-            $pushAllowed     = 'YES'
-        }
-        'Freeze' {
-            $allowedBranches = 'fix/* only'
-            $allowedTarget   = $releaseBranch
-            $pushAllowed     = 'NO'
-        }
-        'Beta'   {
-            $allowedBranches = 'fix/* only'
-            $allowedTarget   = $releaseBranch
-            $pushAllowed     = 'YES'
-        }
-        default  {
-            $allowedBranches = 'none'
-            $allowedTarget   = $null
-            $pushAllowed     = 'NO'
+    # ── 4. AllowedBranches + PushAllowed: folgen TrainState ──────────────────
+    if ($trainState -eq 'Unknown') {
+        $allowedBranches = 'unknown'
+        $allowedTarget   = $null
+        $pushAllowed     = 'UNKNOWN'
+    } elseif ($trainState -eq 'None') {
+        $allowedBranches = 'none'
+        $allowedTarget   = $null
+        $pushAllowed     = 'NO'
+    } else {
+        switch ($phase) {
+            'Alpha'  {
+                $allowedBranches = 'feature/*, fix/*'
+                $allowedTarget   = $devBranch
+                $pushAllowed     = 'YES'
+            }
+            'Freeze' {
+                $allowedBranches = 'fix/* only'
+                $allowedTarget   = $releaseBranch
+                $pushAllowed     = 'NO'
+            }
+            'Beta'   {
+                $allowedBranches = 'fix/* only'
+                $allowedTarget   = $releaseBranch
+                $pushAllowed     = 'YES'
+            }
+            default  {
+                $allowedBranches = 'none'
+                $allowedTarget   = $null
+                $pushAllowed     = 'NO'
+            }
         }
     }
 
@@ -192,17 +388,24 @@ function Invoke-GetReleaseTrain {
             Title = $activeTrain.MilestoneTitle
             Url   = $activeTrain.MilestoneUrl
         }
-    } elseif ($version) {
-        $milestonesJson = gh api "repos/$Repo/milestones" 2>$null
-        $milestones     = if ($milestonesJson) { $milestonesJson | ConvertFrom-Json } else { @() }
-
-        foreach ($ms in $milestones) {
-            if ($ms.title -eq "v${version}") {
-                $milestone = [PSCustomObject]@{
-                    Title = $ms.title
-                    Url   = $ms.html_url
+    } elseif ($trainState -ne 'Unknown' -and $version) {
+        $msList = Invoke-GhApiRaw -GhArgs @('api', "repos/$Repo/milestones")
+        if ($msList.ExitCode -ne 0) {
+            Write-Warning 'Milestones konnten nicht gelesen werden.'
+        } else {
+            try {
+                $milestones = if ($msList.Output) { @($msList.Output | ConvertFrom-Json) } else { @() }
+                foreach ($ms in $milestones) {
+                    if ($ms.title -eq "v${version}") {
+                        $milestone = [PSCustomObject]@{
+                            Title = $ms.title
+                            Url   = $ms.html_url
+                        }
+                        break
+                    }
                 }
-                break
+            } catch {
+                Write-Warning 'Milestone-Antwort nicht auswertbar.'
             }
         }
     }
@@ -210,9 +413,14 @@ function Invoke-GetReleaseTrain {
     # ── 6. BlockingIssues (im Milestone, OHNE Label 'phase:in-alpha') ────────
     $blockingIssues = @()
     if ($milestone -and $version) {
-        $issuesJson = gh issue list --repo $Repo --milestone "v${version}" --state open `
-            --json number,title,url,labels 2>$null
-        $issues = if ($issuesJson) { $issuesJson | ConvertFrom-Json } else { @() }
+        $issuesRaw = Invoke-GhApiRaw -GhArgs @('issue', 'list', '--repo', $Repo, '--milestone', "v${version}", '--state', 'open', '--json', 'number,title,url,labels')
+        $issues = @()
+        if ($issuesRaw.ExitCode -ne 0) {
+            Write-Warning 'Issues konnten nicht gelesen werden; BlockingIssues ist leer.'
+        } else {
+            try { $issues = if ($issuesRaw.Output) { @($issuesRaw.Output | ConvertFrom-Json) } else { @() } }
+            catch { Write-Warning 'Issue-Antwort nicht auswertbar; BlockingIssues ist leer.' }
+        }
 
         foreach ($issue in $issues) {
             $labelNames = $issue.labels | ForEach-Object { $_.name }
@@ -227,8 +435,16 @@ function Invoke-GetReleaseTrain {
     }
 
     # ── 7. Offene PRs ────────────────────────────────────────────────────────
-    $openPRsJson = gh pr list --repo $Repo --state open --json number,title,url 2>$null
-    $openPRsRaw  = if ($openPRsJson) { $openPRsJson | ConvertFrom-Json } else { @() }
+    $openPRsRaw = @()
+    if ($trainState -ne 'Unknown') {
+        $prRaw = Invoke-GhApiRaw -GhArgs @('pr', 'list', '--repo', $Repo, '--state', 'open', '--json', 'number,title,url')
+        if ($prRaw.ExitCode -ne 0) {
+            Write-Warning 'Offene PRs konnten nicht gelesen werden; OpenPRs ist leer.'
+        } else {
+            try { $openPRsRaw = if ($prRaw.Output) { @($prRaw.Output | ConvertFrom-Json) } else { @() } }
+            catch { Write-Warning 'PR-Antwort nicht auswertbar; OpenPRs ist leer.' }
+        }
+    }
     $openPRs = @($openPRsRaw | ForEach-Object {
         [PSCustomObject]@{
             Number = $_.number
@@ -250,6 +466,9 @@ function Invoke-GetReleaseTrain {
         Milestone       = $milestone
         BlockingIssues  = $blockingIssues
         OpenPRs         = $openPRs
+        TrainState      = $trainState
+        DraftVisible    = $trainInfo.DraftVisible
+        TrainReason     = $trainInfo.Reason
     }
 
     # Tabellenausgabe (via Out-Host — kein Pipeline-Pollution)
@@ -274,5 +493,10 @@ function Invoke-GetReleaseTrain {
 
 # ─── Entry Point: nur ausfuehren wenn nicht dot-sourced ─────────────────────
 if ($MyInvocation.InvocationName -ne '.') {
-    Invoke-GetReleaseTrain @PSBoundParameters
+    if ($ActiveOnly) {
+        # Schlanke Abfrage fuer den Guardrail: nur die Zug-Regel, keine weitere Ausgabe
+        Get-ActiveReleaseTrain -Repo $Repo
+    } else {
+        Invoke-GetReleaseTrain -Repo $Repo
+    }
 }
