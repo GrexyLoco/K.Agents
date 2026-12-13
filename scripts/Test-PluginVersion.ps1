@@ -36,7 +36,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ($ExpectedVersion -notmatch '^\d+\.\d+\.\d+$') {
+if ($ExpectedVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
     Write-Output "::error::ExpectedVersion '$ExpectedVersion' hat nicht das Format X.Y.Z (ohne 'v')."
     exit 2
 }
@@ -79,7 +79,12 @@ foreach ($c in $checks) {
             $failures.Add("::error file=$($c.File)::Datei fehlt.")
         } else {
             try {
-                $jsonCache[$c.File] = Get-Content -LiteralPath $full -Raw | ConvertFrom-Json -Depth 20
+                $parsed = Get-Content -LiteralPath $full -Raw | ConvertFrom-Json -Depth 20
+                # Leere Datei, null und [] liefern $null ohne Fehler; ein Array ist kein Objekt
+                if ($null -eq $parsed -or $parsed -isnot [pscustomobject]) {
+                    throw 'Inhalt ist leer oder kein JSON-Objekt'
+                }
+                $jsonCache[$c.File] = $parsed
             } catch {
                 $jsonCache[$c.File] = $null
                 $failures.Add("::error file=$($c.File)::Kein gueltiges JSON ($($_.Exception.Message)).")

@@ -109,11 +109,49 @@ Describe 'Test-PluginVersion.ps1' {
     }
 
     It 'lehnt eine erwartete Version mit v-Praefix ab' {
-        (Invoke-VersionCheck -Expected 'v1.2.3' -Root $script:Root).ExitCode | Should -Not -Be 0
+        $r = Invoke-VersionCheck -Expected 'v1.2.3' -Root $script:Root
+        $r.ExitCode | Should -Be 2
+        $r.Output | Should -Match "Format X\.Y\.Z"
     }
 
     It 'prueft ohne -RepoRoot das echte Repo auf Konsistenz (Selbsttest)' {
         $real = (Get-Content (Join-Path $script:RepoRoot 'plugins/kagents/.claude-plugin/plugin.json') -Raw | ConvertFrom-Json).version
         (Invoke-VersionCheck -Expected $real).ExitCode | Should -Be 0
+    }
+
+    It 'meldet Abweichung in plugins[0].version des GitHub-Marketplace' {
+        $p = Join-Path $script:Root '.github/plugin/marketplace.json'
+        $j = Get-Content $p -Raw | ConvertFrom-Json
+        $j.plugins[0].version = '7.7.7'
+        $j | ConvertTo-Json -Depth 5 | Set-Content $p
+        $r = Invoke-VersionCheck -Expected '1.2.3' -Root $script:Root
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '7\.7\.7'
+        $r.Output | Should -Match 'plugins\[0\]\.version'
+    }
+
+    It 'schlaegt fehl bei fehlendem oder leerem plugins-Array (<Json>)' -ForEach @(
+        @{ Json = '{"plugins":[]}' }
+        @{ Json = '{"metadata":{"version":"1.2.3"}}' }
+    ) {
+        $p = Join-Path $script:Root '.github/plugin/marketplace.json'
+        $Json | Set-Content $p
+        $r = Invoke-VersionCheck -Expected '1.2.3' -Root $script:Root
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match 'marketplace\.json'
+    }
+
+    It 'schlaegt fehl bei leerem JSON (<Name>) in <Rel>' -ForEach @(
+        foreach ($rel in 'plugins/kagents/.claude-plugin/plugin.json', '.claude-plugin/marketplace.json') {
+            @{ Name = 'leere Datei'; Content = ''; Rel = $rel }
+            @{ Name = 'Leerraum'; Content = '   '; Rel = $rel }
+            @{ Name = 'null'; Content = 'null'; Rel = $rel }
+            @{ Name = '[]'; Content = '[]'; Rel = $rel }
+        }
+    ) {
+        Set-Content -LiteralPath (Join-Path $script:Root $Rel) -Value $Content -NoNewline
+        $r = Invoke-VersionCheck -Expected '1.2.3' -Root $script:Root
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match ([regex]::Escape($Rel))
     }
 }
