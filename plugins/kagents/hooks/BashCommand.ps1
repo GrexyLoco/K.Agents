@@ -7,7 +7,7 @@ Set-StrictMode -Version Latest
 
 .DESCRIPTION
     Wird vom destructive-command-guard geladen (nach HookHelpers.ps1) und von Get-HexSecretRange, wenn ein Befehl eine
-    Folge von 40 oder 64 Hexzeichen enthaelt (#278). Fuehrt nie etwas aus.
+    Folge von 40 oder 64 Hexzeichen enthaelt (#278). Grundlage von ExecutedCommand.ps1 (#304). Fuehrt nie etwas aus.
 
     Vertrag des Zerlegers (Split-BashCommand):
     - Er liefert Segmente (einfache Befehle) mit Woertern ohne Anfuehrungszeichen, Heredocs und Kommentaren,
@@ -150,6 +150,7 @@ function Read-BashExpansion {
         $Context.Pos++
         Read-BashList $Context '`' ($Depth + 1)
         $Context.InBacktick = $false
+        $Context.Dynamic = $true
         $Subs.Add(@($start, $Context.Pos))
         # Das aktuelle Verzeichnis bleibt als Ziel erkennbar
         if ($Context.Pos - $start -le 8 -and $text.Substring($start, $Context.Pos - $start) -match '^(?:`|\$\()\s*pwd\s*(?:`|\))$') { return '$PWD' }
@@ -158,15 +159,16 @@ function Read-BashExpansion {
     $following = if ($start + 1 -lt $text.Length) { $text[$start + 1] } else { [char]' ' }
     if ($following -eq '(') {
         $arithmetic = $Context.Arithmetic.Match((Get-TextWindow $text $start 1000))
-        if ($arithmetic.Success) { $Context.Pos += $arithmetic.Length; return '$()' }
+        if ($arithmetic.Success) { $Context.Dynamic = $true; $Context.Pos += $arithmetic.Length; return '$()' }
         $Context.Pos += 2
         Read-BashList $Context ')' ($Depth + 1)
+        $Context.Dynamic = $true
         $Subs.Add(@($start, $Context.Pos))
         # Das aktuelle Verzeichnis bleibt als Ziel erkennbar
         if ($Context.Pos - $start -le 8 -and $text.Substring($start, $Context.Pos - $start) -match '^(?:`|\$\()\s*pwd\s*(?:`|\))$') { return '$PWD' }
         return '$()'
     }
-    if ($following -eq '{') { return (Read-BashBrace $Context $Subs $Depth $InQuote) }
+    if ($following -eq '{') { $Context.Dynamic = $true; return (Read-BashBrace $Context $Subs $Depth $InQuote) }
     if (-not $InQuote -and $following -eq "'") {
         $end = $start + 2
         while ($true) {
@@ -176,10 +178,14 @@ function Read-BashExpansion {
             $end += 2
         }
         $Context.Pos = $end + 1
-        return $text.Substring($start + 2, $end - $start - 2)
+        $value = $text.Substring($start + 2, $end - $start - 2)
+        # $'a\n': Value bleibt der Quelltext, der echte Wert steht nicht fest
+        if ($value.Contains('\')) { $Context.Dynamic = $true }
+        return $value
     }
     $Context.Pos++
     if (-not $InQuote -and $following -eq '"') { return '' }
+    if ([char]::IsAsciiLetterOrDigit($following) -or $following -in '_', '@', '*', '#', '?', '!', '$', '-') { $Context.Dynamic = $true }
     '$'
 }
 
@@ -188,7 +194,8 @@ function Read-BashWord {
     .SYNOPSIS
         Liest ein Wort bis zum naechsten Trennzeichen ausserhalb von Anfuehrungszeichen.
     .OUTPUTS
-        PSCustomObject mit Value, Start, End, Quoted, Subs (Bereiche mit ausgefuehrten Befehlen), Redirect.
+        PSCustomObject mit Value, Start, End, Quoted, Subs (Bereiche mit ausgefuehrten Befehlen), Redirect,
+        Dynamic (enthaelt Variable, Ersetzung o. ae.: der Wert steht nicht fest) und HereString (Text hinter <<<).
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -199,6 +206,8 @@ function Read-BashWord {
     $value = [System.Text.StringBuilder]::new()
     $subs = [System.Collections.Generic.List[int[]]]::new()
     $quoted = $false
+    $outerDynamic = $Context.Dynamic
+    $Context.Dynamic = $false
     while ($Context.Pos -lt $text.Length) {
         $next = $text.IndexOfAny($Context.WordStops, $Context.Pos)
         if ($next -lt 0) { $next = $text.Length }
@@ -232,7 +241,9 @@ function Read-BashWord {
             break
         }
     }
-    [pscustomobject]@{ Value = $value.ToString(); Start = $start; End = $Context.Pos; Quoted = $quoted; Subs = $subs; Redirect = $Redirect }
+    $dynamic = $Context.Dynamic
+    $Context.Dynamic = $outerDynamic
+    [pscustomobject]@{ Value = $value.ToString(); Start = $start; End = $Context.Pos; Quoted = $quoted; Subs = $subs; Redirect = $Redirect; Dynamic = $dynamic; HereString = $false }
 }
 
 function Read-BashHeredoc {
@@ -334,7 +345,7 @@ function Read-BashList {
                 $Context.Owner = $segment
                 Read-BashList $Context ')' ($Depth + 1)
                 $Context.Owner = $owner
-                $segment.Words.Add([pscustomobject]@{ Value = '$()'; Start = $start; End = $start; Quoted = $false; Subs = [System.Collections.Generic.List[int[]]]::new(); Redirect = '' })
+                $segment.Words.Add([pscustomobject]@{ Value = '$()'; Start = $start; End = $start; Quoted = $false; Subs = [System.Collections.Generic.List[int[]]]::new(); Redirect = ''; Dynamic = $true; HereString = $false })
             } elseif ($operator -in '<<', '<<-') {
                 $delimiter = $Context.Delimiter.Match((Get-TextWindow $text $Context.Pos 200))
                 if (-not $delimiter.Success) { throw [System.FormatException]::new('Heredoc ohne Kennung') }
@@ -343,7 +354,7 @@ function Read-BashList {
                 $name = $raw -replace '[''"\\]', ''
                 $pending.Add([pscustomobject]@{ Delimiter = $name; Literal = $name -cne $raw; StripTabs = $operator -eq '<<-'; Segment = $segment })
                 # Ein Segment nur aus einem Heredoc soll trotzdem zaehlen
-                $segment.Words.Add([pscustomobject]@{ Value = $name; Start = $start; End = $start; Quoted = $false; Subs = [System.Collections.Generic.List[int[]]]::new(); Redirect = $operator })
+                $segment.Words.Add([pscustomobject]@{ Value = $name; Start = $start; End = $start; Quoted = $false; Subs = [System.Collections.Generic.List[int[]]]::new(); Redirect = $operator; Dynamic = $false; HereString = $false })
                 continue
             } else {
                 while ($Context.Pos -lt $text.Length -and $text[$Context.Pos] -in ' ', "`t") { $Context.Pos++ }
@@ -351,6 +362,7 @@ function Read-BashList {
                 $Context.Owner = $segment
                 $word = Read-BashWord $Context $Closer $Depth $(if ($operator -eq '<<<') { '' } else { $operator })
                 $Context.Owner = $owner
+                $word.HereString = $operator -eq '<<<'
                 if ($word.End -eq $word.Start) { throw [System.FormatException]::new('Umleitung ohne Ziel') }
                 $segment.Words.Add($word)
             }
@@ -403,6 +415,7 @@ function Split-BashCommand {
         Text       = $Command
         Pos        = 0
         InBacktick = $false
+        Dynamic    = $false
         Owner      = $null
         GroupPipe  = $false
         Segments   = [System.Collections.Generic.List[pscustomobject]]::new()
