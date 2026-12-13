@@ -1,6 +1,6 @@
 ---
 name: readme-patterns
-description: README-Muster — Struktur, Quick Start, Badges, Verzeichnis. USE FOR: writing project READMEs, planning README structure, understanding README best practices. DO NOT USE FOR: API documentation (use api-documentation) or release notes (use release-notes-patterns).
+description: "README-Muster — Struktur, Quick Start, Badges, Verzeichnis. USE FOR: writing project READMEs, planning README structure, understanding README best practices. DO NOT USE FOR: API documentation (use api-documentation) or release notes (use release-notes-patterns)."
 ---
 
 # 1. README-Muster

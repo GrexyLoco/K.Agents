@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   unit-tests:
-    name: Pester Unit-Tests (Hook Guards)
+    name: Pester Unit-Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -35,22 +35,41 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Install-Module Pester -Force -Scope CurrentUser -SkipPublisherCheck -MinimumVersion 5.6 -MaximumVersion 5.99
+          # Wird von scripts/tests/Test-PluginFrontmatter.Tests.ps1 benoetigt
+          Install-Module powershell-yaml -Force -Scope CurrentUser -SkipPublisherCheck -MinimumVersion 0.4.0 -MaximumVersion 0.4.99
           $env:CLAUDE_PLUGIN_ROOT = (Join-Path ([System.IO.Path]::GetTempPath()) 'kagents-ci')
           $result = Invoke-Pester `
-            -Path plugins/kagents/hooks/tests/ `
+            -Path plugins/kagents, scripts/tests `
             -PassThru `
             -Output Detailed
 
-          if ($result.FailedCount -gt 0) {
-            Write-Output "::error::$($result.FailedCount) Pester Unit-Test(s) fehlgeschlagen."
+          # Nicht ladbare Testdateien zaehlen in FailedContainersCount, nicht in FailedCount
+          if ($result.Result -ne 'Passed') {
+            Write-Output "::error::Pester nicht erfolgreich (Result=$($result.Result), FailedCount=$($result.FailedCount), FailedContainersCount=$($result.FailedContainersCount), FailedBlocksCount=$($result.FailedBlocksCount))."
             exit 1
           }
           Write-Output "Pester: $($result.PassedCount) Tests bestanden, $($result.FailedCount) fehlgeschlagen."
 
   quality-gate:
     name: quality-gate
+    # 'quality-gate' ist der Pflicht-Check, 'unit-tests' nicht. Ohne 'needs' liefe
+    # der Pflicht-Check auch bei roten Unit-Tests gruen. 'if: always()' sorgt dafuer,
+    # dass der Job bei fehlgeschlagenem oder abgebrochenem 'unit-tests' nicht
+    # uebersprungen wird (ein uebersprungener Pflicht-Check gilt als bestanden).
+    needs: unit-tests
+    if: always()
     runs-on: ubuntu-latest
     steps:
+      - name: Unit-Tests muessen gruen sein
+        shell: bash
+        env:
+          UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
+        run: |
+          if [ "$UNIT_TESTS_RESULT" != "success" ]; then
+            echo "::error::Job 'unit-tests' war nicht erfolgreich (Ergebnis: $UNIT_TESTS_RESULT)."
+            exit 1
+          fi
+
       - uses: actions/checkout@v6
 
       - name: PSScriptAnalyzer
@@ -124,6 +143,14 @@ jobs:
             exit 1
           }
 
+      - name: Validate Skill-Frontmatter (YAML-Kopf, name, description)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module powershell-yaml -Force -Scope CurrentUser -SkipPublisherCheck -MinimumVersion 0.4.0 -MaximumVersion 0.4.99
+          ./scripts/Test-PluginFrontmatter.ps1 -PluginRoot plugins/kagents
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Summary
         if: always()
         shell: bash
@@ -135,5 +162,6 @@ jobs:
             echo "|-------|--------|"
             echo "| PSScriptAnalyzer (plugins/kagents) | ${{ job.status }} |"
             echo "| Plugin-Manifest-Validation | ${{ job.status }} |"
-            echo "| Pester Unit-Tests (Hook Guards) | siehe Job 'unit-tests' |"
+            echo "| Skill-Frontmatter-Validation | ${{ job.status }} |"
+            echo "| Pester Unit-Tests (plugins/kagents, scripts/tests) | ${{ needs.unit-tests.result }} |"
           } >> "$GITHUB_STEP_SUMMARY"

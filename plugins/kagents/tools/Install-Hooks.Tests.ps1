@@ -10,35 +10,40 @@ BeforeAll {
     # USERPROFILE auf Temp-Verzeichnis umleiten (wird nach jedem Test wiederhergestellt)
     $script:OriginalUserProfile = $env:USERPROFILE
     $env:USERPROFILE = $script:TmpHome
+    # HOME ebenfalls umleiten: unter Linux faellt Install-Hooks.ps1 sonst auf das echte Home zurueck
+    $script:OriginalHome = $env:HOME
+    $env:HOME = $script:TmpHome
 
     # Dot-Source mit VSCode-Target: Funktionen werden in Scope gebracht, settings.json bleibt unangetastet
     . $script:ScriptPath -Target VSCode 2>&1 | Out-Null
+
+    # Hilfsfunktionen muessen in BeforeAll stehen (Pester 5: Code ausserhalb ist zur Laufzeit der Tests nicht sichtbar)
+    # --- Hilfsfunktion: schreibt eine settings.json mit definierten Hooks ---
+    function New-TestSettings {
+        [CmdletBinding()]
+        param([hashtable]$Hooks)
+        $claudeDir = Join-Path $script:TmpHome '.claude'
+        New-Item -ItemType Directory -Path $claudeDir -Force | Out-Null
+        $settings = if ($Hooks) { @{ hooks = $Hooks } } else { @{} }
+        $settings | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $claudeDir 'settings.json') -Encoding utf8
+    }
+
+    function Read-TestSettings {
+        $path = Join-Path $script:TmpHome '.claude' 'settings.json'
+        if (-not (Test-Path $path)) { return $null }
+        Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
+    }
+
+    function Remove-TestSettings {
+        $path = Join-Path $script:TmpHome '.claude' 'settings.json'
+        if (Test-Path $path) { Remove-Item $path -Force }
+    }
 }
 
 AfterAll {
     $env:USERPROFILE = $script:OriginalUserProfile
+    $env:HOME = $script:OriginalHome
     Remove-Item $script:TmpHome -Recurse -Force -ErrorAction SilentlyContinue
-}
-
-# --- Hilfsfunktion: schreibt eine settings.json mit definierten Hooks ---
-function New-TestSettings {
-    [CmdletBinding()]
-    param([hashtable]$Hooks)
-    $claudeDir = Join-Path $script:TmpHome '.claude'
-    New-Item -ItemType Directory -Path $claudeDir -Force | Out-Null
-    $settings = if ($Hooks) { @{ hooks = $Hooks } } else { @{} }
-    $settings | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $claudeDir 'settings.json') -Encoding utf8
-}
-
-function Read-TestSettings {
-    $path = Join-Path $script:TmpHome '.claude' 'settings.json'
-    if (-not (Test-Path $path)) { return $null }
-    Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
-}
-
-function Remove-TestSettings {
-    $path = Join-Path $script:TmpHome '.claude' 'settings.json'
-    if (Test-Path $path) { Remove-Item $path -Force }
 }
 
 # =============================================================================
