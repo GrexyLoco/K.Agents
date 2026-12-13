@@ -277,7 +277,7 @@ gh run list --repo OWNER/REPO --limit 5
 | Guardrail-Fehler fixen | Fix-Commit auf bestehendem Branch |
 | PR für `feature/*`, `fix/*` | Nichts tun: `auto-pr.yml` legt ihn beim Push an. Retry: `gh workflow run auto-pr.yml --ref <branch>` |
 | Promotion-PR `dev/vX.Y.Z` → `release/vX.Y.Z`, Stable-PR `release/vX.Y.Z` → `master` | Nichts tun: ReleaseFlow legt sie automatisch an (Promotion-PR als Draft mit dem ersten Alpha). Die KI erstellt sie nicht |
-| Ausnahme: PR per CLI | `gh pr create --base dev/vX.Y.Z` — Ausnahme nur in Repos ohne `auto-pr.yml` und nur auf ausdrücklichen Befehl des Users |
+| Ausnahme: PR per CLI | `gh pr create --base dev/vX.Y.Z` (bei einem Beta-Fix `release/vX.Y.Z`) — Ausnahme nur in Repos ohne `auto-pr.yml` und nur auf ausdrücklichen Befehl des Users |
 | Anomalien melden | Audit-Issue öffnen, User informieren |
 | Wenn `releaseflow-guardrail` Push blockiert | Fehlermeldung lesen → `plan-release.yml` dispatchen → erneut pushen |
 
@@ -290,7 +290,7 @@ gh run list --repo OWNER/REPO --limit 5
 | Verbotene Aktion | Konsequenz |
 |------------------|------------|
 | Manuell Tags erstellen (`git tag`, `gh release create`) | Korrumpiert Tag-Sequenz, bricht Smart Tags |
-| Promo-PR (dev→release oder release→master) ohne expliziten Befehl | Überspringt Phase-Gate |
+| Promo-PR (dev→release oder release→master) selbst anlegen oder mergen | ReleaseFlow legt Promo-PRs selbst an; gemergt wird nur auf ausdrücklichen Befehl des Users. Sonst Phase-Gate überspringen |
 | Direkt auf `master`, `release/*` pushen | Push-Sentinel → Audit-Issue |
 | PR von `feature/*` auf `release/v*` | G2/G3-Verletzung + Branch-Prefix-Guard-Block |
 | Branch ohne Prefix `feature/` oder `fix/` erstellen | branch-prefix-guard blockiert PR |
