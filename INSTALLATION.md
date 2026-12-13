@@ -230,7 +230,7 @@ Neben Agents und Skills liefert das Plugin auch **Hooks** und **MCP-Server** aut
 
 ### 1.6.1 Hooks (Guards & Audit-Trail)
 
-Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf) und **Lifecycle-Hooks** (Logging nach jedem Tool-Aufruf).
+Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf) und **Lifecycle-Hooks** (Aufräumen beim Sitzungsstart, Logging nach Shell- und Schreib-Aufrufen; das Protokoll jedes Aufrufs ist standardmäßig aus).
 
 #### Guards (PreToolUse)
 
@@ -238,15 +238,16 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 |-------|---------|-------|-------------|
 | `secret-scanner.ps1` | — (alle Tools) | Secrets/Tokens im Tool-Input (API-Keys, GitHub-Token der Präfixe `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` auch im langen App-Token-Format, Passwörter, Zertifikate; in den Shell-Werkzeugen zusätzlich Hexfolgen ab 40 Zeichen. Genau 40 oder 64 Zeichen sind erlaubt, wenn sie erkennbar eine Commit-Nummer oder Prüfsumme sind: in `git`- und `gh`-Befehlen, hinter `sha=`, `ref=`, `sha256:` u. ä., in Pfaden wie `owner/repo@…` und `/commit/…`, bei `sha256sum` und `Get-FileHash`. `token=…`, `--token …`, `Authorization: Bearer …` und `https://user:…@host` blockieren immer) | `KAGENTS_SECRET_BYPASS=1` |
 | `destructive-command-guard.ps1` | `Bash\|PowerShell` | Destruktive Shell-Kommandos (`rm -rf` auf Wurzel, Laufwerk, Heimat-, persönliche und Systemordner, `DROP TABLE` etc.; Text von Datenbefehlen wie `grep`, `echo`, `git commit` oder `gh` zählt nicht, außer der Befehl enthält etwas, das Text ausführt (`bash`, `eval`, `ssh`, Skriptdatei …), oder gibt ihn an ein anderes Programm weiter; im PowerShell-Werkzeug zusätzlich `Remove-Item -Recurse -Force` auf Wurzelpfade) | `KAGENTS_DESTRUCTIVE_BYPASS=1` |
-| `releaseflow-guardrail.ps1` | `Bash\|PowerShell` | Direkte `gh pr create/merge` auf master ohne ReleaseFlow-Pfad | `RELEASEFLOW_BYPASS=1` |
+| `releaseflow-guardrail.ps1` | `Bash\|PowerShell` | Direkte `gh pr create/merge` auf master ohne ReleaseFlow-Pfad; `git push` auf `feature/*` und `fix/*` ohne aktiven Release-Train | `RELEASEFLOW_BYPASS=1` |
 | `crossplatform-lint-guard.ps1` | `Write` | Cross-Platform-Probleme in `.ps1`-Dateien (`Write-Host`, Hardcoded-Pfade etc.) | `KAGENTS_LINT_BYPASS=1` |
-| `pre_tool_call.ps1` | — (alle Tools) | Kein Block — Logging + Session-Wechsel-Erkennung (Session Summary) | — |
+| `pre_tool_call.ps1` | `Bash\|PowerShell\|Write\|Edit\|NotebookEdit` | Kein Block — Logging + Session-Wechsel-Erkennung (Session Summary) | — |
 
-#### Lifecycle-Hook (PostToolUse)
+#### Lifecycle-Hooks
 
-| Hook | Event | Funktion |
-|------|-------|----------|
-| `post_tool_call.ps1` | `PostToolUse` | Loggt Erfolg- (`post_tool_use`) und Fehler-Events (`post_tool_use_failure`); VS-Code-kompatibel |
+| Hook | Event (Matcher) | Funktion |
+|------|-----------------|----------|
+| `session_start.ps1` | `SessionStart` | Löscht Protokolle, die älter als `log_retention_days` sind (ohne `CLAUDE_PLUGIN_DATA` passiert nichts) |
+| `post_tool_call.ps1` | `PostToolUse` (`Bash\|PowerShell\|Write\|Edit\|NotebookEdit`) | Loggt Erfolg- (`post_tool_use`) und Fehler-Events (`post_tool_use_failure`); VS-Code-kompatibel |
 
 **Break-Glass:** Bypass-Variable in der Shell setzen und den Agenten neu starten. Der Bypass wird ins Log geschrieben.
 
@@ -258,7 +259,7 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 Die Hooks sind in `plugins/kagents/hooks/hooks.json` (Claude Code Format) definiert. Die Datei verwendet `${CLAUDE_PLUGIN_ROOT}` Token-Syntax und OS-spezifische Command-Overrides.
 
 **VS Code:** Hooks werden automatisch beim Plugin-Start aktiviert — keine manuelle Konfiguration nötig.
-**Claude Code:** Hooks einmalig via `Install-Hooks.ps1` registrieren (User- oder Project-Scope).
+**Claude Code:** Mit installiertem Plugin kommen die Hooks automatisch über `hooks.json`; `Install-Hooks.ps1` ist nur für die Nutzung **ohne** das Plugin gedacht (sonst laufen die Hooks doppelt).
 
 #### Git Hook (commit-msg)
 
@@ -275,7 +276,7 @@ Der `commit-msg` Hook wird als nativer git Hook installiert — er läuft bei JE
 **Bestehende Nutzer** (Upgrade von einer früheren Version): Der `conventional-commit-guard` PreToolUse-Hook wurde entfernt. Falls er noch in `~/.claude/settings.json` registriert ist, muss der Eintrag manuell gelöscht werden:
 1. `~/.claude/settings.json` öffnen
 2. Den Block mit `conventional-commit-guard.ps1` aus `hooks.PreToolUse` entfernen
-3. Alternativ: `Install-Hooks.ps1 -Uninstall` + `Install-Hooks.ps1` ausführen (registriert alle aktuellen Hooks neu). `-Uninstall` (gleiche Logik wie `Uninstall-Hooks.ps1`; nur dieses hat `-WhatIf` zur Vorschau) entfernt nur K.Agents-Hooks; fremde Hooks und übrige Einstellungen bleiben erhalten, der `hooks`-Block verschwindet nur, wenn er danach leer ist. Einträge, die sich nicht eindeutig K.Agents zuordnen lassen, bleiben bestehen und werden in der Ausgabe genannt.
+3. Alternativ: `Install-Hooks.ps1 -Uninstall` + `Install-Hooks.ps1` ausführen (registriert neu: den ReleaseFlow-Guardrail und die beiden Logging-Hooks `pre_tool_call`/`post_tool_call`; `secret-scanner` und `destructive-command-guard` registriert das Skript nicht, sie gibt es nur über das Plugin; die Logging-Hooks bleiben ohne `CLAUDE_PLUGIN_DATA` stumm). `-Uninstall` (gleiche Logik wie `Uninstall-Hooks.ps1`; nur dieses hat `-WhatIf` zur Vorschau) entfernt nur K.Agents-Hooks; fremde Hooks und übrige Einstellungen bleiben erhalten, der `hooks`-Block verschwindet nur, wenn er danach leer ist. Einträge, die sich nicht eindeutig K.Agents zuordnen lassen, bleiben bestehen und werden in der Ausgabe genannt.
 
 > **Wichtig:** Hooks werden von **Visual Studio 2026** nicht unterstützt (kein Plugin-System für Hooks).
 
@@ -283,16 +284,58 @@ Der `commit-msg` Hook wird als nativer git Hook installiert — er läuft bei JE
 
 ### 1.6.2 MCP-Server
 
-Das Plugin liefert zwei MCP-Server mit, die automatisch gestartet werden:
+Das Plugin liefert einen MCP-Server mit, der automatisch gestartet wird:
 
 | Server | Funktion |
 |--------|----------|
 | **Microsoft Learn** | Docs-Suche, API-Referenzen, Code-Beispiele (`microsoft_docs_search`, `microsoft_docs_fetch`, `microsoft_code_sample_search`) |
-| **GitHub** | Issues, PRs, Repos, Code-Suche, Advisory Database |
 
-Die Server sind in `.mcp.json` definiert und werden vom Plugin-System automatisch registriert.
+Er ist in `.mcp.json` definiert und wird vom Plugin-System automatisch registriert.
 
-**GitHub-Authentifizierung:** Verwendet `gh auth token` (GitHub CLI). Voraussetzung: `gh auth login` wurde einmalig ausgeführt.
+**GitHub:** Einen GitHub-MCP-Server liefert das Plugin nicht mit. Die Agents und Skills arbeiten mit der GitHub CLI (`gh`); Voraussetzung ist, dass `gh auth login` einmalig ausgeführt wurde. Wer den GitHub-MCP zusätzlich möchte, richtet ihn selbst ein (siehe unten).
+
+#### GitHub-MCP selbst ergänzen (optional)
+
+Das Token gehört in eine Umgebungsvariable, nie im Klartext in eine Konfigurationsdatei und nie in den Befehl. Lege dafür einen Personal Access Token an und setze ihn als `GITHUB_PERSONAL_ACCESS_TOKEN`.
+
+**Claude Code:** Trage den Server in die `.mcp.json` des Projekts ein. Claude Code ersetzt `${GITHUB_PERSONAL_ACCESS_TOKEN}` beim Start durch den Wert der Umgebungsvariable:
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Der Befehl `claude mcp add --transport http github https://api.githubcopilot.com/mcp/ --header "Authorization: Bearer <token>"` funktioniert ebenfalls, speichert den Token aber im Klartext in `~/.claude.json` und legt ihn in die Shell-History. Nutze ihn deshalb nur, wenn du das in Kauf nimmst. Quelle: [Claude Code — MCP](https://code.claude.com/docs/en/mcp).
+
+**VS Code:** `Ctrl+Shift+P` → `MCP: Add Server` → HTTP, oder die Datei `.vscode/mcp.json` anlegen. Der Token wird beim ersten Start abgefragt und im geschützten Speicher von VS Code abgelegt, nicht in der Datei:
+
+```json
+{
+  "inputs": [
+    { "type": "promptString", "id": "github-pat", "description": "GitHub Personal Access Token", "password": true }
+  ],
+  "servers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer ${input:github-pat}" }
+    }
+  }
+}
+```
+
+Quelle: [VS Code — MCP-Server](https://code.visualstudio.com/docs/copilot/customization/mcp-servers) und [MCP-Konfiguration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration). Dort steht auch: Server mit `inputs` werden nicht an Copilot-Harness-Sitzungen weitergereicht.
+
+> **Update von einer älteren Version:** Bis 1.21 brachte das Plugin den GitHub-Server selbst mit. Nach dem Update verschwindet er. Wer ihn braucht, ergänzt ihn wie oben.
 
 > **Wichtig:** MCP-Server werden von **Visual Studio 2026** nicht unterstützt.
 
@@ -443,7 +486,7 @@ Entfernt **nur** die Agents und Skills, die aus K.Agents stammen. Eigene Custom 
 4. Alternativ: `@dotnet-developer Erstelle eine Blazor-Komponente` eingeben
 5. Über das **Tools-Icon** im Chat die verfügbaren Tool-Namen prüfen
 
-> **Hinweis:** Hooks und MCP-Server werden in Visual Studio 2026 **nicht** unterstützt. Diese Features stehen nur über das Plugin-System in VS Code und Claude Code zur Verfügung. Das bedeutet: kein automatisches Logging und keine MCP-Tools (Microsoft Learn, GitHub) in VS 2026.
+> **Hinweis:** Hooks und MCP-Server werden in Visual Studio 2026 **nicht** unterstützt. Diese Features stehen nur über das Plugin-System in VS Code und Claude Code zur Verfügung. Das bedeutet: kein automatisches Logging und keine MCP-Tools (Microsoft Learn) in VS 2026.
 
 > **Quelle:** [Use built-in and custom agents](https://learn.microsoft.com/en-us/visualstudio/ide/copilot-specialized-agents?view=visualstudio#access-custom-agents) — *"In the Copilot Chat window, select the agent picker dropdown to see available agents."*
 
@@ -477,7 +520,7 @@ Alle Programme nutzen dieselben Agent-Dateien. Das Feld `tools` nennt deshalb di
 
 Agents ohne `edit` haben kein Datei-Schreibwerkzeug. Mit `execute` können sie trotzdem Befehle ausführen.
 
-Das Feld `model` enthält genau einen Claude-Code-Wert: `opus`, `sonnet` oder `haiku`. Kennt VS Code den Namen nicht, läuft der Agent mit dem im Chat gewählten Modell.
+Das Feld `model` enthält genau einen Claude-Code-Wert: `opus`, `sonnet` oder `haiku`. Kennt VS Code den Namen nicht, läuft der Agent erwartungsgemäß mit dem im Chat gewählten Modell (nicht geprüft).
 
 **Visual Studio 2026:** `Install-KAgentsVS.ps1` und `Update-KAgentsVS.ps1` entfernen beim Kopieren die Claude-Code-Namen und das Feld `model`. Es bleiben die Copilot-Aliase, und es gilt das Modell aus dem Model Picker. Tool-Namen unterscheiden sich je Copilot-Programm ([Microsoft Learn](https://learn.microsoft.com/en-us/visualstudio/ide/copilot-specialized-agents?view=visualstudio#specify-tools)): Prüfe über das **Tools-Icon** im Copilot Chat, welche Tools aktiv sind.
 

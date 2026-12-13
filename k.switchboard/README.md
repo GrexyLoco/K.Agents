@@ -173,6 +173,8 @@ model:
   - claude-sonnet-latest  # Falls nicht: nächstes in der Liste
 ```
 
+Die Agents in `plugins/kagents/` nutzen keine Modellliste (siehe 1.5.1).
+
 ### 1.6.2 Ebene 2 — Switchboard-Fallback-Kette (nach gescheiterter Request)
 
 Wenn K.Switchboard beim Weiterleiten einen Fehler erhält (Netzwerkfehler oder HTTP 4xx/5xx vom Provider), greift die konfigurierte `fallback_chains` in der `config.yaml`:

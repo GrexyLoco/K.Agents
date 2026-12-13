@@ -5,7 +5,7 @@
 [![Agents](https://img.shields.io/badge/Agents-16-blue)](.github/agents/)
 [![Skills](https://img.shields.io/badge/Skills-49-green)](.github/skills/)
 
-Kuratierte Sammlung von **16 Custom Agents** (15 spezialisierte + 1 Orchestrator), **49 Skills** und **2 MCP-Server** für VS Code Copilot, Visual Studio 2026 und Claude Code.
+Kuratierte Sammlung von **16 Custom Agents** (15 spezialisierte + 1 Orchestrator), **49 Skills** und **1 MCP-Server** für VS Code Copilot, Visual Studio 2026 und Claude Code.
 Optimiert für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
 
 ## 1.1 Inhaltsverzeichnis
@@ -99,7 +99,7 @@ Der Orchestrator ist der empfohlene Einstieg für alle Flows (Feature-Flow, CI/C
 ### 1.4.2 Strategie & Planung
 | Agent | Beschreibung | Model |
 |-------|-------------|-------|
-| [Planning Agent](plugins/kagents/agents/planning.agent.md) | Feature-Planung → GitHub Issues/Milestones | Opus |
+| [Planning Agent](plugins/kagents/agents/planning.agent.md) | Feature-Planung → GitHub Issues/Milestones (legt über `gh` erst nach deiner Freigabe an; ohne Anmeldung gibt er die Texte aus) | Opus |
 | [App Architect](plugins/kagents/agents/app-architect.agent.md) | .NET/Blazor/MAUI Architektur, Modular Monolith | Opus |
 | [Automation Architect](plugins/kagents/agents/automation-architect.agent.md) | CI/CD, Workflows, Release-Strategie | Opus |
 | [.NET Architect](plugins/kagents/agents/dotnet-architect.agent.md) | .NET-Technologieauswahl, Refactoring-Pläne | Opus |
@@ -163,14 +163,13 @@ Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude 
 
 ## 1.6 MCP-Server
 
-Das Plugin liefert zwei MCP-Server mit, die automatisch im Plugin-System (VS Code, Claude Code, Copilot CLI) gestartet werden:
+Das Plugin liefert einen MCP-Server mit, der automatisch im Plugin-System (VS Code, Claude Code, Copilot CLI) gestartet wird:
 
 | Server | Typ | Funktion | Tools |
 |--------|-----|----------|-------|
 | **Microsoft Learn** | HTTP | Offizielle Microsoft-Dokumentation und Code-Beispiele | `microsoft_docs_search`, `microsoft_docs_fetch`, `microsoft_code_sample_search` |
-| **GitHub** | HTTP | Issues, PRs, Repos, Code-Suche, Advisory Database | `list_issues`, `search_code`, `create_pull_request`, u.v.m. |
 
-> **Voraussetzung GitHub MCP:** `gh auth login` muss einmalig ausgeführt worden sein.
+> **GitHub-MCP:** Das Plugin liefert ihn nicht mit. Die Agents nutzen für GitHub die `gh`-CLI (`gh auth login` einmalig ausführen). Wer den GitHub-MCP trotzdem will, richtet ihn selbst ein: [INSTALLATION.md](INSTALLATION.md#162-mcp-server).
 
 > **Hinweis:** MCP-Server werden von Visual Studio 2026 nicht unterstützt. Siehe [INSTALLATION.md](INSTALLATION.md#was-das-plugin-mitliefert) für Details.
 

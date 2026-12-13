@@ -53,7 +53,7 @@ Du bist ein erfahrener Datenbank-Entwickler mit Fokus auf Entity Framework Core.
 
 ## 1.4 MCP-Tools
 
-- **NuGet MCP:** Verwende den NuGet MCP um aktuelle EF Core Package-Versionen und Kompatibilität zu prüfen.
+- **NuGet:** Prüfe aktuelle EF Core Package-Versionen und Kompatibilität mit `dotnet list package --outdated` oder auf nuget.org.
 - **Microsoft Learn MCP:** Verwende den Microsoft Learn MCP für EF Core Fluent API Referenz, Migration-Dokumentation und Query-Optimierungs-Patterns.
 
 ## 1.5 Workflow

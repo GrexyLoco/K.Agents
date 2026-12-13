@@ -148,7 +148,7 @@ jobs:
             exit 1
           }
 
-      - name: Validate Skill-Frontmatter (YAML-Kopf, name, description)
+      - name: Validate Skill- und Agent-Frontmatter (YAML-Kopf, name, description, tools, model)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -183,7 +183,7 @@ jobs:
             echo "|-------|--------|"
             echo "| PSScriptAnalyzer (plugins/kagents) | ${{ job.status }} |"
             echo "| Plugin-Manifest-Validation | ${{ job.status }} |"
-            echo "| Skill-Frontmatter-Validation | ${{ job.status }} |"
+            echo "| Skill- und Agent-Frontmatter | ${{ job.status }} |"
             echo "| Plugin-Version (nur Release-PR gegen master/main) | ${{ job.status }} |"
             echo "| Pester Unit-Tests (plugins/kagents, scripts/tests) | ${{ needs.unit-tests.result }} |"
           } >> "$GITHUB_STEP_SUMMARY"

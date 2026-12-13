@@ -18,7 +18,7 @@ Kuratierte Sammlung von Custom Agents und Skills für VS Code Copilot, Visual St
 
 | Agent | Beschreibung | Model |
 |-------|-------------|-------|
-| Planning Agent | Feature-Planung → GitHub Issues/Milestones | Opus |
+| Planning Agent | Feature-Planung → GitHub Issues/Milestones (legt über `gh` erst nach deiner Freigabe an; ohne Anmeldung gibt er die Texte aus) | Opus |
 | App Architect | .NET/Blazor/MAUI Architektur, Modular Monolith | Opus |
 | Automation Architect | CI/CD, Workflows, Release-Strategie | Opus |
 | .NET Architect | .NET-Technologieauswahl, Refactoring-Pläne | Opus |
@@ -138,15 +138,15 @@ Die Antwort sollte Claude CLI, Copilot CLI und den Orchestrator erwaehnen.
 
 ## 1.8 MCP-Server
 
-K.Agents bringt vorkonfigurierte MCP-Server mit. Bei Plugin-Installation werden alle MCPs automatisch registriert.
+K.Agents bringt einen vorkonfigurierten MCP-Server mit. Bei Plugin-Installation wird er automatisch registriert.
 
 ### 1.8.1 Inkludierte MCPs
 
 | MCP | Typ | Funktion | Genutzt von |
 |-----|-----|----------|-------------|
 | **Microsoft Learn** | HTTP | Offizielle MS/Azure Dokumentation, Code-Samples | `app-architect`, `dotnet-developer`, `azure-specialist`, `documentation` |
-| **NuGet** | STDIO | Package-Management, Vulnerabilities, READMEs | `dotnet-developer`, `security-auditor`, `app-architect` |
-| **GitHub** | STDIO | Repos, Issues, PRs, Code Search, Workflows | `planning`, `code-reviewer`, `git-forensics`, `automation-architect` |
+
+Einen GitHub-MCP liefert das Plugin nicht mit. Für GitHub (Issues, PRs, Workflows) nutzen die Agents die `gh`-CLI.
 
 ### 1.8.2 MCP-Status pruefen
 
@@ -164,24 +164,26 @@ Falls ein MCP nach Installation fehlt:
 
 ```bash
 # Microsoft Learn (HTTP, keine lokale Installation noetig)
-claude mcp add microsoftdocs/mcp --url https://learn.microsoft.com/api/mcp
-
-# NuGet (benoetigt .NET SDK / dnx)
-claude mcp add com.microsoft/nuget
-
-# GitHub (benoetigt lokale github-mcp-server Installation)
-claude mcp add io.github.github/github-mcp-server
+claude mcp add --transport http microsoftdocs https://learn.microsoft.com/api/mcp
 ```
 
-### 1.8.4 GitHub MCP: Credentials
+### 1.8.4 GitHub-MCP selbst ergaenzen (optional)
 
-Standard: CLI-Auth via `gh auth token`.
-Override: Umgebungsvariable `GITHUB_TOKEN` setzen.
+Nach dem Update von 1.21 oder aelter verschwindet der fruehere GitHub-Server des Plugins. Wer ihn braucht, traegt ihn selbst ein. Der Token kommt aus der Umgebungsvariable `GITHUB_PERSONAL_ACCESS_TOKEN`, nie als Klartext in eine Datei oder den Befehl. Eintrag in der `.mcp.json` des Projekts (Claude Code ersetzt `${…}` beim Start):
 
-```powershell
-# GITHUB_TOKEN setzen (optional)
-$env:GITHUB_TOKEN = (gh auth token)
+```json
+{
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" }
+    }
+  }
+}
 ```
+
+Vollstaendige Anleitung, auch fuer VS Code: [INSTALLATION.md](../../INSTALLATION.md#162-mcp-server).
 
 ## 1.9 Logging & Audit-Trail
 
@@ -238,10 +240,10 @@ Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' '*.jsonl') |
 
 ### 1.9.4 Log-Rotation
 
-Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14, höchstens 365) gelöscht. Manuell (mit gesetztem `CLAUDE_PLUGIN_DATA`, siehe oben):
+Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14, höchstens 365) gelöscht. Manuell (mit gesetztem `CLAUDE_PLUGIN_DATA`, siehe oben; `<Plugin-Ordner>` ist der Installationsordner des Plugins unter `~/.claude/plugins/cache/`):
 
 ```powershell
-& (Join-Path $env:CLAUDE_PLUGIN_ROOT 'tools' 'cleanup-logs.ps1') -RetentionDays 14
+& '<Plugin-Ordner>/tools/cleanup-logs.ps1' -RetentionDays 14
 ```
 
 ## 1.10 ReleaseFlow-Guardrail
@@ -257,6 +259,7 @@ Branching-Prozess umgehen wuerden.
 | `gh pr create --base master` | Head-Branch muss `release/v*` sein | Nur Stable-PRs |
 | `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen (nur in Repos ohne `auto-pr.yml`, auf Befehl des Users) |
 | `gh pr merge` | Head-Branch muss `release/v*` sein | Nur von release-Branches |
+| `git push` auf `feature/*` oder `fix/*` | Es muss ein aktiver Release-Train existieren | Nur mit aktivem Train |
 
 > **Hinweis:** In ReleaseFlow-Repos legt `auto-pr.yml` den PR fuer `feature/*` und `fix/*` beim Push an
 > (Retry: `gh workflow run auto-pr.yml --ref <branch>`). `gh pr create` ist nur die Ausnahme fuer Repos
@@ -273,7 +276,7 @@ feature/* oder fix/*  →  dev/vX.Y.Z  →  release/vX.Y.Z  →  master
 Der Guardrail ist nur aktiv in Repos, die ReleaseFlow verwenden. Erkennungs-Marker:
 
 - `.releaseflow` Datei im Repo-Root
-- `releaseflow.json` Datei im Repo-Root
+- `releaseflow.json` Datei im Repo-Root oder `.github/releaseflow.json`
 - `action.yml` mit `K.Actions.ReleaseFlow`-Referenz
 - `.github/workflows/*.yml` mit `K.Actions.ReleaseFlow`-Referenz
 
