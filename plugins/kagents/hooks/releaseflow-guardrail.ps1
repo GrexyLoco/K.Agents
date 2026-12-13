@@ -44,7 +44,6 @@ $ErrorActionPreference = 'Stop'
 $hookData = Read-HookStdin
 
 # Konstanten
-$MaxCommandLogLength = 200
 $UnknownBaseBranch   = 'master/main (unbekannt)'
 
 # Nur Bash-Tool-Aufrufe pruefen
@@ -108,14 +107,7 @@ if (-not (Test-IsReleaseFlowRepo -RepoPath $cwd)) { exit 0 }
 # --- Break-Glass: RELEASEFLOW_BYPASS=1 ---
 if ($env:RELEASEFLOW_BYPASS -eq '1') {
     # Bypass-Nutzung ins Log schreiben (kein Block)
-    $logFile = Initialize-LogFile
-    @{
-        timestamp  = (Get-Date -Format 'o')
-        event      = 'releaseflow_guardrail_bypass'
-        command    = $(if ($command.Length -gt $MaxCommandLogLength) { $command.Substring(0, $MaxCommandLogLength) + '...' } else { $command })
-        cwd        = $cwd
-        session_id = $hookData['session_id']
-    } | ConvertTo-Json -Compress | Add-Content -Path $logFile -Encoding utf8
+    Write-GuardEvent -Event 'releaseflow_guardrail_bypass' -HookData $hookData
     exit 0
 }
 

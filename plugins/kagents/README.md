@@ -177,12 +177,12 @@ $env:GITHUB_TOKEN = (gh auth token)
 
 ## 1.9 Logging & Audit-Trail
 
-K.Agents loggt alle Agent-Aktivitaeten automatisch via Hooks.
+K.Agents notiert Blockaden und Umgehungen der Schutz-Hooks immer (ohne Befehlstext: nur Zeit, Sitzung, Ereignis, Werkzeug, Mustername). Das Protokoll jedes Werkzeugaufrufs ist standardmäßig aus und per Plugin-Einstellung `tool_logging` zuschaltbar. Ohne `CLAUDE_PLUGIN_DATA` (z. B. Copilot) wird nichts protokolliert.
 
 ### 1.9.1 Log-Verzeichnis
 
 ```
-${CLAUDE_PLUGIN_ROOT}/logs/
+${CLAUDE_PLUGIN_DATA}/logs/
 ├── 2026-04-05.jsonl
 ├── 2026-04-06.jsonl
 └── ...
@@ -204,12 +204,12 @@ Format: **JSONL** — eine JSON-Zeile pro Event, ein File pro Tag.
 
 ```powershell
 # Alle Fehler von heute
-Get-Content (Join-Path $env:CLAUDE_PLUGIN_ROOT 'logs' "$(Get-Date -Format 'yyyy-MM-dd').jsonl") |
+Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' "$(Get-Date -Format 'yyyy-MM-dd').jsonl") |
     ConvertFrom-Json |
     Where-Object { $_.event -eq 'error' }
 
 # Haeufigkeit pro Agent
-Get-Content (Join-Path $env:CLAUDE_PLUGIN_ROOT 'logs' '*.jsonl') |
+Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' '*.jsonl') |
     ConvertFrom-Json |
     Group-Object agent |
     Sort-Object Count -Descending
@@ -218,8 +218,8 @@ Get-Content (Join-Path $env:CLAUDE_PLUGIN_ROOT 'logs' '*.jsonl') |
 ### 1.9.4 Log-Rotation
 
 ```powershell
-# Logs aelter als 30 Tage loeschen
-& (Join-Path $PSScriptRoot 'scripts' 'cleanup-logs.ps1') -RetentionDays 30
+# Aufbewahrung: beim Sitzungsstart werden *.jsonl älter als log_retention_days (Standard 14) gelöscht; manuell:
+& (Join-Path $env:CLAUDE_PLUGIN_ROOT 'tools' 'cleanup-logs.ps1') -RetentionDays 14
 ```
 
 ## 1.10 ReleaseFlow-Guardrail

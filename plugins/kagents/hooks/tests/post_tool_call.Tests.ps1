@@ -5,8 +5,11 @@ Set-StrictMode -Version Latest
 BeforeAll {
     $script:PluginRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     $env:CLAUDE_PLUGIN_ROOT = $script:PluginRoot
+    $script:PluginData = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
+    $env:CLAUDE_PLUGIN_DATA = $script:PluginData
+    $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = 'true'
     $script:GuardPath = Join-Path $PSScriptRoot '..' 'post_tool_call.ps1'
-    $script:LogFile   = Join-Path $script:PluginRoot 'logs' "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
+    $script:LogFile   = Join-Path $script:PluginData 'logs' "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
 
     function script:Invoke-Hook([hashtable]$HookData) {
         $HookData | ConvertTo-Json -Compress -Depth 10 |
@@ -25,7 +28,8 @@ BeforeAll {
 }
 
 AfterAll {
-    Remove-Item $script:PluginRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $script:PluginRoot, $script:PluginData -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:CLAUDE_PLUGIN_DATA, Env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING -ErrorAction SilentlyContinue
 }
 
 Describe 'post_tool_call' {

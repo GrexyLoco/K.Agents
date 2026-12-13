@@ -4,6 +4,7 @@ Set-StrictMode -Version Latest
 
 BeforeAll {
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
+    $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
     $script:GuardPath = Join-Path $PSScriptRoot '..' 'crossplatform-lint-guard.ps1'
     Remove-Item Env:KAGENTS_LINT_BYPASS  -ErrorAction SilentlyContinue
     Remove-Item Env:KAGENTS_LINT_FULL    -ErrorAction SilentlyContinue

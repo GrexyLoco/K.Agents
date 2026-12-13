@@ -1,5 +1,18 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.ps1\"",
+            "windows": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.ps1\"",
+            "linux": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/session_start.ps1'",
+            "osx": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/session_start.ps1'"
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "hooks": [

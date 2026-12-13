@@ -31,13 +31,7 @@ if ($filePath -notmatch '\.ps1$') { exit 0 }
 if ($filePath -match '(vendor|node_modules)[/\\]') { exit 0 }
 
 if ($env:KAGENTS_LINT_BYPASS -eq '1') {
-    $logFile = Initialize-LogFile
-    Write-HookLogEntry -LogFile $logFile -Entry ([ordered]@{
-        timestamp  = (Get-Date -Format 'o')
-        session_id = $hookData['session_id']
-        event      = 'lint_guard_bypass'
-        file_path  = $filePath
-    })
+    Write-GuardEvent -Event 'lint_guard_bypass' -HookData $hookData
     exit 0
 }
 

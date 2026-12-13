@@ -4,6 +4,7 @@ Set-StrictMode -Version Latest
 
 BeforeAll {
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
+    $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
     $script:GuardPath = Join-Path $PSScriptRoot '..' 'destructive-command-guard.ps1'
     Remove-Item Env:KAGENTS_DESTRUCTIVE_BYPASS -ErrorAction SilentlyContinue
 

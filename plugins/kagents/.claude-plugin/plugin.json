@@ -16,5 +16,20 @@
     "azure",
     "releaseflow"
   ],
-  "mcpServers": "./.mcp.json"
+  "mcpServers": "./.mcp.json",
+  "userConfig": {
+    "tool_logging": {
+      "type": "boolean",
+      "title": "Werkzeug-Protokoll",
+      "description": "Protokolliert jeden Werkzeugaufruf (Eingabe-Vorschau, Sitzungszusammenfassung) unter ${CLAUDE_PLUGIN_DATA}/logs. Blockaden und Umgehungen der Schutz-Hooks werden unabhaengig davon ohne Befehlstext notiert.",
+      "default": false
+    },
+    "log_retention_days": {
+      "type": "number",
+      "title": "Aufbewahrung in Tagen",
+      "description": "Protokolle, die aelter sind, werden beim Sitzungsstart geloescht.",
+      "default": 14,
+      "min": 1
+    }
+  }
 }

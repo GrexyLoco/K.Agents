@@ -1,41 +1,40 @@
 #Requires -Version 7.4
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
 
 <#
 .SYNOPSIS
-    Loescht K.Agents Log-Dateien und behaelt die letzten N Tage.
+    Loescht K.Agents Log-Dateien, die aelter als die Aufbewahrungsfrist sind.
 
-.PARAMETER Keep
-    Anzahl der Log-Dateien die behalten werden. Standard: 7.
+.DESCRIPTION
+    Arbeitet ausschliesslich auf *.jsonl direkt in ${CLAUDE_PLUGIN_DATA}/logs (nicht rekursiv),
+    nach Alter. Die Datei des heutigen Tages wird nie geloescht. Ist CLAUDE_PLUGIN_DATA nicht
+    gesetzt oder leer, wird nichts geloescht.
+
+.PARAMETER RetentionDays
+    Aufbewahrungsfrist in Tagen (mindestens 1). Standard: 14.
 
 .EXAMPLE
     .\cleanup-logs.ps1
-    # Behaelt die letzten 7 Log-Dateien
+    # Loescht Log-Dateien, die aelter als 14 Tage sind
 
 .EXAMPLE
-    .\cleanup-logs.ps1 -Keep 3
-    # Behaelt die letzten 3 Log-Dateien
+    .\cleanup-logs.ps1 -RetentionDays 3
+    # Loescht Log-Dateien, die aelter als 3 Tage sind
 #>
 param(
-    [int]$Keep = 7
+    [ValidateRange(1, 36500)]
+    [int]$RetentionDays = 14
 )
 
-$pluginRoot = if ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } else { Split-Path -Parent $PSScriptRoot }
-$logDir = Join-Path $pluginRoot 'logs'
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
 
-if (-not (Test-Path $logDir)) {
-    Write-Output "Log-Verzeichnis nicht gefunden: $logDir"
+. (Join-Path (Join-Path $PSScriptRoot '..' 'hooks') 'HookHelpers.ps1')
+
+$logDir = Get-HookLogDir
+if (-not $logDir) {
+    Write-Output 'CLAUDE_PLUGIN_DATA ist nicht gesetzt, es wird nichts geloescht.'
     return
 }
 
-$logs = Get-ChildItem -Path $logDir -Filter '*.jsonl' | Sort-Object Name
-
-if ($logs.Count -le $Keep) {
-    Write-Output "$($logs.Count) Log-Datei(en) vorhanden, nichts zu bereinigen (Keep: $Keep)."
-    return
-}
-
-$toRemove = $logs | Select-Object -First ($logs.Count - $Keep)
-$toRemove | Remove-Item -Force
-Write-Output "$($toRemove.Count) Log-Datei(en) geloescht, $Keep behalten."
+$removed = Remove-ExpiredHookLog -LogDir $logDir -RetentionDays $RetentionDays
+Write-Output "$removed Log-Datei(en) geloescht (aelter als $RetentionDays Tage)."

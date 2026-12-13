@@ -29,23 +29,139 @@ function Read-HookStdin {
     } else { @{} }
 }
 
-function Initialize-LogFile {
+function Get-HookLogDir {
     <#
     .SYNOPSIS
-        Ermittelt den Log-Pfad und erstellt das Verzeichnis bei Bedarf.
-    .OUTPUTS
-        System.String — vollstaendiger Pfad zur heutigen .jsonl Log-Datei.
+        Liefert den Protokollordner ${CLAUDE_PLUGIN_DATA}/logs oder $null.
+    .DESCRIPTION
+        Ist CLAUDE_PLUGIN_DATA nicht gesetzt oder leer (z. B. Copilot), gibt es keinen
+        Protokollordner. Nie auf den Plugin-Ordner oder den Arbeitsordner ausweichen.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param()
 
-    $pluginRoot = if ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } else { Split-Path -Parent $PSScriptRoot }
-    $logDir = Join-Path $pluginRoot 'logs'
-    if (-not (Test-Path $logDir)) {
-        New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    if ([string]::IsNullOrWhiteSpace($env:CLAUDE_PLUGIN_DATA)) { return $null }
+    Join-Path $env:CLAUDE_PLUGIN_DATA 'logs'
+}
+
+function Test-ToolLoggingEnabled {
+    <#
+    .SYNOPSIS
+        Prueft, ob die Protokollierung jedes Werkzeugaufrufs aktiv ist.
+    .DESCRIPTION
+        Aktiv nur bei explizitem true/1 in CLAUDE_PLUGIN_OPTION_TOOL_LOGGING (Optionswerte
+        kommen als Strings an) und gesetztem CLAUDE_PLUGIN_DATA. Alles andere ist aus.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    if (-not (Get-HookLogDir)) { return $false }
+    $value = "$($env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING)".Trim()
+    $value -eq 'true' -or $value -eq '1'
+}
+
+function Get-LogRetentionDays {
+    <#
+    .SYNOPSIS
+        Liefert die Aufbewahrungsfrist in Tagen aus CLAUDE_PLUGIN_OPTION_LOG_RETENTION_DAYS.
+        Ungueltige Werte (leer, Text, kleiner 1) fallen auf 14 zurueck.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param()
+
+    $parsed = 0.0
+    $ok = [double]::TryParse("$($env:CLAUDE_PLUGIN_OPTION_LOG_RETENTION_DAYS)".Trim(),
+        [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)
+    if ($ok -and $parsed -ge 1 -and $parsed -le 36500) { return [int][math]::Floor($parsed) }
+    14
+}
+
+function Initialize-LogFile {
+    <#
+    .SYNOPSIS
+        Ermittelt den Log-Pfad und erstellt das Verzeichnis bei Bedarf.
+    .OUTPUTS
+        System.String — Pfad zur heutigen .jsonl Log-Datei, oder $null wenn kein Protokollordner
+        existiert (CLAUDE_PLUGIN_DATA fehlt) oder nicht angelegt werden kann.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $logDir = Get-HookLogDir
+    if (-not $logDir) { return $null }
+    try {
+        if (-not (Test-Path -LiteralPath $logDir)) {
+            New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+        }
+        Join-Path $logDir "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
+    } catch { $null }
+}
+
+function Write-GuardEvent {
+    <#
+    .SYNOPSIS
+        Notiert ein Guard-Ereignis (Block oder Bypass) — immer, unabhaengig von tool_logging.
+    .DESCRIPTION
+        Schreibt nur Zeit, Sitzung, Ereignis, Werkzeug und Mustername. Nie Befehlstext,
+        Dateipfade oder Dateiinhalt. Ohne CLAUDE_PLUGIN_DATA wird nichts geschrieben.
+        Ein Schreibfehler wird verschluckt: er darf weder einen Aufruf blockieren noch eine
+        Block-Entscheidung verhindern.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Event,
+        [Parameter(Mandatory)][AllowNull()][hashtable]$HookData,
+        [string]$PatternName
+    )
+
+    try {
+        $logFile = Initialize-LogFile
+        if (-not $logFile) { return }
+        $entry = [ordered]@{
+            timestamp  = (Get-Date -Format 'o')
+            session_id = if ($HookData -and $HookData.ContainsKey('session_id')) { $HookData['session_id'] } else { $null }
+            event      = $Event
+            tool_name  = if ($HookData -and $HookData.ContainsKey('tool_name')) { $HookData['tool_name'] } else { $null }
+        }
+        if ($PatternName) { $entry['pattern_name'] = $PatternName }
+        Write-HookLogEntry -LogFile $logFile -Entry $entry
+    } catch { $null = $_ }
+}
+
+function Remove-ExpiredHookLog {
+    <#
+    .SYNOPSIS
+        Loescht *.jsonl direkt im Protokollordner, die aelter als die Frist sind.
+    .DESCRIPTION
+        Arbeitet nur im uebergebenen Ordner (nicht rekursiv), nur auf regulaere *.jsonl-Dateien
+        (keine Links), nach Alter (LastWriteTime). Die Datei des heutigen Tages wird nie geloescht.
+        Ein leerer Pfad loescht nichts.
+    .OUTPUTS
+        System.Int32 — Anzahl geloeschter Dateien.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [AllowNull()][AllowEmptyString()][string]$LogDir,
+        [Parameter(Mandatory)][ValidateRange(1, 36500)][int]$RetentionDays
+    )
+
+    if ([string]::IsNullOrWhiteSpace($LogDir)) { return 0 }
+    if (-not (Test-Path -LiteralPath $LogDir -PathType Container)) { return 0 }
+    $cutoff = (Get-Date).AddDays(-$RetentionDays)
+    $todayName = "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
+    $removed = 0
+    foreach ($file in (Get-ChildItem -LiteralPath $LogDir -Filter '*.jsonl' -File -ErrorAction SilentlyContinue)) {
+        if ($file.LinkType) { continue }
+        if ($file.Name -eq $todayName) { continue }
+        if ($file.LastWriteTime -ge $cutoff) { continue }
+        try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop; $removed++ } catch { $null = $_ }
     }
-    Join-Path $logDir "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
+    $removed
 }
 
 function New-CorrelationId {
@@ -95,18 +211,25 @@ function Write-HookLogEntry {
     <#
     .SYNOPSIS
         Schreibt einen Log-Eintrag als kompaktes JSON in die tagesaktuelle Log-Datei.
+        Schreibfehler und fehlende Log-Datei werden verschluckt.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
+        [AllowNull()][AllowEmptyString()]
         [string]$LogFile,
 
         [Parameter(Mandatory)]
         [System.Collections.Specialized.OrderedDictionary]$Entry
     )
 
-    $json = $Entry | ConvertTo-Json -Compress
-    Add-Content -Path $LogFile -Value $json -Encoding utf8
+    # Ohne Log-Datei (kein CLAUDE_PLUGIN_DATA) oder bei Schreibfehler: still nichts tun.
+    # Ein Protokollfehler darf weder einen Aufruf blockieren noch eine Block-Entscheidung verhindern.
+    if ([string]::IsNullOrWhiteSpace($LogFile)) { return }
+    try {
+        $json = $Entry | ConvertTo-Json -Compress
+        Add-Content -LiteralPath $LogFile -Value $json -Encoding utf8
+    } catch { $null = $_ }
 }
 
 function New-SessionSummary {

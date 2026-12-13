@@ -1,0 +1,325 @@
+#Requires -Version 7.4
+Set-StrictMode -Version Latest
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
+
+# Tests fuer #280: Protokolle liegen unter CLAUDE_PLUGIN_DATA, Werkzeug-Protokoll ist per
+# Einstellung zuschaltbar, Guard-Ereignisse ohne Befehlstext, Aufbewahrung beim Sitzungsstart.
+
+BeforeAll {
+    $script:HooksDir = Join-Path $PSScriptRoot '..'
+    $script:PluginDir = Join-Path $PSScriptRoot '..' '..'
+    $script:Today = Get-Date -Format 'yyyy-MM-dd'
+    $script:EnvNames = 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_PLUGIN_OPTION_TOOL_LOGGING',
+        'CLAUDE_PLUGIN_OPTION_LOG_RETENTION_DAYS', 'KAGENTS_SECRET_BYPASS', 'KAGENTS_DESTRUCTIVE_BYPASS',
+        'KAGENTS_LINT_BYPASS', 'RELEASEFLOW_BYPASS'
+
+    function script:New-TempDir {
+        $p = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-log-$(New-Guid)"
+        $null = New-Item -ItemType Directory -Path $p
+        $p
+    }
+
+    # Startet ein Hook-Skript in einem eigenen pwsh-Prozess mit exakt der angegebenen Umgebung.
+    function script:Invoke-HookScript {
+        param([string]$Script, [hashtable]$HookData, [hashtable]$EnvVars = @{})
+        $saved = @{}
+        foreach ($n in $script:EnvNames) { $saved[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $null) }
+        try {
+            foreach ($k in $EnvVars.Keys) { [Environment]::SetEnvironmentVariable($k, $EnvVars[$k]) }
+            $out = ($HookData | ConvertTo-Json -Compress -Depth 10) |
+                pwsh -NoProfile -NonInteractive -File (Join-Path $script:HooksDir $Script) 2>$null
+            [pscustomobject]@{ Output = ($out -join "`n"); ExitCode = $LASTEXITCODE }
+        } finally {
+            foreach ($n in $script:EnvNames) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
+        }
+    }
+
+    function script:Get-LogLines([string]$Data) {
+        $dir = Join-Path $Data 'logs'
+        if (-not (Test-Path $dir)) { return @() }
+        @(Get-ChildItem $dir -Filter '*.jsonl' -File | ForEach-Object { Get-Content $_.FullName -Encoding utf8 } |
+            Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+    }
+
+    function script:Get-AllFiles([string]$Dir) { @(Get-ChildItem $Dir -Recurse -Force -File -ErrorAction SilentlyContinue) }
+
+    function script:New-AgedFile([string]$Path, [int]$DaysOld) {
+        Set-Content $Path 'x'
+        (Get-Item $Path).LastWriteTime = (Get-Date).AddDays(-$DaysOld)
+    }
+
+    $script:Secret = 'ghp_' + ('B' * 36)
+    # Zur Laufzeit zusammengesetzt, damit der Lint-Guard den Testtext nicht selbst trifft
+    $script:Wh = 'Write-' + 'Host'
+}
+
+Describe 'Manifest und hooks.json' {
+    It 'plugin.json deklariert userConfig tool_logging (boolean, false) und log_retention_days (number, 14, min 1)' {
+        $m = Get-Content (Join-Path $script:PluginDir '.claude-plugin' 'plugin.json') -Raw | ConvertFrom-Json
+        $m.userConfig.tool_logging.type | Should -Be 'boolean'
+        $m.userConfig.tool_logging.default | Should -Be $false
+        $m.userConfig.log_retention_days.type | Should -Be 'number'
+        $m.userConfig.log_retention_days.default | Should -Be 14
+        $m.userConfig.log_retention_days.min | Should -Be 1
+    }
+    It 'hooks.json registriert einen SessionStart-Hook' {
+        $h = Get-Content (Join-Path $script:HooksDir 'hooks.json') -Raw | ConvertFrom-Json
+        $h.hooks.SessionStart | Should -Not -BeNullOrEmpty
+        ($h.hooks.SessionStart | ConvertTo-Json -Depth 10) | Should -Match 'session_start\.ps1'
+    }
+}
+
+Describe 'Werkzeug-Protokoll (pre/post)' {
+    BeforeEach {
+        $script:Root = New-TempDir
+        $script:Data = New-TempDir
+    }
+    AfterEach { Remove-Item $script:Root, $script:Data -Recurse -Force -ErrorAction SilentlyContinue }
+
+    Context 'Option aus' {
+        It 'pre schreibt nichts, auch nicht den Sitzungsstatus (<Value>)' -ForEach @(@{ Value = $null }, @{ Value = 'false' }, @{ Value = '0' }, @{ Value = '' }, @{ Value = 'yes' }, @{ Value = 'TRUEISH' }) {
+            $e = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $script:Data }
+            if ($null -ne $Value) { $e['CLAUDE_PLUGIN_OPTION_TOOL_LOGGING'] = $Value }
+            $r = Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'ls' } } $e
+            $r.ExitCode | Should -Be 0
+            Get-AllFiles $script:Data | Should -BeNullOrEmpty
+            Get-AllFiles $script:Root | Should -BeNullOrEmpty
+        }
+        It 'post schreibt nichts' {
+            $e = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $script:Data }
+            Invoke-HookScript 'post_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'ls' } } $e | Out-Null
+            Get-AllFiles $script:Data | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Option an' {
+        It 'pre/post schreiben nach CLAUDE_PLUGIN_DATA/logs, nicht in den Plugin-Ordner (<_>)' -ForEach @('true', 'TRUE', '1') {
+            $e = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $script:Data; CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = $_ }
+            Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'ls' } } $e | Out-Null
+            Invoke-HookScript 'post_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'ls' } } $e | Out-Null
+            (Get-LogLines $script:Data).event | Should -Contain 'pre_tool_use'
+            (Get-LogLines $script:Data).event | Should -Contain 'post_tool_use'
+            Test-Path (Join-Path $script:Data 'logs' '.last-session') | Should -BeTrue
+            Get-AllFiles $script:Root | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Ohne CLAUDE_PLUGIN_DATA (z. B. Copilot)' {
+        It 'schreibt nirgends etwas, auch nicht bei eingeschalteter Option' {
+            $e = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = 'true' }
+            $r1 = Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'ls' } } $e
+            $r2 = Invoke-HookScript 'post_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'ls' } } $e
+            $r1.ExitCode | Should -Be 0
+            $r2.ExitCode | Should -Be 0
+            Get-AllFiles $script:Root | Should -BeNullOrEmpty
+            Test-Path (Join-Path $script:PluginDir 'logs') | Should -BeFalse
+        }
+    }
+
+    Context 'Protokollfehler' {
+        It 'blockiert nichts und bricht nicht ab, wenn der Logordner nicht anlegbar ist' {
+            $blocker = Join-Path $script:Data 'blocker'
+            Set-Content $blocker 'x'
+            $e = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $blocker; CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = 'true' }
+            $r = Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'ls' } } $e
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -BeNullOrEmpty
+            $r2 = Invoke-HookScript 'post_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'ls' } } $e
+            $r2.ExitCode | Should -Be 0
+        }
+    }
+}
+
+Describe 'Guard-Ereignisse' {
+    BeforeEach {
+        $script:Root = New-TempDir
+        $script:Data = New-TempDir
+        $script:Env = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $script:Data }
+    }
+    AfterEach { Remove-Item $script:Root, $script:Data -Recurse -Force -ErrorAction SilentlyContinue }
+
+    Context 'destructive-command-guard' {
+        It 'notiert Block ohne Befehlstext, auch bei ausgeschaltetem Werkzeug-Protokoll' {
+            $r = Invoke-HookScript 'destructive-command-guard.ps1' @{ tool_name = 'Bash'; session_id = 's9'; tool_input = @{ command = 'git reset --hard HEAD~3' } } $script:Env
+            ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
+            $lines = Get-LogLines $script:Data
+            $lines.Count | Should -Be 1
+            $lines[0].event | Should -Be 'destructive_guard_block'
+            $lines[0].session_id | Should -Be 's9'
+            $lines[0].tool_name | Should -Be 'Bash'
+            $lines[0].pattern_name | Should -Be 'git reset --hard'
+            $lines[0].timestamp | Should -Not -BeNullOrEmpty
+            $lines[0].PSObject.Properties.Name | Should -Not -Contain 'command'
+            (Get-ChildItem (Join-Path $script:Data 'logs') | Get-Content -Raw) | Should -Not -Match 'HEAD~3'
+        }
+        It 'notiert Bypass ohne Befehlstext' {
+            $e = $script:Env + @{ KAGENTS_DESTRUCTIVE_BYPASS = '1' }
+            Invoke-HookScript 'destructive-command-guard.ps1' @{ tool_name = 'Bash'; session_id = 's9'; tool_input = @{ command = 'git reset --hard HEAD~3' } } $e | Out-Null
+            $l = Get-LogLines $script:Data
+            $l[0].event | Should -Be 'destructive_guard_bypass'
+            (Get-ChildItem (Join-Path $script:Data 'logs') | Get-Content -Raw) | Should -Not -Match 'HEAD~3'
+        }
+        It 'blockiert trotz nicht beschreibbarem Logordner weiterhin' {
+            $blocker = Join-Path $script:Data 'blocker'
+            Set-Content $blocker 'x'
+            $e = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $blocker }
+            $r = Invoke-HookScript 'destructive-command-guard.ps1' @{ tool_name = 'Bash'; session_id = 's9'; tool_input = @{ command = 'git reset --hard' } } $e
+            $r.ExitCode | Should -Be 0
+            ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
+        }
+        It 'laesst harmlosen Befehl trotz Logfehler und Bypass durch' {
+            $blocker = Join-Path $script:Data 'blocker'
+            Set-Content $blocker 'x'
+            $e = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $blocker; KAGENTS_DESTRUCTIVE_BYPASS = '1' }
+            $r = Invoke-HookScript 'destructive-command-guard.ps1' @{ tool_name = 'Bash'; session_id = 's9'; tool_input = @{ command = 'git status' } } $e
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -BeNullOrEmpty
+        }
+        It 'schreibt ohne CLAUDE_PLUGIN_DATA nirgends hin, blockiert aber' {
+            $r = Invoke-HookScript 'destructive-command-guard.ps1' @{ tool_name = 'Bash'; session_id = 's9'; tool_input = @{ command = 'git reset --hard' } } @{ CLAUDE_PLUGIN_ROOT = $script:Root }
+            ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
+            Get-AllFiles $script:Root | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'secret-scanner' {
+        It 'notiert Block mit Mustername, ohne das Geheimnis' {
+            $r = Invoke-HookScript 'secret-scanner.ps1' @{ tool_name = 'Bash'; session_id = 's8'; tool_input = @{ command = "echo $($script:Secret)" } } $script:Env
+            ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
+            $l = Get-LogLines $script:Data
+            $l[0].event | Should -Be 'secret_scanner_block'
+            $l[0].pattern_name | Should -Be 'GitHub PAT'
+            $l[0].session_id | Should -Be 's8'
+            (Get-ChildItem (Join-Path $script:Data 'logs') | Get-Content -Raw) | Should -Not -Match 'BBBB'
+        }
+        It 'notiert Bypass' {
+            $e = $script:Env + @{ KAGENTS_SECRET_BYPASS = '1' }
+            Invoke-HookScript 'secret-scanner.ps1' @{ tool_name = 'Bash'; session_id = 's8'; tool_input = @{ command = "echo $($script:Secret)" } } $e | Out-Null
+            (Get-LogLines $script:Data)[0].event | Should -Be 'secret_scanner_bypass'
+        }
+        It 'blockiert trotz Logfehler weiterhin' {
+            $blocker = Join-Path $script:Data 'blocker'
+            Set-Content $blocker 'x'
+            $e = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $blocker }
+            $r = Invoke-HookScript 'secret-scanner.ps1' @{ tool_name = 'Bash'; session_id = 's8'; tool_input = @{ command = "echo $($script:Secret)" } } $e
+            ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
+        }
+        It 'laesst harmlosen Aufruf bei Logfehler durch' {
+            $blocker = Join-Path $script:Data 'blocker'
+            Set-Content $blocker 'x'
+            $e = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $blocker; KAGENTS_SECRET_BYPASS = '1' }
+            $r = Invoke-HookScript 'secret-scanner.ps1' @{ tool_name = 'Bash'; session_id = 's8'; tool_input = @{ command = 'ls' } } $e
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'crossplatform-lint-guard' {
+        It 'notiert Bypass ohne Dateipfad' {
+            $e = $script:Env + @{ KAGENTS_LINT_BYPASS = '1' }
+            Invoke-HookScript 'crossplatform-lint-guard.ps1' @{ tool_name = 'Write'; session_id = 's7'; tool_input = @{ file_path = 'geheim-name.ps1'; content = "$($script:Wh) x" } } $e | Out-Null
+            $l = Get-LogLines $script:Data
+            $l[0].event | Should -Be 'lint_guard_bypass'
+            $l[0].PSObject.Properties.Name | Should -Not -Contain 'file_path'
+        }
+    }
+
+    Context 'releaseflow-guardrail' {
+        It 'notiert Bypass ohne Befehlstext und ohne cwd' {
+            $repo = New-TempDir
+            try {
+                Set-Content (Join-Path $repo '.releaseflow') ''
+                $e = $script:Env + @{ RELEASEFLOW_BYPASS = '1' }
+                Invoke-HookScript 'releaseflow-guardrail.ps1' @{ tool_name = 'Bash'; session_id = 's6'; cwd = $repo; tool_input = @{ command = 'git push origin zweig-xyz' } } $e | Out-Null
+                $l = Get-LogLines $script:Data
+                $l[0].event | Should -Be 'releaseflow_guardrail_bypass'
+                $l[0].session_id | Should -Be 's6'
+                (Get-ChildItem (Join-Path $script:Data 'logs') | Get-Content -Raw) | Should -Not -Match 'zweig-xyz'
+            } finally { Remove-Item $repo -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+}
+
+Describe 'Aufbewahrung beim Sitzungsstart' {
+    BeforeEach {
+        $script:Root = New-TempDir
+        $script:Data = New-TempDir
+        $script:LogDir = Join-Path $script:Data 'logs'
+        $null = New-Item -ItemType Directory -Path $script:LogDir
+    }
+    AfterEach { Remove-Item $script:Root, $script:Data -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'loescht nur alte jsonl-Dateien im eigenen Logordner, standardmaessig nach 14 Tagen' {
+        New-AgedFile (Join-Path $script:LogDir '2020-01-01.jsonl') 400
+        New-AgedFile (Join-Path $script:LogDir '2020-01-02.jsonl') 15
+        New-AgedFile (Join-Path $script:LogDir '2020-01-03.jsonl') 13
+        New-AgedFile (Join-Path $script:LogDir 'notiz.txt') 400
+        $null = New-Item -ItemType Directory (Join-Path $script:LogDir 'sub')
+        New-AgedFile (Join-Path $script:LogDir 'sub' 'alt.jsonl') 400
+        New-AgedFile (Join-Path $script:Data 'daneben.jsonl') 400
+        $r = Invoke-HookScript 'session_start.ps1' @{ session_id = 's' } @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $script:Data }
+        $r.ExitCode | Should -Be 0
+        Test-Path (Join-Path $script:LogDir '2020-01-01.jsonl') | Should -BeFalse
+        Test-Path (Join-Path $script:LogDir '2020-01-02.jsonl') | Should -BeFalse
+        Test-Path (Join-Path $script:LogDir '2020-01-03.jsonl') | Should -BeTrue
+        Test-Path (Join-Path $script:LogDir 'notiz.txt') | Should -BeTrue
+        Test-Path (Join-Path $script:LogDir 'sub' 'alt.jsonl') | Should -BeTrue
+        Test-Path (Join-Path $script:Data 'daneben.jsonl') | Should -BeTrue
+    }
+
+    It 'loescht die Datei von heute nie, auch wenn sie alt aussieht' {
+        New-AgedFile (Join-Path $script:LogDir "$($script:Today).jsonl") 400
+        Invoke-HookScript 'session_start.ps1' @{ session_id = 's' } @{ CLAUDE_PLUGIN_DATA = $script:Data } | Out-Null
+        Test-Path (Join-Path $script:LogDir "$($script:Today).jsonl") | Should -BeTrue
+    }
+
+    It 'nutzt log_retention_days (<Value>)' -ForEach @(
+        @{ Value = '3'; Gone = $true },
+        @{ Value = '30'; Gone = $false },
+        @{ Value = 'abc'; Gone = $true },
+        @{ Value = '0'; Gone = $true },
+        @{ Value = '-5'; Gone = $true },
+        @{ Value = ''; Gone = $true }
+    ) {
+        New-AgedFile (Join-Path $script:LogDir '2020-02-01.jsonl') 20
+        New-AgedFile (Join-Path $script:LogDir '2020-02-02.jsonl') 0
+        Invoke-HookScript 'session_start.ps1' @{ session_id = 's' } @{ CLAUDE_PLUGIN_DATA = $script:Data; CLAUDE_PLUGIN_OPTION_LOG_RETENTION_DAYS = $Value } | Out-Null
+        Test-Path (Join-Path $script:LogDir '2020-02-01.jsonl') | Should -Be (-not $Gone)
+        Test-Path (Join-Path $script:LogDir '2020-02-02.jsonl') | Should -BeTrue
+    }
+
+    It 'loescht bei unset oder leerem CLAUDE_PLUGIN_DATA nichts, auch nicht im Arbeitsordner' {
+        $work = New-TempDir
+        try {
+            $wl = Join-Path $work 'logs'
+            $null = New-Item -ItemType Directory $wl
+            New-AgedFile (Join-Path $wl 'alt.jsonl') 400
+            foreach ($e in @(@{ CLAUDE_PLUGIN_ROOT = $work }, @{ CLAUDE_PLUGIN_ROOT = $work; CLAUDE_PLUGIN_DATA = '' })) {
+                Push-Location $work
+                try {
+                    $r = Invoke-HookScript 'session_start.ps1' @{ session_id = 's' } $e
+                    $r.ExitCode | Should -Be 0
+                } finally { Pop-Location }
+                Test-Path (Join-Path $wl 'alt.jsonl') | Should -BeTrue
+            }
+        } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'cleanup-logs.ps1 loescht ohne CLAUDE_PLUGIN_DATA nichts und meldet das' {
+        New-AgedFile (Join-Path $script:LogDir 'a.jsonl') 400
+        $saved = $env:CLAUDE_PLUGIN_DATA
+        $env:CLAUDE_PLUGIN_DATA = $null
+        try {
+            $out = pwsh -NoProfile -NonInteractive -File (Join-Path $script:PluginDir 'tools' 'cleanup-logs.ps1') -RetentionDays 1
+        } finally { $env:CLAUDE_PLUGIN_DATA = $saved }
+        Test-Path (Join-Path $script:LogDir 'a.jsonl') | Should -BeTrue
+        ($out -join ' ') | Should -Match 'CLAUDE_PLUGIN_DATA'
+    }
+
+    It 'bricht bei nicht lesbarem Logordner nicht mit Fehler ab' {
+        $blocker = Join-Path $script:Data 'blocker'
+        Set-Content $blocker 'x'
+        $r = Invoke-HookScript 'session_start.ps1' @{ session_id = 's' } @{ CLAUDE_PLUGIN_DATA = $blocker }
+        $r.ExitCode | Should -Be 0
+    }
+}
