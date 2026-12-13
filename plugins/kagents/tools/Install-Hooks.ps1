@@ -227,7 +227,7 @@ function Install-ClaudeHooks {
 
     $hooksConfig = @{
         PreToolUse = @(
-            @{ matcher = 'Bash'; hooks = @( New-ClaudeHookEntry -ScriptPath $guardrailScript ) }
+            @{ matcher = 'Bash|PowerShell'; hooks = @( New-ClaudeHookEntry -ScriptPath $guardrailScript ) }
             @{ matcher = '';     hooks = @( New-ClaudeHookEntry -ScriptPath $preToolScript   ) }
         )
         PostToolUse = @(
@@ -259,7 +259,7 @@ function Install-ClaudeHooks {
     Write-Output "K.Agents Hooks installiert ($Scope): $settingsPath"
     Write-Output ''
     Write-Output 'Registrierte Hooks:'
-    Write-Output "  PreToolUse (Bash)  -> $guardrailScript"
+    Write-Output "  PreToolUse (Bash|PowerShell) -> $guardrailScript"
     Write-Output "  PreToolUse         -> $preToolScript"
     Write-Output "  PostToolUse        -> $postToolScript"
     Write-Output '  (PostToolUseFailure ist konsolidiert in post_tool_call.ps1 — VS-Code-kompatibel)'

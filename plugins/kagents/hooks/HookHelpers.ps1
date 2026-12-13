@@ -192,6 +192,108 @@ function New-CorrelationId {
     [BitConverter]::ToString($hash, 0, 8).Replace('-', '').ToLower()
 }
 
+function Test-IsShellTool {
+    <#
+    .SYNOPSIS
+        Prueft, ob der Werkzeugname ein Shell-Werkzeug ist (Bash oder PowerShell).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$ToolName)
+
+    $ToolName -ceq 'Bash' -or $ToolName -ceq 'PowerShell'
+}
+
+function Get-ShellToolCommand {
+    <#
+    .SYNOPSIS
+        Liest den Befehl aus den Hook-Daten eines Bash- oder PowerShell-Aufrufs (Feld command).
+    .DESCRIPTION
+        Gibt fuer jedes andere Werkzeug und bei fehlendem Befehl eine leere Zeichenkette zurueck.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][hashtable]$HookData)
+
+    if (-not $HookData -or -not $HookData.ContainsKey('tool_name')) { return '' }
+    if (-not (Test-IsShellTool -ToolName "$($HookData['tool_name'])")) { return '' }
+    $toolInput = if ($HookData.ContainsKey('tool_input')) { $HookData['tool_input'] } else { $null }
+    if ($toolInput -is [System.Collections.IDictionary] -and $toolInput.Contains('command')) { return "$($toolInput['command'])" }
+    if ($toolInput -is [string]) { return $toolInput }
+    ''
+}
+
+function Test-PowerShellRootDelete {
+    <#
+    .SYNOPSIS
+        Erkennt rekursives, erzwungenes Loeschen eines Wurzelpfads in PowerShell-Syntax.
+    .DESCRIPTION
+        Eigenstaendig und pro Befehlsabschnitt aufrufbar. Erkennt Remove-Item und die Aliase
+        rm, ri, del, rd, rmdir, erase (auch mit Modulpraefix) ohne Beachtung der Gross-/Kleinschreibung.
+        Verlangt -Recurse und -Force (auch als eindeutige Abkuerzung, in beliebiger Reihenfolge,
+        auch -Recurse:$true) und mindestens ein Wurzelziel: /, Laufwerkswurzel (C:\, C:/, C:), ~,
+        $HOME, $env:USERPROFILE, jeweils auch mit abschliessendem Trenner oder \* bzw. /*.
+        Ziele koennen positional oder per -Path/-LiteralPath, in Anfuehrungszeichen und
+        kommagetrennt angegeben sein. -WhatIf macht den Aufruf harmlos. Unterordner bleiben erlaubt.
+        Innerhalb der Zeichenkette begrenzen ; | & und Zeilenumbruch einen Aufruf.
+        Anfuehrungszeichen und Here-Strings werden nicht ausgewertet (siehe #277).
+    .OUTPUTS
+        System.Boolean — $true, wenn der Befehl blockiert werden soll.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$Command)
+
+    if ([string]::IsNullOrWhiteSpace($Command)) { return $false }
+
+    $cmdletPattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:remove-item|rm|ri|del|rd|rmdir|erase))$'
+    $rootPattern = '^(?i:(?:[\\/]|[A-Za-z]:|~|\$home|\$\{home\}|\$env:home|\$\{env:home\}|\$env:userprofile|\$\{env:userprofile\}))[\\/]*\*?$'
+    # Parameter mit Wert (verbrauchen das naechste Token): Path, LiteralPath, Filter, Include, Exclude, Credential, Stream
+    $valueParams = @('path', 'literalpath', 'filter', 'include', 'exclude', 'credential', 'stream')
+
+    foreach ($call in ($Command -split '[;|&\r\n]+')) {
+        $tokens = @($call -split '\s+' | Where-Object { $_ })
+        for ($i = 0; $i -lt $tokens.Count; $i++) {
+            if ($tokens[$i].Trim('''"') -notmatch $cmdletPattern) { continue }
+
+            $recurse = $false; $force = $false; $whatIf = $false
+            $targets = [System.Collections.Generic.List[string]]::new()
+            for ($j = $i + 1; $j -lt $tokens.Count; $j++) {
+                $tok = $tokens[$j]
+                if ($tok -match '^-(?<name>[A-Za-z]+)(?::(?<val>.*))?$') {
+                    $name = $Matches['name'].ToLowerInvariant()
+                    $hasVal = $null -ne $Matches['val'] -and $Matches['val'] -ne ''
+                    $val = if ($hasVal) { $Matches['val'] } else { '' }
+                    # Schalter ist an, ausser der Wert ist ausdruecklich $false/0/false
+                    $on = -not ($hasVal -and $val -match '^(?i:\$false|false|0)$')
+                    if ('recurse'.StartsWith($name)) { $recurse = $on }
+                    elseif ($name.Length -ge 2 -and 'force'.StartsWith($name)) { $force = $on }
+                    elseif ('whatif'.StartsWith($name)) { $whatIf = $on }
+                    elseif ($name -eq 'lp' -or $name -eq 'pspath' -or 'path'.StartsWith($name) -or 'literalpath'.StartsWith($name)) {
+                        if ($hasVal) { $targets.Add($val) }
+                        elseif ($j + 1 -lt $tokens.Count) { $j++; $targets.Add($tokens[$j]) }
+                    } else {
+                        $isValueParam = $false
+                        foreach ($vp in $valueParams) { if ($vp.StartsWith($name)) { $isValueParam = $true } }
+                        if ($isValueParam -and -not $hasVal -and $j + 1 -lt $tokens.Count) { $j++ }
+                    }
+                } elseif ($tok -notmatch '^-') {
+                    $targets.Add($tok)
+                }
+            }
+
+            if (-not $recurse -or -not $force -or $whatIf) { continue }
+            foreach ($target in $targets) {
+                foreach ($part in ($target -split ',')) {
+                    $clean = $part.Trim().Trim('''"').Trim()
+                    if ($clean -and $clean -match $rootPattern) { return $true }
+                }
+            }
+        }
+    }
+    $false
+}
+
 function Get-SecretPatternMap {
     <#
     .SYNOPSIS

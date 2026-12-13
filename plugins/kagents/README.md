@@ -205,7 +205,7 @@ Nur mit `tool_logging` = `true` (enthält Auszüge der Eingaben, gekürzt auf 20
 
 | Event | Trigger |
 |-------|---------|
-| `pre_tool_use` | vor jedem Werkzeugaufruf (Bash, Write, Edit, NotebookEdit) |
+| `pre_tool_use` | vor jedem Werkzeugaufruf (Bash, PowerShell, Write, Edit, NotebookEdit) |
 | `post_tool_use` / `post_tool_use_failure` | nach dem Aufruf, Erfolg bzw. Fehler |
 | `session_summary` | beim Wechsel der Sitzung, Zusammenfassung der vorigen |
 

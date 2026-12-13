@@ -1,0 +1,67 @@
+## Testfaelle fuer Test-PowerShellRootDelete (nur Zeichenketten, nie ausgefuehrt).
+## Abschnitte: [block] = muss erkannt werden, [allow] = darf nicht erkannt werden.
+## Eine Zeile je Befehl, Leerzeilen und Zeilen mit ## werden ignoriert.
+[block]
+Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:/
+Remove-Item -Recurse -Force C:
+Remove-Item -Recurse -Force D:\*
+Remove-Item -Recurse -Force /
+Remove-Item -Recurse -Force /*
+Remove-Item -Recurse -Force ~
+Remove-Item -Recurse -Force ~/
+Remove-Item -Recurse -Force ~\*
+Remove-Item -Recurse -Force $HOME
+Remove-Item -Recurse -Force $HOME\*
+Remove-Item -Recurse -Force $env:USERPROFILE
+Remove-Item -Recurse -Force $env:USERPROFILE/
+Remove-Item -Recurse -Force ${env:USERPROFILE}\*
+rm -Recurse -Force C:\
+ri -Recurse -Force C:\
+del -Recurse -Force C:\
+rd -Recurse -Force C:\
+rmdir -Recurse -Force C:\
+erase -Recurse -Force C:\
+REMOVE-ITEM -RECURSE -FORCE C:\
+remove-item -recurse -force c:\
+Remove-Item -r -fo C:\
+Remove-Item -rec -forc C:\
+Remove-Item -Force -Recurse C:\
+Remove-Item C:\ -Recurse -Force
+Remove-Item -Path C:\ -Recurse -Force
+Remove-Item -LiteralPath C:\ -Recurse -Force
+Remove-Item -Path:C:\ -Recurse -Force
+Remove-Item -p C:\ -r -fo
+Remove-Item -lp C:\ -r -fo
+Remove-Item -Recurse:$true -Force:$true C:\
+Remove-Item -Recurse -Force "C:\"
+Remove-Item -Recurse -Force 'C:\'
+Remove-Item -Recurse -Force 'C:\Temp\x','C:\'
+Remove-Item -Recurse -Force C:\Temp\x,D:\
+Microsoft.PowerShell.Management\Remove-Item -Recurse -Force C:\
+Write-Output hi; Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:\ -WhatIf:$false
+Get-ChildItem C:\Temp | Remove-Item -Recurse -Force C:\
+[allow]
+Remove-Item -Recurse -Force C:\Temp\x
+Remove-Item -Recurse -Force C:/Temp/x
+Remove-Item -Recurse -Force $HOME/.cache/x
+Remove-Item -Recurse -Force $env:USERPROFILE\Downloads\x
+Remove-Item -Recurse -Force ~/tmp
+Remove-Item -Recurse -Force /tmp/x
+Remove-Item -Recurse -Force .\bin
+Remove-Item -Recurse -Force node_modules
+Remove-Item -Recurse -Force "C:\Program Files\x"
+Remove-Item -Recurse C:\
+Remove-Item -Force C:\
+Remove-Item C:\
+Remove-Item -Recurse -Force -WhatIf C:\
+Remove-Item -Recurse -Force -wh C:\
+Remove-Item -Recurse -Force C:\ -WhatIf
+Remove-Item -Recurse -Force -WhatIf:$true C:\
+Remove-Item -Recurse:$false -Force C:\
+Remove-Item -Recurse -Force -Filter * C:\Temp\x
+Get-ChildItem C:\ -Recurse -Force
+Copy-Item -Recurse -Force C:\ D:\x
+Remove-Item -Recurse -Force C:\Temp\x; Get-ChildItem C:\
+git status

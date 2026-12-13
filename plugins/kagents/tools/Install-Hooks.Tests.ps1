@@ -242,6 +242,13 @@ Describe 'Install-ClaudeHooks — Integrations-Tests' {
             $preHook['command'] | Should -Match '^pwsh -NoProfile -File'
             $preHook.ContainsKey('shell') | Should -BeFalse
         }
+        It 'registriert den ReleaseFlow-Waechter fuer Bash und PowerShell (#279)' {
+            & $script:ScriptPath -Scope user *>&1 | Out-Null
+            $s = Read-TestSettings
+            $entry = @($s['hooks']['PreToolUse'] | Where-Object { $_['hooks'][0]['command'] -match 'releaseflow-guardrail' })
+            $entry | Should -HaveCount 1
+            $entry[0]['matcher'] | Should -Be 'Bash|PowerShell'
+        }
     }
 
     Context 'Legacy-Migration' {

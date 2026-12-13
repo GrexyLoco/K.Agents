@@ -1,0 +1,74 @@
+#Requires -Version 7.4
+Set-StrictMode -Version Latest
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
+
+# Tests fuer #279: Test-PowerShellRootDelete (HookHelpers.ps1) erkennt rekursives, erzwungenes
+# Loeschen von Wurzelpfaden in PowerShell-Syntax. Die Faelle stehen in
+# PowerShellRootDelete.cases.txt. Es werden nur Zeichenketten geprueft, nie Befehle
+# ausgefuehrt. Alle Faelle laufen in einem einzigen pwsh-Prozess.
+
+BeforeDiscovery {
+    $block = [System.Collections.Generic.List[hashtable]]::new()
+    $allow = [System.Collections.Generic.List[hashtable]]::new()
+    $section = ''
+    foreach ($line in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'PowerShellRootDelete.cases.txt') -Encoding utf8)) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('##')) { continue }
+        if ($line -eq '[block]') { $section = 'block'; continue }
+        if ($line -eq '[allow]') { $section = 'allow'; continue }
+        if ($section -eq 'block') { $block.Add(@{ Cmd = $line; Idx = $block.Count }) }
+        elseif ($section -eq 'allow') { $allow.Add(@{ Cmd = $line; Idx = $allow.Count }) }
+    }
+    $script:BlockCases = $block.ToArray()
+    $script:AllowCases = $allow.ToArray()
+}
+
+BeforeAll {
+    $script:Helpers = Join-Path $PSScriptRoot '..' 'HookHelpers.ps1'
+    $script:Work = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-psrd-$(New-Guid)"
+    $null = New-Item -ItemType Directory -Path $script:Work
+
+    # Liefert je Befehl true/false (Block ja/nein) aus einem pwsh-Prozess.
+    function script:Get-RootDeleteResult([string[]]$Commands) {
+        $in  = Join-Path $script:Work "in-$(New-Guid).json"
+        $run = Join-Path $script:Work "run-$(New-Guid).ps1"
+        ConvertTo-Json -InputObject @($Commands) | Set-Content -LiteralPath $in -Encoding utf8
+        @'
+param([string]$Helpers, [string]$In)
+. $Helpers
+$cmds = Get-Content -LiteralPath $In -Raw -Encoding utf8 | ConvertFrom-Json
+ConvertTo-Json -InputObject @($cmds | ForEach-Object { [bool](Test-PowerShellRootDelete -Command $_) })
+'@ | Set-Content -LiteralPath $run -Encoding utf8
+        $out = pwsh -NoProfile -NonInteractive -File $run $script:Helpers $in 2>$null
+        @($out -join "`n" | ConvertFrom-Json)
+    }
+
+    # BeforeDiscovery-Variablen sind in der Laufphase nicht sichtbar: Datei hier erneut lesen.
+    $script:BlockLines = [System.Collections.Generic.List[string]]::new()
+    $script:AllowLines = [System.Collections.Generic.List[string]]::new()
+    $sec = ''
+    foreach ($line in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'PowerShellRootDelete.cases.txt') -Encoding utf8)) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('##')) { continue }
+        if ($line -eq '[block]') { $sec = 'block'; continue }
+        if ($line -eq '[allow]') { $sec = 'allow'; continue }
+        if ($sec -eq 'block') { $script:BlockLines.Add($line) } elseif ($sec -eq 'allow') { $script:AllowLines.Add($line) }
+    }
+    $script:Blocked = Get-RootDeleteResult $script:BlockLines.ToArray()
+    $script:Allowed = Get-RootDeleteResult $script:AllowLines.ToArray()
+}
+
+AfterAll {
+    Remove-Item $script:Work -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'Test-PowerShellRootDelete' {
+    It 'liefert ein Ergebnis je Fall' {
+        $script:Blocked.Count | Should -Be $script:BlockLines.Count
+        $script:Allowed.Count | Should -Be $script:AllowLines.Count
+    }
+    It 'erkennt: <Cmd>' -ForEach $script:BlockCases {
+        $script:Blocked[$Idx] | Should -BeTrue
+    }
+    It 'laesst durch: <Cmd>' -ForEach $script:AllowCases {
+        $script:Allowed[$Idx] | Should -BeFalse
+    }
+}

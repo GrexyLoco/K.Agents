@@ -4,10 +4,10 @@ $ErrorActionPreference = 'Stop'
 
 <#
 .SYNOPSIS
-    K.Agents PreToolUse-Guard: Blockiert potenziell destruktive Bash-Kommandos.
+    K.Agents PreToolUse-Guard: Blockiert potenziell destruktive Bash- und PowerShell-Kommandos.
 
 .DESCRIPTION
-    Prueft bei Bash-Tool-Aufrufen, ob das Kommando einem bekannten destruktiven Muster entspricht,
+    Prueft bei Bash- und PowerShell-Tool-Aufrufen, ob das Kommando einem bekannten destruktiven Muster entspricht,
     und blockiert es vor der Ausfuehrung. Schreibt jeden Block und jeden Bypass-Vorgang in das
     tagesaktuelle Log.
 
@@ -27,6 +27,9 @@ $ErrorActionPreference = 'Stop'
         mkfs                 \bmkfs\b
         dd if=               \bdd\s+if=
         > /dev/sd            >\s*/dev/[sh]d[a-z]
+        Remove-Item ...      PowerShell-Werkzeug: Remove-Item/rm/ri/del/rd/rmdir/erase mit -Recurse und -Force
+                             (auch Abkuerzungen) auf Wurzelpfade (/, C:\, ~, $HOME, $env:USERPROFILE;
+                             -WhatIf erlaubt), siehe Test-PowerShellRootDelete in HookHelpers.ps1
 
     Allowlist (werden NICHT blockiert, auch wenn ein Block-Muster greifen wuerde):
         - rm -rf node_modules
@@ -40,7 +43,7 @@ $ErrorActionPreference = 'Stop'
 
 .NOTES
     Hook-Typ:    PreToolUse
-    Matcher:     Bash
+    Matcher:     Bash|PowerShell
     Exit-Code 0 + JSON {"decision":"block","reason":"..."}: Kommando blockiert.
     Exit-Code 0 (kein Output):                              Kommando zugelassen.
 #>
@@ -49,19 +52,25 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'HookHelpers.ps1')
 $hookData = Read-HookStdin
 
-# Nur Bash-Tool-Aufrufe pruefen
-if ($hookData['tool_name'] -ne 'Bash') { exit 0 }
-
-# Command extrahieren
-$toolInput = $hookData['tool_input']
-$command = if ($toolInput -is [hashtable] -and $toolInput.ContainsKey('command')) {
-    $toolInput['command']
-} elseif ($toolInput -is [string]) { $toolInput } else { '' }
+# Nur Bash- und PowerShell-Tool-Aufrufe pruefen, Befehl aus beiden Werkzeugen lesen
+$command = Get-ShellToolCommand -HookData $hookData
 if (-not $command) { exit 0 }
 
 # --- Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1 ---
 if ($env:KAGENTS_DESTRUCTIVE_BYPASS -eq '1') {
     Write-GuardEvent -EventName 'destructive_guard_bypass' -HookData $hookData
+    exit 0
+}
+
+# --- PowerShell-Muster: Remove-Item -Recurse -Force auf Wurzelpfade (nur im PowerShell-Werkzeug) ---
+# Vor der Allowlist, damit ein erlaubter Teil (z. B. node_modules) einen Wurzel-Aufruf nicht verdeckt.
+if ($hookData['tool_name'] -ceq 'PowerShell' -and (Test-PowerShellRootDelete -Command $command)) {
+    $patternName = 'Remove-Item -Recurse -Force (Wurzelpfad)'
+    Write-GuardEvent -EventName 'destructive_guard_block' -HookData $hookData -PatternName $patternName
+    Write-Output (ConvertTo-Json ([ordered]@{
+        decision = 'block'
+        reason   = "Destructive Command Guard: Potenziell destruktives Kommando erkannt ('$patternName'). Pruefe den Befehl sorgfaeltig. Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1"
+    }) -Compress)
     exit 0
 }
 

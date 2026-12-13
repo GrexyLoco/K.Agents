@@ -69,6 +69,42 @@ Describe 'destructive-command-guard' {
                 Should -BeNullOrEmpty
         }
     }
+    Context 'PowerShell-Werkzeug (#279)' {
+        It 'blockiert git reset --hard wie im Bash-Werkzeug' {
+            $result = Invoke-Guard 'git reset --hard' 'PowerShell' | ConvertFrom-Json
+            $result.decision | Should -Be 'block'
+            $result.reason   | Should -Match 'git reset --hard'
+        }
+        It 'blockiert rm -rf / ueber das bestehende Muster' {
+            $result = Invoke-Guard 'rm -rf /' 'PowerShell' | ConvertFrom-Json
+            $result.decision | Should -Be 'block'
+        }
+        It 'blockiert Remove-Item -Recurse -Force auf ein Laufwerk' {
+            $result = Invoke-Guard 'Remove-Item -Recurse -Force C:\' 'PowerShell' | ConvertFrom-Json
+            $result.decision | Should -Be 'block'
+            $result.reason   | Should -Match 'Remove-Item'
+        }
+        It 'laesst Remove-Item auf einen Unterordner durch' {
+            Invoke-Guard 'Remove-Item -Recurse -Force C:\Temp\x' 'PowerShell' | Should -BeNullOrEmpty
+        }
+        It 'laesst Remove-Item -Recurse -Force -WhatIf auf die Wurzel durch' {
+            Invoke-Guard 'Remove-Item -Recurse -Force -WhatIf C:\' 'PowerShell' | Should -BeNullOrEmpty
+        }
+        It 'laesst git status durch' {
+            Invoke-Guard 'git status' 'PowerShell' | Should -BeNullOrEmpty
+        }
+        It 'prueft Remove-Item im Bash-Werkzeug nicht (nur Bash-Muster dort)' {
+            Invoke-Guard 'Remove-Item -Recurse -Force C:\' 'Bash' | Should -BeNullOrEmpty
+        }
+        It 'notiert den Block mit Werkzeugname PowerShell, ohne Befehlstext' {
+            $r = Invoke-Guard 'git reset --hard' 'PowerShell'
+            $r | Should -Not -BeNullOrEmpty
+            $log = @(Get-ChildItem (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs') -Filter '*.jsonl' |
+                Get-Content -Raw)
+            ($log -join '') | Should -Match '"tool_name":"PowerShell"'
+            ($log -join '') | Should -Not -Match '"command"'
+        }
+    }
     Context 'Break-Glass' {
         It 'laesst rm -rf / durch wenn KAGENTS_DESTRUCTIVE_BYPASS=1' {
             $env:KAGENTS_DESTRUCTIVE_BYPASS = '1'
