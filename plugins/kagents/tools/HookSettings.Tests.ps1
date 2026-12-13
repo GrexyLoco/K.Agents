@@ -490,3 +490,74 @@ Describe 'Install-Hooks.ps1 -Force und Hinweise' {
         (Read-SettingFile).ContainsKey('hooks') | Should -BeFalse
     }
 }
+
+# =============================================================================
+# Fix-Runde 2 (#281)
+Describe 'Versions-Ordner: nur versionsartige oder Hash-Segmente' -ForEach @(
+    @{ Via = 'Install' }
+    @{ Via = 'Uninstall' }
+) {
+    BeforeEach {
+        if (Test-Path -LiteralPath $script:SettingsPath) { Remove-Item -LiteralPath $script:SettingsPath -Force }
+    }
+
+    It 'beliebige Ordner zwischen kagents und hooks bleiben und werden genannt' {
+        $f1 = 'pwsh -File "{0}\repos\kagents\.claude\hooks\session_start.ps1"' -f $script:Drv
+        $f2 = 'pwsh -File "/home/kagents/.claude/hooks/pre_tool_call.ps1"'
+        $f3 = 'pwsh -File "/r/k-agents/my-own/hooks/pre_tool_call.ps1"'
+        Write-SettingFile (@{ hooks = @{ Stop = @(@{ hooks = @($f1, $f2, $f3 | ForEach-Object { @{ type = 'command'; command = $_ } }) }) } } | ConvertTo-Json -Depth 20)
+        $hashBefore = Get-SettingsHash
+        $out = Invoke-Uninstall -Via $Via
+        Get-SettingsHash | Should -Be $hashBefore
+        foreach ($m in 'session_start', 'home/kagents', 'my-own') { $out | Should -Match ([regex]::Escape($m)) }
+    }
+
+    It 'Version und Commit-Hash als Ordner werden erkannt' {
+        $paths = @(
+            '/home/u/.claude/plugins/cache/kagents/kagents/v1.14.0/hooks/pre_tool_call.ps1',
+            '/home/u/.claude/plugins/cache/kagents/kagents/1.22.0/hooks/post_tool_call.ps1',
+            '/home/u/.claude/plugins/cache/kagents/kagents/1.22.0-beta.2/hooks/session_start.ps1',
+            '/home/u/.claude/plugins/cache/kagents/kagents/91ad2cc9f0e1/hooks/secret-scanner.ps1'
+        )
+        $keep = 'pwsh -File /work/x/audit.ps1'
+        $hooks = @($paths | ForEach-Object { @{ type = 'command'; command = ('pwsh -NoProfile -File "{0}"' -f $_) } }) + @(@{ type = 'command'; command = $keep })
+        Write-SettingFile (@{ hooks = @{ Stop = @(@{ hooks = $hooks }) } } | ConvertTo-Json -Depth 20)
+        Invoke-Uninstall -Via $Via | Out-Null
+        $left = @((Read-SettingFile)['hooks']['Stop'][0]['hooks'])
+        $left | Should -HaveCount 1
+        $left[0]['command'] | Should -Be $keep
+    }
+}
+
+Describe 'Install nach Legacy-Migration verdoppelt nichts' {
+    It 'alter on_error-Eintrag neben aktuellen Eintraegen: danach gleiche Anzahl wie frisch' {
+        if (Test-Path -LiteralPath $script:SettingsPath) { Remove-Item -LiteralPath $script:SettingsPath -Force }
+        & $script:InstallScript *>&1 | Out-Null
+        $countOwn = { param($s) @($s['hooks'].Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] }).Count }
+        $fresh = & $countOwn (Read-SettingFile)
+        $s = Read-SettingFile
+        $s['hooks']['PostToolUseFailure'] = @(@{ matcher = ''; hooks = @(@{ type = 'command'; shell = 'powershell'; command = ('& "{0}\r\K.Agents\plugins\kagents\hooks\on_error.ps1"' -f $script:Drv) }) })
+        $s | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $script:SettingsPath -Encoding utf8
+        & $script:InstallScript *>&1 | Out-Null
+        $after = Read-SettingFile
+        (& $countOwn $after) | Should -Be $fresh
+        $after['hooks'].ContainsKey('PostToolUseFailure') | Should -BeFalse
+    }
+}
+
+Describe 'Leere settings.json' -ForEach @(
+    @{ Content = '' }
+    @{ Content = "  `n " }
+) {
+    It 'Install behandelt sie wie {}' {
+        Write-SettingFile $Content
+        & $script:InstallScript *>&1 | Out-Null
+        (Read-SettingFile)['hooks'].ContainsKey('PreToolUse') | Should -BeTrue
+    }
+    It 'Uninstall: nichts zu entfernen, Datei unveraendert' -ForEach @(@{ Via = 'Install' }, @{ Via = 'Uninstall' }) {
+        Write-SettingFile $Content
+        $hashBefore = Get-SettingsHash
+        Invoke-Uninstall -Via $Via | Should -Match 'Keine Hooks'
+        Get-SettingsHash | Should -Be $hashBefore
+    }
+}

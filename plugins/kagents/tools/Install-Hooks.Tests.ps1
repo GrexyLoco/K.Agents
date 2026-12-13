@@ -34,6 +34,20 @@ BeforeAll {
         Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
     }
 
+    # Legacy-Entfernung ueber die gemeinsame Logik (Remove-KAgentsHookNode -LegacyOnly) auf einem Hashtable
+    function Invoke-LegacyRemoval {
+        [CmdletBinding()]
+        param([hashtable]$Settings)
+        if (-not $Settings.ContainsKey('hooks')) { return $false }
+        $node = [System.Text.Json.Nodes.JsonNode]::Parse(($Settings | ConvertTo-Json -Depth 100))
+        $result = Remove-KAgentsHookNode -Root $node -HooksDir (Get-KAgentsHookDir) -LegacyOnly
+        if ($result.Removed.Count -eq 0) { return $false }
+        $known = @($Settings['hooks'].Keys)
+        $Settings['hooks'] = if ($node.ContainsKey('hooks')) { $node['hooks'].ToJsonString() | ConvertFrom-Json -AsHashtable } else { @{} }
+        foreach ($k in $known) { if (-not $Settings['hooks'].ContainsKey($k)) { $Settings['hooks'][$k] = @() } }
+        return $true
+    }
+
     function Remove-TestSettings {
         $path = Join-Path $script:TmpHome '.claude' 'settings.json'
         if (Test-Path $path) { Remove-Item $path -Force }
@@ -97,11 +111,11 @@ Describe 'Test-IsLegacyHookEntry' {
 }
 
 # =============================================================================
-Describe 'Remove-LegacyHookEntries' {
+Describe 'Legacy-Entfernung (Remove-KAgentsHookNode -LegacyOnly)' {
 
     It 'gibt $false zurueck wenn keine hooks-Property vorhanden' {
         $settings = @{}
-        Remove-LegacyHookEntries -Settings $settings | Should -BeFalse
+        Invoke-LegacyRemoval -Settings $settings | Should -BeFalse
     }
 
     It 'gibt $false zurueck wenn keine Legacy-Eintraege vorhanden' {
@@ -121,7 +135,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        Remove-LegacyHookEntries -Settings $settings | Should -BeFalse
+        Invoke-LegacyRemoval -Settings $settings | Should -BeFalse
     }
 
     It 'gibt $true zurueck und entfernt Legacy-Eintrag mit shell-Property' {
@@ -141,7 +155,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        $result = Remove-LegacyHookEntries -Settings $settings
+        $result = Invoke-LegacyRemoval -Settings $settings
         $result | Should -BeTrue
         $settings['hooks']['PreToolUse'] | Should -HaveCount 0
     }
@@ -162,7 +176,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        $result = Remove-LegacyHookEntries -Settings $settings
+        $result = Invoke-LegacyRemoval -Settings $settings
         $result | Should -BeTrue
         $settings['hooks']['PostToolUse'] | Should -HaveCount 0
     }
@@ -193,7 +207,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        $result = Remove-LegacyHookEntries -Settings $settings
+        $result = Invoke-LegacyRemoval -Settings $settings
         $result | Should -BeTrue
         # Fremder Hook bleibt erhalten
         $settings['hooks']['PreToolUse'] | Should -HaveCount 1
@@ -218,7 +232,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        $result = Remove-LegacyHookEntries -Settings $settings
+        $result = Invoke-LegacyRemoval -Settings $settings
         $result | Should -BeFalse
         $settings['hooks']['PreToolUse'] | Should -HaveCount 1
         $settings['hooks']['PreToolUse'][0]['hooks'][0]['command'] | Should -Be $modernCmd

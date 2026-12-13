@@ -108,31 +108,6 @@ function New-ClaudeHookEntry {
     }
 }
 
-function Remove-LegacyHookEntries {
-    <#
-    .SYNOPSIS
-        Entfernt veraltete K.Agents Hook-Eintraege aus einem Settings-Hashtable.
-    .DESCRIPTION
-        Hashtable-Variante der gemeinsamen Logik (Remove-KAgentsHookNode -LegacyOnly).
-        Fremde Hooks (kein eindeutiger K.Agents-Bezug) bleiben unveraendert.
-        Gibt $true zurueck wenn mindestens ein Legacy-Eintrag entfernt wurde.
-    #>
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param([Parameter(Mandatory)][hashtable]$Settings)
-
-    if (-not $Settings.ContainsKey('hooks')) { return $false }
-    $node = [System.Text.Json.Nodes.JsonNode]::Parse(($Settings | ConvertTo-Json -Depth 100))
-    $result = Remove-KAgentsHookNode -Root $node -HooksDir (Get-KAgentsHookDir) -LegacyOnly
-    if ($result.Removed.Count -eq 0) { return $false }
-    $known = @($Settings['hooks'].Keys)
-    $Settings['hooks'] = if ($node.ContainsKey('hooks')) { $node['hooks'].ToJsonString() | ConvertFrom-Json -AsHashtable } else { @{} }
-    foreach ($k in $known) {
-        if (-not $Settings['hooks'].ContainsKey($k)) { $Settings['hooks'][$k] = @() }
-    }
-    return $true
-}
-
 function Install-ClaudeHooks {
     [CmdletBinding()]
     param([string]$Scope, [switch]$Uninstall, [switch]$Force)
@@ -169,8 +144,8 @@ function Install-ClaudeHooks {
             return
         }
     }
-    if ($Force) {
-        # Vorhandene eigene Eintraege ersetzen statt verdoppeln; fremde bleiben
+    if ($Force -or $legacyMigrated) {
+        # Vorhandene eigene Eintraege ersetzen statt verdoppeln (auch nach Legacy-Migration); fremde bleiben
         [void](Remove-KAgentsHookNode -Root $root -HooksDir $hooksDir)
     }
 

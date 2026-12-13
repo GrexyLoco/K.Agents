@@ -71,13 +71,20 @@ function Test-IsLegacyHookEntry {
 }
 
 
+function Test-HookAllowedLeaf {
+    <# Bestandteile eines reinen Skript-Starts: Aufrufoperator, pwsh/powershell, bekannte Flags und Policy-Werte. #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([string]$Leaf)
+    return ($Leaf -match '^(?:&|(?:Bypass|RemoteSigned|Unrestricted|AllSigned|Default|Restricted|Undefined)|-(?:NoProfile|NoLogo|NonInteractive|NoP|NoL|NonI|File|Command|f|c|ExecutionPolicy|ep))$') -or
+           ($Leaf -match '^(?:.*[\\/])?(?:pwsh|powershell)(?:\.exe)?$')
+}
+
 function ConvertTo-CommandLeaf {
     <# Zerlegt einen Befehl in Blatt-Tokens (Anfuehrungszeichen aufgeloest, -File:"..." und -Command "..." entpackt). #>
     [CmdletBinding()]
     [OutputType([string[]])]
     param([string]$Text, [int]$Depth = 0)
-    $allowedLeaf = '^(?:&|(?:Bypass|RemoteSigned|Unrestricted|AllSigned|Default|Restricted|Undefined)|-(?:NoProfile|NoLogo|NonInteractive|NoP|NoL|NonI|File|Command|f|c|ExecutionPolicy|ep))$'
-    $launcher    = '^(?:.*[\\/])?(?:pwsh|powershell)(?:\.exe)?$'
     $leaves = [System.Collections.Generic.List[string]]::new()
     foreach ($m in [regex]::Matches($Text, '(?:[^\s"'']|"[^"]*"|''[^'']*'')+')) {
         $t = $m.Value.Trim()
@@ -85,7 +92,7 @@ function ConvertTo-CommandLeaf {
         if ($t.Length -ge 2 -and ($t[0] -eq '"' -or $t[0] -eq "'") -and $t[$t.Length - 1] -eq $t[0]) {
             $t = $t.Substring(1, $t.Length - 2)
         }
-        if ($t -match '(?i)\.ps1$' -or $t -match $allowedLeaf -or $t -match $launcher) {
+        if ($t -match '(?i)\.ps1$' -or (Test-HookAllowedLeaf -Leaf $t)) {
             $leaves.Add($t)
         } elseif ($Depth -lt 3 -and $t -match '[\s"'']') {
             foreach ($inner in (ConvertTo-CommandLeaf -Text $t -Depth ($Depth + 1))) { $leaves.Add($inner) }
@@ -100,20 +107,18 @@ function Get-HookCommandAnalysis {
     <# Liefert die .ps1-Skripte eines Befehls und ob der Befehl ausser einem Skript-Start nichts weiter tut. #>
     [CmdletBinding()]
     param([string]$Text)
-    $allowedLeaf = '^(?:&|(?:Bypass|RemoteSigned|Unrestricted|AllSigned|Default|Restricted|Undefined)|-(?:NoProfile|NoLogo|NonInteractive|NoP|NoL|NonI|File|Command|f|c|ExecutionPolicy|ep))$'
-    $launcher    = '^(?:.*[\\/])?(?:pwsh|powershell)(?:\.exe)?$'
     $scripts = [System.Collections.Generic.List[string]]::new()
     $clean = $true
     foreach ($leaf in (ConvertTo-CommandLeaf -Text $Text)) {
         if ($leaf -match '(?i)\.ps1$') { $scripts.Add(($leaf -replace '^&\s*', '')) }
-        elseif ($leaf -match $allowedLeaf -or $leaf -match $launcher) { continue }
+        elseif (Test-HookAllowedLeaf -Leaf $leaf) { continue }
         else { $clean = $false }
     }
     [pscustomobject]@{ Scripts = $scripts.ToArray(); Clean = $clean }
 }
 
 function Test-KAgentsHookFolder {
-    <# Bekannte Ablageorte: .../(kagents|k-agents|k_agents)[/Version]/hooks oder der Hooks-Ordner dieser Installation. #>
+    <# Bekannte Ablageorte: .../(kagents|k-agents|k_agents)[/Version oder Commit-Hash]/hooks oder der Hooks-Ordner dieser Installation. #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([string]$Dir, [Parameter(Mandatory)][string]$HooksDir)
@@ -121,7 +126,7 @@ function Test-KAgentsHookFolder {
     $installDir = ($HooksDir -replace '\\', '/').TrimEnd('/')
     $cmp = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
     if ([string]::Equals($Dir, $installDir, $cmp)) { return $true }
-    return ($Dir -match '(?i)(?:^|/)(?:kagents|k-agents|k_agents)(?:/[^/]+)?/hooks$')
+    return ($Dir -match '(?i)(?:^|/)(?:kagents|k-agents|k_agents)(?:/(?:v?[0-9]+(?:\.[0-9]+)+[^/]*|[0-9a-f]{7,40}))?/hooks$')
 }
 
 function Get-KAgentsHookVerdict {
@@ -189,16 +194,6 @@ function Get-KAgentsHookVerdict {
     return 'foreign'
 }
 
-function Test-IsKAgentsHook {
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param(
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Hook,
-        [Parameter(Mandatory)][string]$HooksDir
-    )
-    return (Get-KAgentsHookVerdict -Hook $Hook -HooksDir $HooksDir) -eq 'own'
-}
-
 function Get-HookDisplayText {
     [CmdletBinding()]
     [OutputType([string])]
@@ -230,6 +225,8 @@ function Read-ClaudeSettingsNode {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path)
     $text = Get-Content -LiteralPath $Path -Raw
+    # Leere oder nur aus Leerraum bestehende Datei zaehlt als {}
+    if ([string]::IsNullOrWhiteSpace($text)) { return , [System.Text.Json.Nodes.JsonObject]::new() }
     $docOptions = [System.Text.Json.JsonDocumentOptions]::new()
     $docOptions.MaxDepth = 1000
     try {
