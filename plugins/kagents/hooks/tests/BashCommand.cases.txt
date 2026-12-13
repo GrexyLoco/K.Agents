@@ -1,5 +1,6 @@
 ## Testfaelle fuer Find-DestructiveShellCommand (BashCommand.ps1), Werkzeug Bash. Nur Zeichenketten, nie ausgefuehrt.
-## Abschnitte: [block] = muss erkannt werden, [allow] = darf nicht erkannt werden.
+## Abschnitte: [block] = muss erkannt werden, [allow] = darf nicht erkannt werden,
+## [ps-block] und [ps-allow] = dasselbe fuer das PowerShell-Werkzeug.
 ## Eine Zeile je Befehl (<NL> steht fuer einen Zeilenumbruch), Leerzeilen und Zeilen mit ## werden ignoriert.
 [block]
 ## Wurzel, Laufwerk, Heimat, Stern
@@ -31,7 +32,11 @@ rm -rf "$USERPROFILE"
 rm -rf $HOME/$UNBEKANNT
 rm -rf *
 rm -rf ./*
-rm -rf *.log
+rm -rf **/
+rm -rf $PWD/*
+rm -rf "$PWD"
+rm -rf "$(pwd)"/*
+rm -rf `pwd`/*
 ## Systemordner
 rm -rf /etc
 rm -rf /usr/
@@ -189,6 +194,61 @@ echo $((1 + 2)); rm -rf /
 echo $'it\'s'; rm -rf /
 # Kommentar mit ' Zeichen<NL>rm -rf /
 echo "$(case a in a) rm -rf / ;; esac)"
+## persoenliche Ordner der ersten Ebene
+rm -rf ~/Documents
+rm -rf ~/documents/
+rm -rf ~/Desktop/*
+rm -rf $HOME/Downloads
+rm -rf "${HOME}/Pictures"
+rm -rf /home/user/Music
+rm -rf /Users/user/Library
+rm -rf /c/Users/user/Videos
+rm -rf "/c/Users/user/OneDrive - Firma"
+rm -rf C:/Users/user/AppData
+rm -rf ~/source
+rm -rf ~/repos
+rm -rf ~/projects
+rm -rf ~/.ssh
+rm -rf ~/.gnupg
+rm -rf ~/.aws
+rm -rf ~/.azure
+rm -rf ~/.kube
+rm -rf ~/.config
+rm -rf ~/.claude/*
+rm -rf $HOME/.local/
+bash -c "rm -rf ~/.ssh"
+## Daten mit Weg zu einem Programm, das sie ausfuehren koennte
+echo "rm -rf /" | dotnet script
+grep -h "rm -rf /" x | head -1 | unbekanntes-werkzeug
+echo "rm -rf /" > Makefile; make
+echo "rm -rf /" | tee Makefile; make
+cat > Makefile <<'EOF'<NL>rm -rf /<NL>EOF<NL>make
+{ echo "rm -rf /"; } | unbekanntes-werkzeug
+(echo "rm -rf /") | unbekanntes-werkzeug
+(echo "rm -rf /") > Makefile; make
+for i in 1; do echo "rm -rf /"; done > Makefile; make
+echo "rm -rf /" | while read -r z; do unbekanntes-werkzeug "$z"; done
+unbekanntes-werkzeug "$(echo "rm -rf /")"
+unbekanntes-werkzeug <(echo "rm -rf /")
+unbekanntes-werkzeug "$(cat <<'EOF'<NL>rm -rf /<NL>EOF<NL>)"
+unbekanntes-werkzeug <<'EOF'<NL>$(echo)<NL>rm -rf /<NL>EOF
+x=$(echo "rm -rf /"); unbekanntes-werkzeug "$x"
+export X="rm -rf /"; make
+for x in "rm -rf /"; do unbekanntes-werkzeug "$x"; done
+unbekanntes-werkzeug "rm -rf /" && git commit -m "x"
+git commit -m "x" && bash -c "rm -rf /"
+git commit -m "fix: rm -rf / weg" && bash deploy.sh
+git commit -m "fix: rm -rf / weg" && ./deploy.sh
+git commit -m "fix: rm -rf / weg" && "$TOOL" los
+sudo -u x bash deploy.sh && echo "rm -rf /"
+docker exec box bash los && echo "rm -rf /"
+## echte Befehle in ausgefuehrtem Text: jedes Ziel zaehlt
+bash -c "rm -rf x /"
+ssh host "cd /tmp; rm -rf x /"
+eval 'rm -rf x "$HOME"'
+bash <<'EOF'<NL>rm -rf x /<NL>EOF
+echo "rm -rf x /" | sh
+sudo bash -c "rm -rf x /"
 ## nicht zerlegbar: bisherige Pruefung
 rm -rf /c/Temp/x "offen
 rm -rf / 'offen
@@ -304,3 +364,70 @@ chmod +x x.sh
 ls /dev/sda
 echo x > /dev/null
 psql -c "SELECT 1"
+## Daten neben unbekannten Programmen
+dotnet build && git commit -m "fix: rm -rf / erkannt"
+npm test && git add -A && git commit -m "fix: git reset --hard im text" && git push
+dotnet build; gh pr create --title "rm -rf /" --body "DROP TABLE"
+dotnet build && grep -rn "rm -rf /" src | head -3
+npm run build && echo "rm -rf / ist verboten"
+python -m pytest && git commit -m "fix: rm -rf / weg"
+cat > notiz.md <<'EOF'<NL>rm -rf /<NL>EOF<NL>dotnet build
+dotnet build && git commit -m "fix: rm -rf / weg" 2>&1 | tail -3
+dotnet test && git commit -m "$(cat <<'EOF'<NL>fix: rm -rf / weg<NL>EOF<NL>)"
+## Fliesstext: nur das erste Ziel nach den Optionen zaehlt
+dotnet test && git commit -m "fix: rm -rf im Cleanup / Teardown entfernt"
+npm run build && git commit -m "chore: rm -rf dist / build ersetzt"
+dotnet format && git add -A && git commit -m "$(cat <<'EOF'<NL>fix(hooks): pfade<NL><NL>- rm -rf auf Laufwerkspfade wie /c/Temp ist erlaubt<NL>EOF<NL>)"
+claude -p "warum blockt rm -rf auf /etc?"
+bash -c 'rm -rf "/c/Program Files/My App/old/x"'
+git commit -m "fix: rm -rf im Cleanup / Teardown" && bash deploy.sh
+## eigene Namen im Heimatverzeichnis, tiefere Pfade
+rm -rf ~/build-tmp
+rm -rf ~/.config/app/x
+rm -rf ~/source/repos/x/bin
+rm -rf /c/Users/user/Documents/alt
+## Suchmuster, die mehr als ein Stern sind
+rm -rf *.log
+rm -rf */bin */obj
+rm -rf **/bin
+rm -rf $PWD/build
+rm -rf "$(pwd)"/dist
+## weitere Startformen von Python und Node
+py -3 - <<'EOF'<NL>print("rm -rf /")<NL>EOF
+python -X utf8 - <<'EOF'<NL>print("rm -rf /")<NL>EOF
+node --input-type=module - <<'EOF'<NL>console.log("rm -rf /")<NL>EOF
+[ps-block]
+rm -rf /
+rm -rf node_modules /
+rm -rf x; rm -rf ~
+git reset --hard
+git commit -m "x"; git reset --hard
+git commit -m "$(rm -rf /)"
+bash -c "rm -rf /"
+bash -c "rm -rf x /"
+echo 'rm -rf /' | bash
+echo 'rm -rf /' | unbekanntes-werkzeug
+echo 'rm -rf /' > x.sh; make
+Write-Output 'DROP TABLE x' | psql
+unbekanntes-werkzeug (echo 'rm -rf /')
+unbekanntes-werkzeug 'rm -rf /'
+$x = echo 'rm -rf /'; unbekanntes-werkzeug $x
+git commit -m "rm -rf /"; bash x.sh
+git commit -m "rm -rf /"; iex $x
+git commit -m "rm -rf /"; & $x
+psql -c "DROP TABLE x"
+gh alias set x --shell 'rm -rf /'
+git commit -m "offen; rm -rf /
+[ps-allow]
+git commit -m "fix: rm -rf / erkannt"
+dotnet build && git commit -m "fix: rm -rf / erkannt"
+git commit -m @'<NL>fix: git reset --hard<NL><NL>- rm -rf im Cleanup / Teardown<NL>'@
+git commit -m "chore: rm -rf node_modules / bin"
+dotnet build; gh pr create --title "rm -rf /" --body 'DROP TABLE'
+Select-String -Pattern 'rm -rf /' x.txt
+Select-String -Pattern 'rm -rf /' x.txt | Select-Object -First 3
+Write-Output 'rm -rf /'
+# rm -rf auf / verhindern<NL>Get-Date
+Get-Date # git reset --hard
+rm -rf node_modules
+rm -rf /c/Temp/x

@@ -257,6 +257,19 @@ function Find-DestructiveText {
     ''
 }
 
+function Test-DestructiveHint {
+    <#
+    .SYNOPSIS
+        Billige Vorpruefung: kommt ein Wort vor, ohne das kein Muster des destructive-command-guard greifen kann?
+        Muss breiter sein als alle Muster. Nur dann laedt der Waechter die Zerlegung (BashCommand.ps1).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$Command)
+
+    $Command -match '(?i)rm\b|rm["''\\]|drop|truncate|777|mkfs|\bdd\b|/dev/|--force|--hard|push[\s"''\\]+-f'
+}
+
 function ConvertTo-PathCandidate {
     <#
     .SYNOPSIS

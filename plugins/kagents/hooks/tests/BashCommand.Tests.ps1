@@ -10,11 +10,11 @@ BeforeDiscovery {
     $section = ''
     foreach ($line in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'BashCommand.cases.txt') -Encoding utf8)) {
         if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('##')) { continue }
-        if ($line -in '[block]', '[allow]') { $section = $line.Trim('[', ']'); continue }
-        $cases.Add(@{ Section = $section; Cmd = $line.Replace('<NL>', "`n") })
+        if ($line -in '[block]', '[allow]', '[ps-block]', '[ps-allow]') { $section = $line.Trim('[', ']'); continue }
+        $cases.Add(@{ Section = $section; Cmd = $line.Replace('<NL>', "`n"); Tool = if ($section.StartsWith('ps-')) { 'PowerShell' } else { 'Bash' } })
     }
-    $script:BlockCases = @($cases | Where-Object { $_.Section -eq 'block' })
-    $script:AllowCases = @($cases | Where-Object { $_.Section -eq 'allow' })
+    $script:BlockCases = @($cases | Where-Object { $_.Section -like '*block' })
+    $script:AllowCases = @($cases | Where-Object { $_.Section -like '*allow' })
     $script:StrayCount = @($cases | Where-Object { -not $_.Section }).Count
 }
 
@@ -27,11 +27,18 @@ Describe 'Find-DestructiveShellCommand' {
     It 'hat keine Faelle vor dem ersten Abschnitt' -TestCases @(@{ Count = $script:StrayCount }) {
         $Count | Should -Be 0
     }
-    It 'erkennt: <Cmd>' -ForEach $script:BlockCases {
-        Find-DestructiveShellCommand -Command $Cmd | Should -Not -BeNullOrEmpty
+    It 'erkennt (<Tool>): <Cmd>' -ForEach $script:BlockCases {
+        Find-DestructiveShellCommand -Command $Cmd -PowerShell:($Tool -eq 'PowerShell') | Should -Not -BeNullOrEmpty
+        # Die Vorpruefung des Waechters darf keinen dieser Befehle aussortieren
+        Test-DestructiveHint -Command $Cmd | Should -BeTrue
     }
-    It 'laesst durch: <Cmd>' -ForEach $script:AllowCases {
-        Find-DestructiveShellCommand -Command $Cmd | Should -BeNullOrEmpty
+    It 'laesst durch (<Tool>): <Cmd>' -ForEach $script:AllowCases {
+        Find-DestructiveShellCommand -Command $Cmd -PowerShell:($Tool -eq 'PowerShell') | Should -BeNullOrEmpty
+    }
+    It 'sortiert Alltagsbefehle schon in der Vorpruefung aus: <Cmd>' -TestCases @(
+        @{ Cmd = 'ls -la' }, @{ Cmd = 'git status && git add -A && git commit -m "feat: neu" && git push -u origin x' }, @{ Cmd = 'dotnet format' }
+    ) {
+        Test-DestructiveHint -Command $Cmd | Should -BeFalse
     }
     It 'nennt den Musternamen <Name>' -TestCases @(
         @{ Cmd = 'rm -rf /'; Name = 'rm -rf /' }
@@ -46,7 +53,7 @@ Describe 'Find-DestructiveShellCommand' {
         Find-DestructiveShellCommand -Command "echo a`r`nrm -rf /`r`n" | Should -Be 'rm -rf /'
         Find-DestructiveShellCommand -Command "cat > x.md <<'EOF'`r`nrm -rf /`r`nEOF`r`n" | Should -BeNullOrEmpty
     }
-    It 'nimmt im PowerShell-Werkzeug keine Daten aus (andere Regeln fuer Anfuehrungszeichen)' {
+    It 'zerlegt im PowerShell-Werkzeug mit dessen Regeln fuer Anfuehrungszeichen' {
         $cmd = 'echo "a' + [char]92 + '"; rm -rf / ; echo "b"'
         Find-DestructiveShellCommand -Command $cmd -PowerShell | Should -Be 'rm -rf /'
         Find-DestructiveShellCommand -Command 'rm -rf /c/Temp/x' -PowerShell | Should -BeNullOrEmpty
@@ -100,15 +107,24 @@ Describe 'Split-BashCommand' {
 
 Describe 'Laufzeit' {
     It 'bleibt linear: <Name>' -TestCases @(
-        @{ Name = '5000 Segmente'; Cmd = 'rm -rf /c/Temp/x; ' * 5000 }
-        @{ Name = '5000 rm-Woerter'; Cmd = 'rm ' * 5000 }
-        @{ Name = '5000 Zeichenketten'; Cmd = 'echo ' + ('"a b" ' * 5000) }
-        @{ Name = '5000 Heredoc-Zeilen'; Cmd = "cat <<'EOF'`n" + ("rm -rf /`n" * 5000) + 'EOF' }
+        @{ Name = 'Segmente'; Head = ''; Unit = 'rm -rf /c/Temp/x; '; Tail = ''; Count = 1000 }
+        @{ Name = 'rm-Woerter'; Head = ''; Unit = 'rm '; Tail = ''; Count = 2000 }
+        @{ Name = 'Zeichenketten'; Head = 'echo '; Unit = '"a b" '; Tail = ''; Count = 1500 }
+        @{ Name = 'Pipeline-Stufen'; Head = 'ls rm'; Unit = ' | cat'; Tail = ''; Count = 1000 }
+        @{ Name = 'Heredoc-Zeilen'; Head = "cat <<'EOF'`n"; Unit = "rm -rf /`n"; Tail = 'EOF'; Count = 5000 }
     ) {
-        $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        Find-DestructiveShellCommand -Command $Cmd | Should -BeNullOrEmpty
-        $sw.Stop()
-        $sw.Elapsed.TotalSeconds | Should -BeLessThan 30
-        Write-Information "${Name}: $($sw.ElapsedMilliseconds) ms" -InformationAction Continue
+        $measure = {
+            param([int]$Factor)
+            $cmd = $Head + ($Unit * ($Count * $Factor)) + $Tail
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            Find-DestructiveShellCommand -Command $cmd | Should -BeNullOrEmpty
+            $sw.Elapsed.TotalMilliseconds
+        }
+        $null = & $measure 1
+        $small = & $measure 1
+        $large = & $measure 4
+        Write-Information "${Name}: $([int]$small) ms, vierfache Menge $([int]$large) ms" -InformationAction Continue
+        # Vierfache Menge: linear etwa 4, quadratisch etwa 16
+        ($large / $small) | Should -BeLessThan 10
     }
 }

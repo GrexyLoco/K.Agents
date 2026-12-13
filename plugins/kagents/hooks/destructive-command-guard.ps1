@@ -13,7 +13,8 @@ $ErrorActionPreference = 'Stop'
 
     Blockierte Kommandos:
         rm -rf               rekursiv und erzwungen in jeder Schreibweise (-rf, -fr, -r -f, --recursive --force) auf:
-                             / , Laufwerkswurzel (/c, /mnt/c, C:/), ~, $HOME, *, ./*
+                             / , Laufwerkswurzel (/c, /mnt/c, C:/), ~, $HOME, *, ./*, $PWD
+                             persoenliche Ordner im Heimatverzeichnis (~/Documents, ~/source, ~/.ssh ...)
                              Ordner der ersten Ebene unter / (/etc, /usr, /home, /tmp ...)
                              Benutzerordner (/home/x, /c/Users/x), zweite Ebene der Systemordner (/etc/ssh,
                              /usr/lib, /c/Windows/System32). Alles darunter ist erlaubt, z. B. /c/Temp/x, /tmp/x.
@@ -30,10 +31,11 @@ $ErrorActionPreference = 'Stop'
                              (auch Abkuerzungen) auf Wurzelpfade (/, C:\, ~, $HOME, $env:USERPROFILE;
                              -WhatIf erlaubt), siehe Test-PowerShellRootDelete in HookHelpers.ps1
 
-    Text als Daten (Bash-Werkzeug, siehe BashCommand.ps1):
-        Text in Anfuehrungszeichen, Heredocs und Kommentare blockieren nicht, wenn kein Befehl im ganzen Text
-        sie ausfuehren kann, z. B. grep, echo, git commit, cat > datei, python mit Heredoc. Sobald ein anderer Befehl
-        vorkommt (bash, ssh, eval, psql, unbekannte Programme), gilt die Textpruefung fuer alles ausser Kommentaren.
+    Text als Daten (siehe BashCommand.ps1):
+        Kommentare sowie Text in Anfuehrungszeichen und Heredocs von Datenbefehlen (git commit, gh, grep, rg, echo,
+        cat > datei, python mit Heredoc, Select-String, Write-Output ...) blockieren nicht, auch neben einem
+        unbekannten Programm (dotnet build && git commit -m "..."). Sie zaehlen wieder, wenn im Befehl etwas Text ausfuehrt
+        (bash, eval, ssh, xargs, python -c, Skriptdatei ...) oder die Ausgabe an ein anderes Programm geht.
 
     Eine Allowlist gibt es nicht mehr: rm -rf node_modules, bin/, obj/ und git push --force-with-lease treffen kein
     Muster, und ein erlaubter Teil hebt die Pruefung der uebrigen Teile nicht auf.
@@ -80,8 +82,10 @@ if ($psRootDelete) {
 # --- Uebrige Muster: je Segment, mit der Textpruefung als Netz (BashCommand.ps1) ---
 # Laesst sich die Zerlegung nicht laden oder scheitert sie, gilt die bisherige Textpruefung. Nie durchlassen.
 $patternName = try {
-    . (Join-Path $PSScriptRoot 'BashCommand.ps1')
-    Find-DestructiveShellCommand -Command $command -PowerShell:($hookData['tool_name'] -eq 'PowerShell')
+    if (Test-DestructiveHint -Command $command) {
+        . (Join-Path $PSScriptRoot 'BashCommand.ps1')
+        Find-DestructiveShellCommand -Command $command -PowerShell:($hookData['tool_name'] -eq 'PowerShell')
+    }
 } catch {
     Find-DestructiveText -Text $command
 }
