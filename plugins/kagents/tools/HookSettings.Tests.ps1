@@ -333,3 +333,160 @@ Describe 'Install-Hooks.ps1: Fremdes mit kagents im Text blockiert die Installat
         (Read-SettingFile)['hooks']['PreToolUse'].Count | Should -BeGreaterThan 1
     }
 }
+
+# =============================================================================
+# Fix-Runde 1 (#281): Layouts, Verkettungen, Fehlerfaelle, Install -Force
+Describe 'Zuordnung eigener Hooks: Ablageorte und Befehlsform' -ForEach @(
+    @{ Via = 'Install' }
+    @{ Via = 'Uninstall' }
+) {
+    BeforeEach {
+        if (Test-Path -LiteralPath $script:SettingsPath) { Remove-Item -LiteralPath $script:SettingsPath -Force }
+    }
+
+    It 'v1.11.3-Eintraege (Pre, Post, PostToolUseFailure, shell powershell) werden vollstaendig entfernt' {
+        $mk = { param($n) @{ matcher = ''; hooks = @(@{ type = 'command'; shell = 'powershell'; command = ('& "{0}\Users\x\repos\K.Agents\plugins\kagents\hooks\{1}.ps1"' -f $script:Drv, $n) }) } }
+        Write-SettingFile (@{ hooks = @{
+            PreToolUse         = @(& $mk 'pre_tool_call')
+            PostToolUse        = @(& $mk 'post_tool_call')
+            PostToolUseFailure = @(& $mk 'on_error')
+        } } | ConvertTo-Json -Depth 20)
+        Invoke-Uninstall -Via $Via | Out-Null
+        (Read-SettingFile).ContainsKey('hooks') | Should -BeFalse
+    }
+
+    It 'bekannte Layouts werden erkannt: kagents/Version/hooks und k_agents/hooks' {
+        $a = 'pwsh -NoProfile -File "/home/u/.claude/plugins/cache/kagents/1.2.3/hooks/pre_tool_call.ps1"'
+        $b = "pwsh -NoProfile -File '/opt/k_agents/hooks/post_tool_call.ps1'"
+        $keep = 'pwsh -File /work/x/audit.ps1'
+        Write-SettingFile (@{ hooks = @{ Stop = @(@{ hooks = @(
+            @{ type = 'command'; command = $a }, @{ type = 'command'; command = $b }, @{ type = 'command'; command = $keep }) }) } } | ConvertTo-Json -Depth 20)
+        Invoke-Uninstall -Via $Via | Out-Null
+        $left = @((Read-SettingFile)['hooks']['Stop'][0]['hooks'])
+        $left | Should -HaveCount 1
+        $left[0]['command'] | Should -Be $keep
+    }
+
+    It 'zu lose Pfade bleiben und werden genannt: K.Agents/.claude/hooks, K.Agents/my-own' {
+        $f1 = 'pwsh -File "{0}\repos\K.Agents\.claude\hooks\session_start.ps1"' -f $script:Drv
+        $f2 = 'pwsh -File "{0}\repos\K.Agents\my-own\pre_tool_call.ps1"' -f $script:Drv
+        Write-SettingFile (@{ hooks = @{ Stop = @(@{ hooks = @(@{ type = 'command'; command = $f1 }, @{ type = 'command'; command = $f2 }) }) } } | ConvertTo-Json -Depth 20)
+        $hashBefore = Get-SettingsHash
+        $out = Invoke-Uninstall -Via $Via
+        Get-SettingsHash | Should -Be $hashBefore
+        $out | Should -Match 'session_start'
+        $out | Should -Match 'my-own'
+    }
+
+    It 'weiteres Skript oder verkettete Befehle neben unserem Skript: behalten und nennen' {
+        $w1 = 'pwsh -File wrap.ps1 -Inner "/r/kagents/hooks/pre_tool_call.ps1"'
+        $w2 = 'node audit.js && pwsh -File /r/kagents/hooks/pre_tool_call.ps1'
+        $w3 = 'pwsh -Command "& /r/kagents/hooks/pre_tool_call.ps1; exit 0"'
+        $w4 = 'bash -c "pwsh -File /r/kagents/hooks/pre_tool_call.ps1"'
+        Write-SettingFile (@{ hooks = @{ Stop = @(@{ hooks = @($w1, $w2, $w3, $w4 | ForEach-Object { @{ type = 'command'; command = $_ } }) }) } } | ConvertTo-Json -Depth 20)
+        $hashBefore = Get-SettingsHash
+        $out = Invoke-Uninstall -Via $Via
+        Get-SettingsHash | Should -Be $hashBefore
+        foreach ($w in @($w1, $w2, $w3, $w4)) { $out | Should -Match ([regex]::Escape($w)) }
+    }
+
+    It 'Formen, die nur unser Skript starten, werden entfernt (-File:"...", -Command "& ''...''")' {
+        $c1 = 'pwsh -NoProfile -File:"/r/kagents/hooks/pre_tool_call.ps1"'
+        $c2 = 'pwsh -NoProfile -Command "& ''/r/kagents/hooks/post_tool_call.ps1''"'
+        Write-SettingFile (@{ hooks = @{ Stop = @(@{ hooks = @($c1, $c2 | ForEach-Object { @{ type = 'command'; command = $_ } }) }) } } | ConvertTo-Json -Depth 20)
+        Invoke-Uninstall -Via $Via | Out-Null
+        (Read-SettingFile).ContainsKey('hooks') | Should -BeFalse
+    }
+
+    It 'Exec-Form: weiteres Skript in args macht den Eintrag unsicher' {
+        $h = @{ type = 'command'; command = 'pwsh'; args = @('-File', 'wrap.ps1', '/r/kagents/hooks/pre_tool_call.ps1') }
+        Write-SettingFile (@{ hooks = @{ Stop = @(@{ hooks = @($h) }) } } | ConvertTo-Json -Depth 20)
+        $hashBefore = Get-SettingsHash
+        Invoke-Uninstall -Via $Via | Should -Match 'wrap.ps1'
+        Get-SettingsHash | Should -Be $hashBefore
+    }
+
+    It 'behaelt CRLF der bestehenden Datei' {
+        $json = (@{ hooks = @{ Stop = @(@{ hooks = @(@{ type = 'command'; command = $script:OwnCmd }, @{ type = 'command'; command = $script:ForeignCmd }) }) } } | ConvertTo-Json -Depth 20) -replace "`r?`n", "`r`n"
+        Write-SettingFile $json
+        Invoke-Uninstall -Via $Via | Out-Null
+        $raw = [System.IO.File]::ReadAllText($script:SettingsPath)
+        $raw | Should -Match "`r`n"
+        $raw | Should -Not -Match "(?<!`r)`n"
+    }
+
+    It '<Name>: klare Meldung, Datei unveraendert' -ForEach @(
+        @{ Name = 'Kommentar';           Json = ("{" + [char]10 + " // c" + [char]10 + " 'x': 1 }" -replace "'", [char]34) }
+        @{ Name = 'nachgestelltes Komma'; Json = '{ "hooks": {}, }' }
+        @{ Name = 'doppelter Schluessel'; Json = '{ "a": 1, "a": 2 }' }
+        @{ Name = 'hooks null';           Json = '{ "hooks": null }' }
+        @{ Name = 'hooks Array';          Json = '{ "hooks": [] }' }
+        @{ Name = 'hooks String';         Json = '{ "hooks": "x" }' }
+    ) {
+        Write-SettingFile $Json
+        $hashBefore = Get-SettingsHash
+        $target = if ($Via -eq 'Install') { $script:InstallScript } else { $script:UninstallScript }
+        $argList = @{}; if ($Via -eq 'Install') { $argList['Uninstall'] = $true }
+        { & $target @argList *>&1 | Out-Null } | Should -Throw -ExpectedMessage '*nichts geaendert*'
+        Get-SettingsHash | Should -Be $hashBefore
+    }
+}
+
+Describe 'Install-Hooks.ps1 (ohne -Uninstall) bei unbrauchbarer settings.json' {
+    It '<Name>: Abbruch, Datei und Kommentare bleiben' -ForEach @(
+        @{ Name = 'Kommentar';   Json = ("{" + [char]10 + " // c" + [char]10 + " 'x': 1 }" -replace "'", [char]34) }
+        @{ Name = 'hooks String'; Json = '{ "hooks": "x" }' }
+        @{ Name = 'hooks null';   Json = '{ "hooks": null }' }
+    ) {
+        Write-SettingFile $Json
+        $hashBefore = Get-SettingsHash
+        { & $script:InstallScript *>&1 | Out-Null } | Should -Throw -ExpectedMessage '*nichts geaendert*'
+        Get-SettingsHash | Should -Be $hashBefore
+    }
+}
+
+Describe 'Install-Hooks.ps1 -Force und Hinweise' {
+    BeforeEach {
+        if (Test-Path -LiteralPath $script:SettingsPath) { Remove-Item -LiteralPath $script:SettingsPath -Force }
+    }
+
+    It '-Force ersetzt eigene Eintraege statt sie zu verdoppeln, fremde bleiben' {
+        & $script:InstallScript *>&1 | Out-Null
+        $s = Read-SettingFile
+        $s['hooks']['PreToolUse'] += @{ matcher = 'Edit'; hooks = @(@{ type = 'command'; command = $script:ForeignCmd }) }
+        $s | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $script:SettingsPath -Encoding utf8
+        $count = { param($h) @($h['hooks'].Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | Where-Object { $_['command'] -match 'tool_call|guardrail' }).Count }
+        $before = & $count (Read-SettingFile)
+        & $script:InstallScript -Force *>&1 | Out-Null
+        & $script:InstallScript -Force *>&1 | Out-Null
+        $after = Read-SettingFile
+        (& $count $after) | Should -Be $before
+        @($after['hooks']['PreToolUse'] | Where-Object { $_['matcher'] -eq 'Edit' }) | Should -HaveCount 1
+    }
+
+    It 'Install nennt nicht zuordenbare Eintraege wie Uninstall' {
+        $f = 'pwsh -File "/r/K.Agents/my-own/pre_tool_call.ps1"'
+        Write-SettingFile (@{ hooks = @{ PreToolUse = @(@{ hooks = @(@{ type = 'command'; command = $f }) }) } } | ConvertTo-Json -Depth 20)
+        $out = & $script:InstallScript *>&1 | Out-String
+        $out | Should -Match 'Nicht eindeutig'
+        $out | Should -Match 'my-own'
+        @((Read-SettingFile)['hooks']['PreToolUse'] | Where-Object { $_['hooks'][0]['command'] -eq $f }) | Should -HaveCount 1
+    }
+
+    It 'Hooks-Ordner der Installation in neutralem Ordner (Kopie) wird erkannt' {
+        $neutral = Join-Path $script:TmpHome "neutral-$(New-Guid)"
+        $tools = Join-Path $neutral 'tools'; $hooks = Join-Path $neutral 'hooks'
+        New-Item -ItemType Directory -Path $tools, $hooks -Force | Out-Null
+        Copy-Item (Join-Path $PSScriptRoot '*.ps1') $tools -Exclude '*.Tests.ps1'
+        Copy-Item (Join-Path $script:HooksDir '*.ps1') $hooks
+        & (Join-Path $tools 'Install-Hooks.ps1') *>&1 | Out-Null
+        (Read-SettingFile)['hooks'].Count | Should -BeGreaterThan 0
+        # Aus dem Original-Repo: Pfad ist unbekannt, nichts wird entfernt
+        $hashBefore = Get-SettingsHash
+        & $script:UninstallScript *>&1 | Out-Null
+        Get-SettingsHash | Should -Be $hashBefore
+        # Aus der Kopie: eigener Ordner, alles entfernt
+        & (Join-Path $tools 'Uninstall-Hooks.ps1') *>&1 | Out-Null
+        (Read-SettingFile).ContainsKey('hooks') | Should -BeFalse
+    }
+}

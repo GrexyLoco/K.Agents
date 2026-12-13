@@ -8,11 +8,14 @@
     Enthaelt den Settings-Pfad, die Erkennung eigener K.Agents-Hooks, das
     Entfernen dieser Hooks und das atomare Schreiben der settings.json.
 
-    Ein Hook gilt als K.Agents-Hook, wenn er eines der eigenen Hook-Skripte
-    (Namen aus plugins/kagents/hooks/*.ps1) ausfuehrt und der Skriptpfad
-    entweder ein Pfadsegment kagents / K.Agents / k-agents enthaelt oder
-    genau im Hooks-Ordner dieser Installation liegt. Gleicher Dateiname in
-    einem fremden Ordner oder "kagents" irgendwo im Text reicht nicht.
+    Ein Hook gilt als K.Agents-Hook, wenn sein Befehl nichts ausser einem
+    eigenen Hook-Skript (Namen aus plugins/kagents/hooks/*.ps1 plus frueher
+    ausgelieferte, inzwischen entfernte Skripte) startet und dieses Skript in
+    einem bekannten Ablageort liegt: Ordner endet auf
+    (kagents|k-agents|k_agents)[/Version]/hooks oder ist exakt der Hooks-Ordner
+    dieser Installation. Alles andere mit eigenem Skriptnamen oder kagents-Pfad
+    (weiteres Skript, verkettete Befehle, fremder Ordner) ist "uncertain": bleibt
+    erhalten und wird gemeldet.
 #>
 
 Set-StrictMode -Version Latest
@@ -37,7 +40,7 @@ function Get-KAgentsHookDir {
 }
 
 function Get-KAgentsOwnScriptName {
-    <# Namen der eigenen Hook-Skripte plus bekannte entfernte Skripte. #>
+    <# Namen der eigenen Hook-Skripte plus bekannte, von Installern frueher registrierte und inzwischen entfernte Skripte. #>
     [CmdletBinding()]
     [OutputType([string[]])]
     param([Parameter(Mandatory)][string]$HooksDir)
@@ -45,29 +48,80 @@ function Get-KAgentsOwnScriptName {
     if (Test-Path -LiteralPath $HooksDir) {
         foreach ($f in Get-ChildItem -LiteralPath $HooksDir -Filter '*.ps1' -File) { $names.Add($f.Name) }
     }
-    # Frueher ausgelieferte, inzwischen entfernte Hook-Skripte
-    $names.Add('conventional-commit-guard.ps1')
+    # Entfernt: on_error.ps1 (PostToolUseFailure, v1.9 bis v1.11.3), conventional-commit-guard.ps1
+    foreach ($retired in @('on_error.ps1', 'conventional-commit-guard.ps1')) { $names.Add($retired) }
     return $names.ToArray()
 }
 
-function Get-HookScriptCandidate {
-    <# Liefert alle Tokens eines Befehls, die auf .ps1 enden (auch in verschachtelten Anfuehrungszeichen). #>
+function Test-IsLegacyHookEntry {
+    <#
+    .SYNOPSIS
+        Prueft ob ein Hook-Eintrag das veraltete Muster verwendet.
+    .DESCRIPTION
+        Erkennt Legacy-Eintraege die mit powershell.exe (5.1) ausgefuehrt werden:
+        - Eintrag hat eine 'shell'-Property (neues Format hat keine)
+        - command nutzt '& "' (PS-Invoke-Syntax statt direktem pwsh-Aufruf)
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][hashtable]$HookEntry)
+    if ($HookEntry.ContainsKey('shell')) { return $true }
+    if ($HookEntry.ContainsKey('command') -and $HookEntry['command'] -match '^\s*&\s+"') { return $true }
+    return $false
+}
+
+
+function ConvertTo-CommandLeaf {
+    <# Zerlegt einen Befehl in Blatt-Tokens (Anfuehrungszeichen aufgeloest, -File:"..." und -Command "..." entpackt). #>
     [CmdletBinding()]
     [OutputType([string[]])]
     param([string]$Text, [int]$Depth = 0)
-    $found = [System.Collections.Generic.List[string]]::new()
-    foreach ($m in [regex]::Matches($Text, '"([^"]*)"|''([^'']*)''|(\S+)')) {
-        $token = if ($m.Groups[1].Success) { $m.Groups[1].Value }
-                 elseif ($m.Groups[2].Success) { $m.Groups[2].Value }
-                 else { $m.Groups[3].Value }
-        $token = $token.Trim()
-        if ($token -match '\.ps1$') {
-            $found.Add(($token -replace '^&\s*', ''))
-        } elseif ($Depth -lt 2 -and $token -match '[\s"'']') {
-            foreach ($inner in (Get-HookScriptCandidate -Text $token -Depth ($Depth + 1))) { $found.Add($inner) }
+    $allowedLeaf = '^(?:&|(?:Bypass|RemoteSigned|Unrestricted|AllSigned|Default|Restricted|Undefined)|-(?:NoProfile|NoLogo|NonInteractive|NoP|NoL|NonI|File|Command|f|c|ExecutionPolicy|ep))$'
+    $launcher    = '^(?:.*[\\/])?(?:pwsh|powershell)(?:\.exe)?$'
+    $leaves = [System.Collections.Generic.List[string]]::new()
+    foreach ($m in [regex]::Matches($Text, '(?:[^\s"'']|"[^"]*"|''[^'']*'')+')) {
+        $t = $m.Value.Trim()
+        if ($t -match '^-(?:File|Command|f|c):(.*)$') { $t = $Matches[1] }
+        if ($t.Length -ge 2 -and ($t[0] -eq '"' -or $t[0] -eq "'") -and $t[$t.Length - 1] -eq $t[0]) {
+            $t = $t.Substring(1, $t.Length - 2)
+        }
+        if ($t -match '(?i)\.ps1$' -or $t -match $allowedLeaf -or $t -match $launcher) {
+            $leaves.Add($t)
+        } elseif ($Depth -lt 3 -and $t -match '[\s"'']') {
+            foreach ($inner in (ConvertTo-CommandLeaf -Text $t -Depth ($Depth + 1))) { $leaves.Add($inner) }
+        } else {
+            $leaves.Add($t)
         }
     }
-    return $found.ToArray()
+    return $leaves.ToArray()
+}
+
+function Get-HookCommandAnalysis {
+    <# Liefert die .ps1-Skripte eines Befehls und ob der Befehl ausser einem Skript-Start nichts weiter tut. #>
+    [CmdletBinding()]
+    param([string]$Text)
+    $allowedLeaf = '^(?:&|(?:Bypass|RemoteSigned|Unrestricted|AllSigned|Default|Restricted|Undefined)|-(?:NoProfile|NoLogo|NonInteractive|NoP|NoL|NonI|File|Command|f|c|ExecutionPolicy|ep))$'
+    $launcher    = '^(?:.*[\\/])?(?:pwsh|powershell)(?:\.exe)?$'
+    $scripts = [System.Collections.Generic.List[string]]::new()
+    $clean = $true
+    foreach ($leaf in (ConvertTo-CommandLeaf -Text $Text)) {
+        if ($leaf -match '(?i)\.ps1$') { $scripts.Add(($leaf -replace '^&\s*', '')) }
+        elseif ($leaf -match $allowedLeaf -or $leaf -match $launcher) { continue }
+        else { $clean = $false }
+    }
+    [pscustomobject]@{ Scripts = $scripts.ToArray(); Clean = $clean }
+}
+
+function Test-KAgentsHookFolder {
+    <# Bekannte Ablageorte: .../(kagents|k-agents|k_agents)[/Version]/hooks oder der Hooks-Ordner dieser Installation. #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([string]$Dir, [Parameter(Mandatory)][string]$HooksDir)
+    if (-not $Dir) { return $false }
+    $installDir = ($HooksDir -replace '\\', '/').TrimEnd('/')
+    $cmp = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    if ([string]::Equals($Dir, $installDir, $cmp)) { return $true }
+    return ($Dir -match '(?i)(?:^|/)(?:kagents|k-agents|k_agents)(?:/[^/]+)?/hooks$')
 }
 
 function Get-KAgentsHookVerdict {
@@ -75,9 +129,10 @@ function Get-KAgentsHookVerdict {
     .SYNOPSIS
         Ordnet einen Hook-Eintrag zu: 'own', 'uncertain' oder 'foreign'.
     .DESCRIPTION
-        own       = fuehrt ein eigenes Hook-Skript aus eindeutig zuordenbarem Pfad aus
-        uncertain = eigener Skriptname, Pfad aber nicht zuordenbar (wird behalten und gemeldet)
-        foreign   = kein eigener Skriptname (auch Hooks ohne command)
+        own       = startet nur ein eigenes Hook-Skript aus einem bekannten Ablageort
+        uncertain = eigener Skriptname oder kagents-Pfad, aber nicht eindeutig (anderer Ordner,
+                    weiteres Skript, verkettete Befehle): wird behalten und gemeldet
+        foreign   = alles andere (auch Hooks ohne command)
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -86,41 +141,52 @@ function Get-KAgentsHookVerdict {
         [Parameter(Mandatory)][string]$HooksDir
     )
     $texts = [System.Collections.Generic.List[string]]::new()
-    foreach ($field in @('command', 'bash', 'powershell', 'windows', 'linux', 'osx')) {
-        if ($Hook.Contains($field) -and $Hook[$field] -is [string]) { $texts.Add($Hook[$field]) }
-    }
+    $execArgs = ''
     if ($Hook.Contains('args') -and $Hook['args'] -is [System.Collections.IEnumerable] -and $Hook['args'] -isnot [string]) {
-        foreach ($a in $Hook['args']) { if ($a -is [string]) { $texts.Add($a) } }
+        $parts = foreach ($a in $Hook['args']) {
+            if ($a -is [string]) { if ($a -match '\s') { '"' + $a + '"' } else { $a } }
+        }
+        $execArgs = ' ' + (@($parts) -join ' ')
+    }
+    foreach ($field in @('command', 'bash', 'powershell', 'windows', 'linux', 'osx')) {
+        if ($Hook.Contains($field) -and $Hook[$field] -is [string]) {
+            # Exec-Form: Programm plus args werden als ein Befehl bewertet
+            if ($field -eq 'command') { $texts.Add($Hook[$field] + $execArgs) } else { $texts.Add($Hook[$field]) }
+        }
     }
     if ($texts.Count -eq 0) { return 'foreign' }
 
-    $ownNames   = Get-KAgentsOwnScriptName -HooksDir $HooksDir
-    $segments   = @('kagents', 'K.Agents', 'k-agents')
-    $installDir = ($HooksDir -replace '\\', '/').TrimEnd('/')
-    $dirCompare = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
-
-    $ownNameSeen = $false
-    $allAttributed = $true
+    $ownNames = Get-KAgentsOwnScriptName -HooksDir $HooksDir
+    $ownOk = $false
+    $uncertain = $false
     foreach ($text in $texts) {
-        foreach ($candidate in (Get-HookScriptCandidate -Text $text)) {
-            $norm = $candidate -replace '\\', '/'
+        $analysis = Get-HookCommandAnalysis -Text $text
+        $ownScripts = [System.Collections.Generic.List[string]]::new()
+        $foreignScript = $false
+        foreach ($s in $analysis.Scripts) {
+            $norm = $s -replace '\\', '/'
             $idx  = $norm.LastIndexOf('/')
             $leaf = if ($idx -ge 0) { $norm.Substring($idx + 1) } else { $norm }
-            $dir  = if ($idx -ge 0) { $norm.Substring(0, $idx).TrimEnd('/') } else { '' }
-            if ($ownNames -notcontains $leaf) { continue }
-            $ownNameSeen = $true
-            $attributed = ($dir -ne '') -and [string]::Equals($dir, $installDir, $dirCompare)
-            if (-not $attributed) {
-                foreach ($seg in ($dir -split '/')) {
-                    if ($segments -contains $seg) { $attributed = $true; break }
-                }
-            }
-            if (-not $attributed) { $allAttributed = $false }
+            if ($ownNames -contains $leaf) { $ownScripts.Add($norm) } else { $foreignScript = $true }
         }
+        if ($ownScripts.Count -eq 0) {
+            # Eigener Skriptname im kagents-Pfad erwaehnt, aber nicht als Skript-Start erkannt (z. B. "...ps1; exit 0")
+            foreach ($n in $ownNames) {
+                if ($text -match ('(?i)(?:kagents|k-agents|k_agents)[\\/](?:[^\\/\s"'']+[\\/])?hooks[\\/][^\s"'']*' + [regex]::Escape($n))) { $uncertain = $true }
+            }
+            continue
+        }
+        $allKnown = $true
+        foreach ($norm in $ownScripts) {
+            $dir = $norm.Substring(0, $norm.LastIndexOf('/') + 1).TrimEnd('/')
+            if (-not (Test-KAgentsHookFolder -Dir $dir -HooksDir $HooksDir)) { $allKnown = $false }
+        }
+        if ($analysis.Clean -and -not $foreignScript -and $ownScripts.Count -eq 1 -and $allKnown) { $ownOk = $true }
+        else { $uncertain = $true }
     }
-    if (-not $ownNameSeen) { return 'foreign' }
-    if ($allAttributed) { return 'own' }
-    return 'uncertain'
+    if ($uncertain) { return 'uncertain' }
+    if ($ownOk) { return 'own' }
+    return 'foreign'
 }
 
 function Test-IsKAgentsHook {
@@ -138,7 +204,13 @@ function Get-HookDisplayText {
     [OutputType([string])]
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Hook)
     foreach ($field in @('command', 'windows', 'linux', 'osx', 'bash', 'powershell')) {
-        if ($Hook.Contains($field) -and $Hook[$field] -is [string]) { return $Hook[$field] }
+        if ($Hook.Contains($field) -and $Hook[$field] -is [string]) {
+            $suffix = ''
+            if ($field -eq 'command' -and $Hook.Contains('args') -and $Hook['args'] -is [System.Collections.IEnumerable] -and $Hook['args'] -isnot [string]) {
+                $suffix = ' ' + (@($Hook['args']) -join ' ')
+            }
+            return $Hook[$field] + $suffix
+        }
     }
     return '(ohne command)'
 }
@@ -162,33 +234,60 @@ function Read-ClaudeSettingsNode {
     $docOptions.MaxDepth = 1000
     try {
         $node = [System.Text.Json.Nodes.JsonNode]::Parse($text, $null, $docOptions)
+        # JsonNode prueft doppelte Schluessel erst beim Zugriff: jetzt erzwingen
+        $stack = [System.Collections.Generic.Stack[object]]::new()
+        if ($null -ne $node) { $stack.Push($node) }
+        while ($stack.Count -gt 0) {
+            $cur = $stack.Pop()
+            if ($cur -is [System.Text.Json.Nodes.JsonObject]) {
+                foreach ($kv in $cur.GetEnumerator()) { if ($null -ne $kv.Value) { $stack.Push($kv.Value) } }
+            } elseif ($cur -is [System.Text.Json.Nodes.JsonArray]) {
+                foreach ($item in $cur) { if ($null -ne $item) { $stack.Push($item) } }
+            }
+        }
     } catch {
-        throw "Settings-Datei ist kein gueltiges JSON, nichts geaendert: $Path ($($_.Exception.Message))"
+        throw "Settings-Datei ist kein gueltiges JSON (Kommentare, nachgestellte Kommas und doppelte Schluessel werden nicht unterstuetzt), nichts geaendert: $Path ($($_.Exception.Message))"
     }
     if ($node -isnot [System.Text.Json.Nodes.JsonObject]) {
-        throw "Settings-Datei enthaelt kein JSON-Objekt, nichts geaendert: $Path"
+        throw "Settings-Datei enthaelt kein JSON-Objekt auf oberster Ebene, nichts geaendert: $Path"
     }
-    # Komma-Operator: sonst zaehlt PowerShell das JsonObject beim Rueckgeben in Eintraege auf
     return , $node
 }
 
+function Assert-HooksNodeType {
+    <# Der hooks-Eintrag muss ein Objekt sein; sonst klare Meldung statt stillem Ueberspringen. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][System.Text.Json.Nodes.JsonObject]$Root, [Parameter(Mandatory)][string]$Path)
+    if (-not $Root.ContainsKey('hooks')) { return }
+    $hooks = $Root['hooks']
+    if ($hooks -isnot [System.Text.Json.Nodes.JsonObject]) {
+        $kind = if ($null -eq $hooks) { 'null' }
+                elseif ($hooks -is [System.Text.Json.Nodes.JsonArray]) { 'ein Array' }
+                else { 'ein einfacher Wert (String/Zahl/Boolean)' }
+        throw "Settings-Datei: 'hooks' muss ein Objekt sein, ist aber $kind, nichts geaendert: $Path"
+    }
+}
+
 function Write-ClaudeSettingsText {
-    <# Schreibt atomar: Temp-Datei im selben Ordner, dann Move. Folgt einem Symlink auf settings.json. #>
+    <# Schreibt atomar: Temp-Datei im selben Ordner, dann Move. Folgt einem Symlink; behaelt LF/CRLF der bestehenden Datei. #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Text)
 
     $target = $Path
+    $eol = "`n"
     if (Test-Path -LiteralPath $Path) {
         $resolved = [System.IO.File]::ResolveLinkTarget($Path, $true)
         if ($resolved) { $target = $resolved.FullName }
+        if ((Test-Path -LiteralPath $target) -and ([System.IO.File]::ReadAllText($target)).Contains("`r`n")) { $eol = "`r`n" }
     }
+    $Text = ($Text.TrimEnd() -replace "`r?`n", $eol) + $eol
     $dir = Split-Path $target -Parent
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     $tmp = Join-Path $dir ".settings.json.$([guid]::NewGuid().ToString('N')).tmp"
     try {
-        [System.IO.File]::WriteAllText($tmp, $Text.TrimEnd() + "`n", [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($tmp, $Text, [System.Text.UTF8Encoding]::new($false))
         if (-not $IsWindows -and (Test-Path -LiteralPath $target)) {
             [System.IO.File]::SetUnixFileMode($tmp, [System.IO.File]::GetUnixFileMode($target))
         }
@@ -199,7 +298,6 @@ function Write-ClaudeSettingsText {
 }
 
 function Remove-KAgentsHookNode {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSUseShouldProcessForStateChangingFunctions", "", Justification = "Aendert nur das uebergebene In-Memory-Objekt")]
     <#
     .SYNOPSIS
         Entfernt K.Agents-Hooks aus einem geparsten settings-JsonNode.
@@ -207,14 +305,20 @@ function Remove-KAgentsHookNode {
         Geht alle Ereignistypen durch. Entfernt nur eigene Hooks; Matcher, die
         dadurch leer werden, Ereignisse ohne Matcher und ein leerer hooks-Block
         verschwinden, alles andere bleibt unveraendert.
+        -LegacyOnly: nur Eintraege im veralteten Muster (shell / & "...").
+        -DryRun: nichts aendern, nur melden.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSUseShouldProcessForStateChangingFunctions", "", Justification = "Aendert nur das uebergebene In-Memory-Objekt")]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][System.Text.Json.Nodes.JsonObject]$Root,
-        [Parameter(Mandatory)][string]$HooksDir
+        [Parameter(Mandatory)][string]$HooksDir,
+        [switch]$LegacyOnly,
+        [switch]$DryRun
     )
-    $removed   = [System.Collections.Generic.List[string]]::new()
-    $uncertain = [System.Collections.Generic.List[string]]::new()
+    $removed       = [System.Collections.Generic.List[string]]::new()
+    $removedEvents = [System.Collections.Generic.List[string]]::new()
+    $uncertain     = [System.Collections.Generic.List[string]]::new()
     $hooks = $null
     if ($Root.ContainsKey('hooks')) { $hooks = $Root['hooks'] }
 
@@ -235,13 +339,15 @@ function Remove-KAgentsHookNode {
                         $hookNode = $items[$j]
                         if ($hookNode -isnot [System.Text.Json.Nodes.JsonObject]) { continue }
                         $hook = $hookNode.ToJsonString() | ConvertFrom-Json -AsHashtable
-                        switch (Get-KAgentsHookVerdict -Hook $hook -HooksDir $HooksDir) {
-                            'own' {
-                                $removed.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)")
+                        $verdict = Get-KAgentsHookVerdict -Hook $hook -HooksDir $HooksDir
+                        if ($verdict -eq 'uncertain') { $uncertain.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)") }
+                        elseif ($verdict -eq 'own' -and (-not $LegacyOnly -or (Test-IsLegacyHookEntry -HookEntry $hook))) {
+                            $removed.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)")
+                            $removedEvents.Add($eventName)
+                            if (-not $DryRun) {
                                 $items.RemoveAt($j)
                                 $matcherChanged = $true
                             }
-                            'uncertain' { $uncertain.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)") }
                         }
                     }
                     if ($matcherChanged) {
@@ -251,21 +357,32 @@ function Remove-KAgentsHookNode {
                 } else {
                     # Flacher Eintrag ohne hooks-Wrapper: der Eintrag ist selbst der Hook
                     $hook = $matcher.ToJsonString() | ConvertFrom-Json -AsHashtable
-                    switch (Get-KAgentsHookVerdict -Hook $hook -HooksDir $HooksDir) {
-                        'own' {
-                            $removed.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)")
+                    $verdict = Get-KAgentsHookVerdict -Hook $hook -HooksDir $HooksDir
+                    if ($verdict -eq 'uncertain') { $uncertain.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)") }
+                    elseif ($verdict -eq 'own' -and (-not $LegacyOnly -or (Test-IsLegacyHookEntry -HookEntry $hook))) {
+                        $removed.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)")
+                        $removedEvents.Add($eventName)
+                        if (-not $DryRun) {
                             $matchers.RemoveAt($i)
                             $eventChanged = $true
                         }
-                        'uncertain' { $uncertain.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)") }
                     }
                 }
             }
             if ($eventChanged -and $matchers.Count -eq 0) { [void]$hooks.Remove($eventName) }
         }
-        if ($removed.Count -gt 0 -and $hooks.Count -eq 0) { [void]$Root.Remove('hooks') }
+        if (-not $DryRun -and $removed.Count -gt 0 -and $hooks.Count -eq 0) { [void]$Root.Remove('hooks') }
     }
-    [pscustomobject]@{ Removed = $removed.ToArray(); Uncertain = $uncertain.ToArray() }
+    [pscustomobject]@{ Removed = $removed.ToArray(); RemovedEvents = $removedEvents.ToArray(); Uncertain = $uncertain.ToArray() }
+}
+
+function Write-KAgentsUncertainHint {
+    <# Gleicher Hinweis fuer Install und Uninstall. #>
+    [CmdletBinding()]
+    param([string[]]$Uncertain)
+    foreach ($line in $Uncertain) {
+        Write-Output "Nicht eindeutig K.Agents zuordenbar, bleibt erhalten: $line"
+    }
 }
 
 function Invoke-KAgentsHookUninstall {
@@ -287,14 +404,13 @@ function Invoke-KAgentsHookUninstall {
         return
     }
     $root = Read-ClaudeSettingsNode -Path $settingsPath
+    Assert-HooksNodeType -Root $root -Path $settingsPath
     if (-not $root.ContainsKey('hooks')) {
         Write-Output "Keine Hooks in: $settingsPath"
         return
     }
     $result = Remove-KAgentsHookNode -Root $root -HooksDir $HooksDir
-    foreach ($line in $result.Uncertain) {
-        Write-Output "Nicht eindeutig K.Agents zuordenbar, bleibt erhalten: $line"
-    }
+    Write-KAgentsUncertainHint -Uncertain $result.Uncertain
     if ($result.Removed.Count -eq 0) {
         Write-Output "Keine K.Agents Hooks gefunden in: $settingsPath"
         return
