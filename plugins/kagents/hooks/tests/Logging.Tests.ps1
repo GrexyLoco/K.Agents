@@ -576,6 +576,38 @@ Hide-SecretText -Text (Get-Content $In -Raw)
         $entry = (Get-LogLines $script:Data) | Where-Object { $_.event -eq 'post_tool_use_failure' }
         $entry.error.Length | Should -BeLessOrEqual 203
     }
+    It 'schwaerzt Hexfolgen nach derselben Regel wie der Scanner (#278): <Tool>, <Cmd>' -TestCases @(
+        @{ Tool = 'Bash'; Cmd = 'git show {0}'; Redact = $false }
+        @{ Tool = 'PowerShell'; Cmd = 'git show {0}'; Redact = $false }
+        @{ Tool = 'Bash'; Cmd = 'BASE_SHA={0}'; Redact = $false }
+        @{ Tool = 'Bash'; Cmd = 'echo {0}'; Redact = $true }
+        @{ Tool = 'Bash'; Cmd = 'git commit -m "token={0}"'; Redact = $true }
+        @{ Tool = 'Bash'; Cmd = 'echo {0}a1'; Redact = $true }
+        @{ Tool = 'Write'; Cmd = 'git show {0}'; Redact = $true }
+    ) {
+        $sha = 'a1' * 20
+        Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = $Tool; session_id = 's1'; tool_input = @{ command = ($Cmd -f $sha) } } $script:Env | Out-Null
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') -Filter '*.jsonl' | Get-Content -Raw
+        if ($Redact) { $raw | Should -Not -Match 'a1a1'; $raw | Should -Match 'REDACTED:Generic Hex Token' } else { $raw | Should -Match $sha }
+    }
+    It 'schwaerzt AWS-Zugangsdaten ohne Anfuehrungszeichen' {
+        $secret = 'Qz/+' * 10
+        Invoke-Hide "aws_secret_access_key = $secret" | Should -Be 'aws_[REDACTED:AWS Secret Key]'
+        Invoke-Hide "irgendein_wert = $secret" | Should -Be "irgendein_wert = $secret"
+    }
+    It 'schwaerzt Schluesselnamen, Werte unter einem Schluesselwort und Eintraege namens Keys: <Name>' -TestCases @(
+        @{ Name = 'Keys'; Build = { @{ Keys = $script:Secret; b = 'wert1' } } }
+        @{ Name = 'token'; Build = { @{ token = 'a1' * 20; b = 'wert1' } } }
+        @{ Name = 'lange Zahl'; Build = { @{ zahl = [System.Numerics.BigInteger]::Parse('12345678' * 5); b = 'wert1' } } }
+        @{ Name = 'zwei gleiche Namen nach der Schwaerzung'; Build = { [ordered]@{ $script:Secret = 'wert1'; $script:Secret.Replace('B', 'C') = 'wert2' } } }
+    ) {
+        Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = (& $Build) } $script:Env | Out-Null
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') -Filter '*.jsonl' | Get-Content -Raw
+        $raw | Should -Not -Match 'BBBB|CCCC|a1a1|1234567812'
+        $raw | Should -Match 'REDACTED'
+        $raw | Should -Match 'wert1'
+        if ($Name -like 'zwei*') { $raw | Should -Match 'wert2' }
+    }
     It 'Format-InputPreview veraendert die Eingabedaten nicht' {
         $dir = New-TempDir
         try {

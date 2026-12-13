@@ -206,6 +206,17 @@ rm -rf /c/Users/user/Videos
 rm -rf "/c/Users/user/OneDrive - Firma"
 rm -rf C:/Users/user/AppData
 rm -rf ~/source
+rm -rf ~/source/repos
+rm -rf ~/source/repos/*
+rm -rf "$HOME/Source/Repos/"
+rm -rf "$HOME\source\repos"
+rm -rf /c/Users/user/source/repos
+rm -rf "C:\Users\user\source\repos"
+rm -rf /home/user/source/repos
+rm -rf "$PWD/.."
+rm -rf "$PWD/../x/.."
+sed -i 's|x|rm -rf /|' ablauf.cfg && make
+sed -E --in-place=.bak -e 's/x/git reset --hard/' ablauf.cfg && make
 rm -rf ~/repos
 rm -rf ~/projects
 rm -rf ~/.ssh
@@ -385,6 +396,11 @@ git commit -m "fix: rm -rf im Cleanup / Teardown" && bash deploy.sh
 rm -rf ~/build-tmp
 rm -rf ~/.config/app/x
 rm -rf ~/source/repos/x/bin
+rm -rf ~/source/repos/projekt/bin
+rm -rf "$PWD/../x"
+rm -rf $(pwd)/../x
+sed -i 's/git reset --hard/git reset --keep/' README.md && make
+sed 's/git reset --hard/git reset --keep/' ablauf.cfg && make
 rm -rf /c/Users/user/Documents/alt
 ## Suchmuster, die mehr als ein Stern sind
 rm -rf *.log

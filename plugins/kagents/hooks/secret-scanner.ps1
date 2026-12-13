@@ -7,8 +7,10 @@ $ErrorActionPreference = 'Stop'
     K.Agents PreToolUse-Hook: Scannt tool_input aller Tools auf Secret-Patterns.
 
 .DESCRIPTION
-    Prueft bei jedem Tool-Aufruf den serialisierten tool_input auf bekannte Secret-Muster
-    und blockiert die Ausfuehrung, wenn ein Pattern passt.
+    Prueft bei jedem Tool-Aufruf alle Zeichenketten des tool_input (auch verschachtelt, samt Schluesselnamen)
+    und den serialisierten tool_input auf bekannte Secret-Muster und blockiert die Ausfuehrung, wenn ein
+    Pattern passt. Gross-/Kleinschreibung spielt keine Rolle. Die Muster stehen in HookHelpers.ps1
+    (Get-SecretPatternMap) und gelten auch fuer die Schwaerzung im Protokoll.
 
     Geprueft werden folgende Patterns (alle Tools):
 
@@ -17,15 +19,33 @@ $ErrorActionPreference = 'Stop'
       GitHub PAT              ghp_[A-Za-z0-9]{36}
       GitHub Fine-grained PAT github_pat_[A-Za-z0-9_]{82}
       AWS Access Key          AKIA[A-Z0-9]{16}
-      AWS Secret Key          (?i)aws.{0,20}[''"][0-9a-zA-Z/+]{40}['"]
+      AWS Secret Key          aws.{0,20}['"][0-9a-zA-Z/+]{40}['"]
+                              und aws_secret_access_key = <40 Zeichen>, auch ohne Anfuehrungszeichen
       OpenAI Key              sk-[A-Za-z0-9]{48}
-      Azure Connection String (?i)(AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}
+      Azure Connection String (AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}
       Private Key             -----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----
       JWT                     eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}
 
     Zusaetzlich bei Bash- und PowerShell-Tool-Aufrufen:
 
-      Generic Hex Token       [a-fA-F0-9]{40,}
+      Generic Hex Token       [a-f0-9]{40,}
+
+    Genau 40 oder 64 Hexzeichen (Commit-Nummer, SHA-256) blockieren nicht, wenn der Bezug erkennbar ist:
+
+      1. in einem Befehl git oder gh, auch in Nachrichten und Heredocs
+         (nicht git config, git credential, gh secret, variable, auth, ssh-key, gpg-key, codespace)
+         und als Wert einer Variable, die git als Argument bekommt: OLD=<sha>; git diff $OLD
+      2. hinter einer Kennung: sha=, "sha": , rev: , commit: , ref=, digest=, checksum=, BASE_SHA=, sha256:,
+         auch als Option: --base <sha>, --head-sha <sha>, -CommitSha <sha>, --from <sha>, --to <sha>
+         (nicht, wenn der Name ein Schluesselwort enthaelt, z. B. passwordhash= oder --token-sha)
+      3. in Pfaden und Festlegungen: owner/repo@<sha>, /commit/<sha>, /compare/<sha>...<sha>, image@sha256:<digest>
+      4. als Argument von sha256sum, shasum oder Get-FileHash, in Zeilen der Form '<sha256>  datei' und im
+         Vergleich mit deren Ergebnis oder dem von git: "$(git rev-parse HEAD)" = "<sha>"
+
+    Eine Zuweisung, Option, Kopfzeile oder Anmeldung direkt davor blockiert immer, auch in git und gh:
+    token=<hex>, TOKEN: "<hex>", --token <hex>, Authorization: Bearer <hex>, https://user:<hex>@host.
+    Alles andere blockiert, auch echo <hex> und cache-key: <hex>. Laesst sich ein Befehl nicht sicher zerlegen,
+    gilt Regel 1 nicht. Scheitert die Pruefung selbst, wird blockiert.
 
     Break-Glass-Anleitung:
         Wenn der Scanner einen legitimen Wert faelschlicherweise blockiert, kann der
@@ -57,36 +77,16 @@ if ($env:KAGENTS_SECRET_BYPASS -eq '1') {
     exit 0
 }
 
-# --- Secret-Patterns ---
-$patterns = Get-SecretPatternMap
-
-# --- tool_input als JSON-String serialisieren (scannt alle Felder) ---
-$inputJson = $hookData['tool_input'] | ConvertTo-Json -Compress -Depth 10
-
-# --- Alle Patterns pruefen ---
-foreach ($entry in $patterns.GetEnumerator()) {
-    $patternName = $entry.Key
-    $regex       = $entry.Value
-    if ($inputJson -match $regex) {
-        Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName $patternName
-        Write-Output (ConvertTo-Json ([ordered]@{
-            decision = 'block'
-            reason   = "Secret Scanner: Pattern '$patternName' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
-        }) -Compress)
-        exit 0
-    }
-}
-
-# --- Generic Hex Token: nur bei Bash- und PowerShell-Tool-Aufrufen ---
-if (Test-IsShellTool -ToolName "$($hookData['tool_name'])") {
-    if ($inputJson -match '[a-fA-F0-9]{40,}') {
-        Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName 'Generic Hex Token'
-        Write-Output (ConvertTo-Json ([ordered]@{
-            decision = 'block'
-            reason   = "Secret Scanner: Pattern 'Generic Hex Token' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
-        }) -Compress)
-        exit 0
-    }
+# --- tool_input pruefen: Zeichenketten vor der JSON-Umwandlung und JSON-Text (HookHelpers.ps1) ---
+# Scheitert die Pruefung selbst, wird blockiert: Exit-Code 1 liesse den Aufruf durch. Der Fehlertext bleibt ungenannt,
+# er koennte Teile der Eingabe enthalten.
+$patternName = try { Find-SecretPattern -ToolName "$($hookData['tool_name'])" -ToolInput $hookData['tool_input'] } catch { 'Pruefung fehlgeschlagen' }
+if ($patternName) {
+    Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName $patternName
+    Write-Output (ConvertTo-Json ([ordered]@{
+        decision = 'block'
+        reason   = "Secret Scanner: Pattern '$patternName' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
+    }) -Compress)
 }
 
 # Kein Match → kein Output, exit 0

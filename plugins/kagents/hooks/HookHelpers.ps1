@@ -12,6 +12,10 @@ $ErrorActionPreference = 'Stop'
     und Input-Vorschau.
 #>
 
+# Zwischenspeicher fuer Get-SecretPatternMap und Get-HexPattern
+$script:SecretPatternMap = $null
+$script:HexPattern = $null
+
 function Read-HookStdin {
     <#
     .SYNOPSIS
@@ -888,72 +892,326 @@ function Test-PowerShellRootDelete {
     Test-PowerShellRootDeleteAst -Command $Command
 }
 
+function Get-HexRule {
+    <#
+    .SYNOPSIS
+        Liefert die Teilmuster fuer Hexfolgen von genau 40 oder 64 Zeichen (#278), benannt nach Regel.
+    .DESCRIPTION
+        Solche Folgen sind Commit-Nummern, SHA-256-Pruefsummen oder Geheimnisse. Sie gelten als Geheimnis, ausser eine
+        Regel aus Allow trifft zu oder sie stehen in einem Befehl git oder gh (Get-RevisionCommandRange).
+        Deny schlaegt beides: eine ausdrueckliche Zuweisung, Option, Kopfzeile oder Anmeldung direkt davor.
+        Jedes Teilmuster prueft nur die Umgebung an der Stelle, an der die Hexfolge beginnt. Alle Wiederholungen
+        sind begrenzt, damit die Laufzeit linear bleibt.
+    .OUTPUTS
+        Hashtable mit Deny und Allow, je Name -> Muster, und Keyword (Muster der Schluesselwoerter).
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
+    # Die einzige Liste der Schluesselwoerter. Ausgenommen sind Woerter, die nur so aussehen:
+    # tokenizer, secretary, bypass, compass, passed, author, monkey, keyboard ...
+    $keyword = '(?:token(?!i[sz])|secret(?!ar)|(?<!by|com)pass(?!e|i|t)|pwd|credential|bearer|auth(?!or(?!i[sz]))|' +
+        '(?<!mon|tur|don|hoc|joc|whis)key(?!board|word|note|stroke|frame|pad)|(?<![a-z])(?:pat|creds?)(?![a-z]))'
+
+    # Bausteine: Hexzeichen, Name mit Schluesselwort, Ende des Namens, Zuweisungszeichen, Anfang des Werts
+    $hex = '[a-f0-9]'
+    $secretName = "[\w.-]{0,60}$keyword[\w.-]{0,60}"
+    $close = '[\\"''`\]} \t]{0,40}'
+    $equals = '(?:[:+?!]?={1,3}>?|:[-+?]|-[ic]?(?:eq|ne)\s)'
+    $open = '[\\"''`$@(\[{<+\s]{0,40}'
+    $quotedOpen = '[\\$@(\[{]{0,5}["''][\\"'']{0,5}'
+    $scheme = '(?:[\w-]{1,20}\s{1,8}[\\"''`]{0,3})?'
+    $separator = '(?:[\\"''`]{1,3}\s{0,3},|[\\"''`]{0,3}\s)' + $open
+    $marker = '(?:sha(?:-?(?:1|256))?|commit|rev|ref|head|digest|checksum|hash|(?<![a-z])base)'
+    $checksumTool = '(?:sha(?:1|256)?sum|Get-FileHash)'
+
+    $deny = [ordered]@{
+        # token=x, API_KEY="x", $env:X_TOKEN = 'x', ?access_token=x, ${TOKEN:-x}. Nicht --force-with-lease=fix/auth:<sha>
+        'Zuweisung'       = "(?<=(?<!--force-with-lease=\S{0,100})$keyword[\w.-]{0,60}$close$equals$open$scheme(?:0x)?)"
+        # "token": x, TOKEN: "x", token:x. Fliesstext wie 'Reverts auth: <sha>' ist keine Zuweisung
+        'Name und Wert'   = "(?<=(?<!--force-with-lease=\S{0,100})$keyword[\w.-]{0,60}" +
+            "(?:[\\]{0,3}[""'][ \t]{0,20}:$open|[ \t]{0,20}:\s{0,40}$quotedOpen|:))"
+        # api_key: x am Zeilenanfang oder hinter einem Anfuehrungszeichen, auch `x`. Nur Namen mit Unterstrich
+        'Beschriftung'    = "(?<=(?:^|[\r\n""'])[ \t-]{0,40}(?=[\w.-]{0,60}_)$secretName[ \t]{0,20}:\s{0,40}[\\``]{0,3})"
+        # <token>x</token>
+        'Element'         = "(?<=<$secretName>\s{0,10})"
+        # --token x, -Token x, '--token', 'x'
+        'Option'          = "(?<=(?<![\w./\\-])--?$secretName$separator)"
+        # Authorization: token x, Bearer x, -H "X-Api-Key: x", http.extraHeader="X-Api-Key: x"
+        'Kopfzeile'       = "(?<=authorization[\\""'\s]{0,6}[:=,]$open$scheme|(?<![\w-])bearer\s{1,8}$open|" +
+            "(?:(?:\s-H|--header|extraheader)[\\""'\s=]{0,6}|(?<![\w-])(?=x-))$secretName\s{0,5}:\s{0,8}$scheme)"
+        # https://user:x@host, https://x@host, curl -u user:x
+        'Anmeldung'       = "(?<=://(?:[^\s/@:]{0,80}:)?)(?=$hex{40,64}(?::[^\s/@]{0,80})?@)|" +
+            "(?<=(?<![\w-])-(?:[a-z]{0,5}u|-user)[\s=""']{0,5}[^\s""':]{1,80}:)|" +
+            "(?<=(?<![\w-])-(?:[a-z]{0,5}u|-user)[\s=""']{0,5})(?=$hex{40,64}:)"
+        # DigitalOcean und SonarQube: Vorsilbe und 64 oder 40 Hexzeichen
+        'Token-Vorsilbe'  = '(?<=(?<![a-z0-9])(?:do[opr]_v1_|sq[apu]_))'
+    }
+
+    # Hinter <sha>.. oder <sha>... gilt der Bezug der ersten Folge
+    $range = "(?:$hex{40}\.{2,3})?"
+    $compare = '(?:==?|!=|-[ic]?(?:eq|ne))'
+    $gitBody = 'git\s(?![^()]{0,200}\b(?:config|credential)\b)[^;|&()\r\n]{1,200}\)'
+    $gitCall = "\($gitBody"
+    $allow = [ordered]@{
+        # Regel 2: sha=x, "sha": "x", BASE_SHA=x, rev: x, ?ref=x, sha256:x, sha-256 x. Nicht passwordhash=, TOKEN_SHA=
+        'Kennung'         = "(?<=(?<![\w.-])(?![\w.-]{0,60}?$keyword)[\w.-]{0,60}" +
+            "$marker$close(?:$equals|:)$open$range|" +
+            "(?<![\w.-])sha-?(?:1|256)\s{1,10})"
+        # Regel 2 als Option mit Leerraum: --base x, --head-sha x, -CommitSha 'x', --from x. Nicht --token-sha x
+        'Option'          = "(?<=(?<![\w./\\-])--?(?![\w.-]{0,60}?$keyword)(?:[\w.-]{0,60}$marker|from|to)$separator$range)"
+        # "$(git rev-parse HEAD)" = x, (git rev-parse HEAD) -eq 'x' und umgekehrt. Nicht git config und git credential
+        'Git-Vergleich'   = "(?<=$gitCall(?:\.Trim\(\))?[\\""'\]\s]{0,6}$compare[\\""'\s]{1,6})|" +
+            "(?=$hex{40,64}[\\""'\]\s]{1,6}$compare[\s""'`$(]{1,6}(?<=\()$gitBody)"
+        # Regel 3: owner/repo@<40>, /commit/<40>, /compare/main...<40>, raw.githubusercontent.com/owner/repo/<40>
+        'Pfad'            = "(?<=(?<![\w.-])[\w.-]{1,60}/[\w./-]{1,100}@)(?=$hex{40}(?!$hex))|" +
+            "(?<=/(?:commits?|tree|blob|archive|raw)/|/compare/(?:[\w.%/-]{1,100}\.{2,3})?|raw\.githubusercontent\.com/[\w.-]{1,60}/[\w.-]{1,100}/)"
+        # Regel 4: Argument von sha256sum, shasum, Get-FileHash, oder Vergleich mit deren Ergebnis
+        'Pruefwerkzeug'   = "(?<=(?<![\w-])$checksumTool\b[^;|&()\r\n]{0,200})|" +
+            "(?<=(?<![\w-])$checksumTool\b[^;&\r\n]{0,200}\)[\\""'\]\s]{0,6}(?:==?|!=)[\\""'\s]{1,6})|" +
+            "(?=$hex{40,64}[\\""'\]\s]{1,6}(?:==?|!=|-[ic]?(?:eq|ne))[\s""'`$(]{1,6}$checksumTool\b)|" +
+            "(?=$hex{40,64}[^;|&\r\n]{0,200}\|\s{0,5}$checksumTool\b[^;|&\r\n]{0,60}\s(?:-c|--check)\b)"
+        # Regel 4: Zeile einer Pruefsummendatei, '<64>  name' oder '<64> *name'
+        'Pruefsummenzeile' = "(?<=^|[\r\n""'])(?=$hex{64}(?:  | \*)[\w./])"
+    }
+    @{ Deny = $deny; Allow = $allow; Keyword = $keyword }
+}
+
+function Get-HexPattern {
+    <#
+    .SYNOPSIS
+        Setzt die Regeln aus Get-HexRule zu zwei Mustern zusammen. Wird je Prozess nur einmal gebaut.
+    .OUTPUTS
+        Hashtable: Secret trifft sichere Geheimnisse (andere Laenge als 40 und 64, oder Deny), Open trifft Folgen von
+        40 oder 64 Zeichen ohne Bezug, die nur noch ein Befehl git oder gh entlastet.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
+    if ($script:HexPattern) { return $script:HexPattern }
+    $rule = Get-HexRule
+    $deny = $rule.Deny.Values -join '|'
+    $allow = $rule.Allow.Values -join '|'
+    $hex = '[a-f0-9]'
+    $options = [System.Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
+    # Zuerst nur die billige Frage, ob hier 40 Hexzeichen stehen, dann der Bezug
+    $script:HexPattern = @{
+        Secret = [regex]::new("(?<!$hex)(?=$hex{40})(?:(?!(?:$hex{40}|$hex{64})(?!$hex))|$deny)$hex{40,}", $options)
+        Open   = [regex]::new("(?<!$hex)(?=(?:$hex{40}|$hex{64})(?!$hex))(?!$deny|$allow)$hex{40,}", $options)
+    }
+    $script:HexPattern
+}
+
+function Get-HexSecretRange {
+    <#
+    .SYNOPSIS
+        Liefert die Stellen aller Hexfolgen ab 40 Zeichen, die als Geheimnis gelten (Regeln siehe Get-HexRule).
+    .DESCRIPTION
+        Befehle werden nur zerlegt, wenn eine Folge von 40 oder 64 Zeichen ohne eigenen Bezug vorkommt. Laesst sich der
+        Befehl nicht sicher zerlegen oder ist er laenger als 100000 Zeichen, gilt die Folge als Geheimnis.
+    .PARAMETER Prefix
+        Text vor Text, der nur als Bezug zaehlt, z. B. der Name des Eintrags. Zeilenenden muessen LF sein.
+    .OUTPUTS
+        PSCustomObject mit Start (bezogen auf Text, negativ = im Prefix) und Length.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([AllowEmptyString()][string]$Text, [AllowEmptyString()][string]$Prefix = '', [AllowNull()][AllowEmptyString()][string]$ToolName)
+
+    $full = $Prefix + $Text
+    if ($full -notmatch '[a-f0-9]{40}') { return }
+    $pattern = Get-HexPattern
+    foreach ($match in $pattern.Secret.Matches($full)) {
+        [pscustomobject]@{ Start = $match.Index - $Prefix.Length; Length = $match.Length }
+    }
+    $open = $pattern.Open.Matches($full)
+    if ($open.Count -eq 0) { return }
+
+    $ranges = @()
+    if ((Test-IsShellTool -ToolName $ToolName) -and $Text.Length -le 100000) {
+        try {
+            . (Join-Path $PSScriptRoot 'BashCommand.ps1')
+            $ranges = @(Get-RevisionCommandRange -Command $Text -PowerShell:($ToolName -eq 'PowerShell') | Sort-Object -Property Start)
+        } catch {
+            $ranges = @()
+        }
+    }
+    # Beide Listen sind sortiert, die Bereiche ueberschneiden sich nicht
+    $i = 0
+    foreach ($match in $open) {
+        $start = $match.Index - $Prefix.Length
+        while ($i -lt $ranges.Count -and $ranges[$i].End -le $start) { $i++ }
+        if ($i -lt $ranges.Count -and $start -ge $ranges[$i].Start -and $start + $match.Length -le $ranges[$i].End) { continue }
+        [pscustomobject]@{ Start = $start; Length = $match.Length }
+    }
+}
+
 function Get-SecretPatternMap {
     <#
     .SYNOPSIS
-        Liefert die Secret-Muster (Name -> Regex), die fuer alle Werkzeuge gelten.
+        Liefert die Secret-Muster (Name -> Regex), schreibgeschuetzt. Wird je Prozess nur einmal gebaut.
     .DESCRIPTION
         Einzige Quelle fuer secret-scanner (Blockieren) und Hide-SecretText (Schwaerzen im Protokoll).
+        Lange Hexfolgen brauchen ihren Bezug und stehen deshalb in Get-HexSecretRange. Der Scanner prueft sie nur in
+        Shell-Werkzeugen, die Schwaerzung immer.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param()
 
-    [ordered]@{
+    if ($script:SecretPatternMap) { return $script:SecretPatternMap }
+    $patterns = [ordered]@{
         'GitHub PAT'              = 'ghp_[A-Za-z0-9]{36}'
         'GitHub Fine-grained PAT' = 'github_pat_[A-Za-z0-9_]{82}'
         'AWS Access Key'          = 'AKIA[A-Z0-9]{16}'
-        'AWS Secret Key'          = '(?i)aws.{0,20}[''"][0-9a-zA-Z/+]{40}[''"]'
+        # Zweiter Teil: aws_secret_access_key = x, auch ohne Anfuehrungszeichen, nur mit diesem Namen davor
+        'AWS Secret Key'          = 'aws.{0,20}[''"][0-9a-zA-Z/+]{40}\\{0,3}[''"]|' +
+            'secret[_-]?access[_-]?key[\\"''\s]{0,10}[=:\s][\\"''\s]{0,10}[0-9a-zA-Z/+]{40}(?![0-9a-zA-Z/+])'
         'OpenAI Key'              = 'sk-[A-Za-z0-9]{48}'
-        'Azure Connection String' = '(?i)(AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}'
+        'Azure Connection String' = '(AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}'
         'Private Key'             = '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
-        'JWT'                     = 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}'
+        # Nur beim ersten eyJ einer Zeichenfolge ansetzen: passt ein spaeteres, dann auch das erste. Sonst quadratisch.
+        'JWT'                     = '(?<!eyJ[A-Za-z0-9_-]*?)eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}'
     }
+    # Gross-/Kleinschreibung egal, wie bisher beim Operator -match des Scanners
+    $options = [System.Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
+    $compiled = [ordered]@{}
+    foreach ($entry in $patterns.GetEnumerator()) { $compiled[$entry.Key] = [regex]::new($entry.Value, $options) }
+    $script:SecretPatternMap = $compiled.AsReadOnly()
+    $script:SecretPatternMap
+}
+
+function Get-ToolInputText {
+    <#
+    .SYNOPSIS
+        Liefert alle Zeichenketten und Zahlen eines tool_input vor der JSON-Umwandlung, auch verschachtelt.
+    .DESCRIPTION
+        Ohne Rekursion, daher ohne Tiefengrenze.
+    .OUTPUTS
+        PSCustomObject mit Prefix und Text. Prefix ist bei einem Wert in einem Objekt sein Name als "name":", damit ein
+        Name wie token oder sha als Bezug zaehlt. Schluesselnamen kommen so immer mit.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([AllowNull()]$Value)
+
+    $pending = [System.Collections.Generic.Stack[object]]::new()
+    $pending.Push([pscustomobject]@{ Prefix = ''; Value = $Value })
+    while ($pending.Count -gt 0) {
+        $item = $pending.Pop()
+        $current = $item.Value
+        if ($current -is [System.Collections.IDictionary]) {
+            if ($item.Prefix) { [pscustomobject]@{ Prefix = $item.Prefix; Text = '' } }
+            foreach ($entry in $current.GetEnumerator()) { $pending.Push([pscustomobject]@{ Prefix = "`"$($entry.Key)`":`""; Value = $entry.Value }) }
+        } elseif ($current -is [System.Collections.IEnumerable] -and $current -isnot [string]) {
+            if ($item.Prefix) { [pscustomobject]@{ Prefix = $item.Prefix; Text = '' } }
+            foreach ($element in $current) { $pending.Push([pscustomobject]@{ Prefix = ''; Value = $element }) }
+        } else { [pscustomobject]@{ Prefix = $item.Prefix; Text = "$current".Replace("`r`n", "`n") } }
+    }
+}
+
+function Find-SecretPattern {
+    <#
+    .SYNOPSIS
+        Sucht Secret-Muster in einem tool_input und liefert den ersten Musternamen oder ''. Nie den Treffer selbst.
+    .DESCRIPTION
+        Geprueft werden die Zeichenketten vor der JSON-Umwandlung (dort brechen Muster an maskierten
+        Anfuehrungszeichen) und zusaetzlich der JSON-Text, denn er verbindet benachbarte Eintraege. Lange Hexfolgen
+        stehen vollstaendig in den Zeichenketten und zaehlen nur in Shell-Werkzeugen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][AllowEmptyString()][string]$ToolName, [AllowNull()]$ToolInput)
+
+    $json = ConvertTo-Json -InputObject $ToolInput -Compress -Depth 100 -WarningAction SilentlyContinue
+    $items = @(Get-ToolInputText -Value $ToolInput)
+    $texts = @(foreach ($item in $items) { "$($item.Prefix)$($item.Text)`"" }) + $json
+    foreach ($entry in (Get-SecretPatternMap).GetEnumerator()) {
+        $regex = $entry.Value
+        # Operator statt Methode: Methodenargumente gehen unter Windows an AMSI, das ist bei grossen Texten teuer
+        foreach ($text in $texts) { if ($text -match $regex) { return $entry.Key } }
+    }
+    if (Test-IsShellTool -ToolName $ToolName) {
+        foreach ($item in $items) {
+            if (Get-HexSecretRange -Text $item.Text -Prefix $item.Prefix -ToolName $ToolName | Select-Object -First 1) { return 'Generic Hex Token' }
+        }
+    }
+    ''
 }
 
 function Hide-SecretText {
     <#
     .SYNOPSIS
-        Ersetzt Secret-Treffer (Get-SecretPatternMap plus lange Hex-Folgen) durch [REDACTED:<Name>].
+        Ersetzt Secret-Treffer (Get-SecretPatternMap und lange Hexfolgen) durch [REDACTED:<Name>].
+    .PARAMETER ToolName
+        Bei Bash und PowerShell bleiben Commit-Nummern in Befehlen git und gh lesbar, wie im Scanner.
+    .PARAMETER Prefix
+        Text davor, der nur als Bezug fuer Hexfolgen zaehlt (siehe Get-HexSecretRange).
+    .PARAMETER SkipHex
+        Fuer Text, dessen Hexfolgen schon geprueft sind.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([AllowNull()][AllowEmptyString()][string]$Text)
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Text,
+        [AllowNull()][AllowEmptyString()][string]$ToolName,
+        [AllowEmptyString()][string]$Prefix = '',
+        [switch]$SkipHex
+    )
 
     if ([string]::IsNullOrEmpty($Text)) { return $Text }
     # Schluesselbloecke komplett: von BEGIN bis zur END-Zeile, ohne END bis zum Textende.
     # Funktioniert mit echten Zeilenumbruechen und mit JSON-escaptem \n (Punkt trifft alles).
     $keyBlock = '-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?(?:-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\z)'
     $Text = [regex]::Replace($Text, $keyBlock, '[REDACTED:Private Key]', [System.Text.RegularExpressions.RegexOptions]::Singleline)
-    $map = Get-SecretPatternMap
-    $map['Generic Hex Token'] = '[a-fA-F0-9]{40,}'
-    foreach ($entry in $map.GetEnumerator()) {
-        $Text = [regex]::Replace($Text, $entry.Value, "[REDACTED:$($entry.Key)]")
+    foreach ($entry in (Get-SecretPatternMap).GetEnumerator()) {
+        $Text = $entry.Value.Replace($Text, "[REDACTED:$($entry.Key)]")
     }
-    $Text
+    if ($SkipHex) { return $Text }
+
+    $Text = $Text.Replace("`r`n", "`n")
+    $result = [System.Text.StringBuilder]::new()
+    $position = 0
+    foreach ($range in (Get-HexSecretRange -Text $Text -Prefix $Prefix -ToolName $ToolName | Sort-Object -Property Start)) {
+        if ($range.Start -lt 0) { continue }
+        $null = $result.Append($Text.Substring($position, $range.Start - $position)).Append('[REDACTED:Generic Hex Token]')
+        $position = $range.Start + $range.Length
+    }
+    $result.Append($Text.Substring($position)).ToString()
 }
 
 function ConvertTo-RedactedValue {
     <#
     .SYNOPSIS
         Liefert eine Kopie des Werts, in der alle Zeichenketten (auch verschachtelt in
-        Hashtables und Arrays) mit Hide-SecretText geschwaerzt sind. Das Original bleibt unveraendert.
+        Hashtables und Arrays, samt Schluesselnamen) mit Hide-SecretText geschwaerzt sind. Das Original bleibt unveraendert.
     #>
     [CmdletBinding()]
     [OutputType([object])]
-    param([AllowNull()]$Value, [int]$Depth = 0)
+    param([AllowNull()]$Value, [int]$Depth = 0, [AllowNull()][AllowEmptyString()][string]$ToolName, [string]$Prefix = '')
 
     if ($null -eq $Value) { return $null }
-    if ($Value -is [string]) { return (Hide-SecretText -Text $Value) }
+    if ($Value -is [string]) { return (Hide-SecretText -Text $Value -ToolName $ToolName -Prefix $Prefix) }
     if ($Depth -ge 10) { return '[DEPTH]' }
     if ($Value -is [System.Collections.IDictionary]) {
         $copy = [ordered]@{}
-        foreach ($key in $Value.Keys) { $copy[$key] = ConvertTo-RedactedValue -Value $Value[$key] -Depth ($Depth + 1) }
+        # GetEnumerator statt Keys: ein Eintrag namens Keys verdeckt die Eigenschaft
+        foreach ($entry in $Value.GetEnumerator()) {
+            $name = Hide-SecretText -Text "$($entry.Key)"
+            # Zwei geschwaerzte Namen koennen gleich sein
+            $unique = $name
+            for ($n = 2; $copy.Contains($unique); $n++) { $unique = "$name#$n" }
+            $copy[$unique] = ConvertTo-RedactedValue -Value $entry.Value -Depth ($Depth + 1) -ToolName $ToolName -Prefix "`"$($entry.Key)`":`""
+        }
         return $copy
     }
     if ($Value -is [System.Collections.IEnumerable]) {
-        return , @(foreach ($item in $Value) { ConvertTo-RedactedValue -Value $item -Depth ($Depth + 1) })
+        return , @(foreach ($item in $Value) { ConvertTo-RedactedValue -Value $item -Depth ($Depth + 1) -ToolName $ToolName })
     }
+    # Sehr lange Zahlen koennen eine Hexfolge aus Ziffern sein
+    if ("$Value".Length -ge 40) { return (Hide-SecretText -Text "$Value" -ToolName $ToolName -Prefix $Prefix) }
     $Value
 }
 
@@ -964,9 +1222,9 @@ function Format-LogText {
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([AllowNull()][AllowEmptyString()][string]$Text, [int]$MaxLength = 200)
+    param([AllowNull()][AllowEmptyString()][string]$Text, [int]$MaxLength = 200, [switch]$SkipHex)
 
-    $clean = Hide-SecretText -Text $Text
+    $clean = Hide-SecretText -Text $Text -SkipHex:$SkipHex
     if ($null -ne $clean -and $clean.Length -gt $MaxLength) { return $clean.Substring(0, $MaxLength) + '...' }
     "$clean"
 }
@@ -990,11 +1248,12 @@ function Format-InputPreview {
 
     $raw = if ($HookData.ContainsKey('tool_input')) {
         # Werte vor der JSON-Umwandlung schwaerzen (sonst brechen Muster an maskierten Anfuehrungszeichen)
-        $redacted = ConvertTo-RedactedValue -Value $HookData['tool_input']
+        $redacted = ConvertTo-RedactedValue -Value $HookData['tool_input'] -ToolName "$($HookData['tool_name'])"
         ($redacted | ConvertTo-Json -Compress -Depth 3)
     } else { '' }
 
-    Format-LogText -Text $raw -MaxLength $MaxLength
+    # Hexfolgen sind oben mit ihrem Bezug geprueft. Im JSON-Text ist kein Befehl mehr erkennbar.
+    Format-LogText -Text $raw -MaxLength $MaxLength -SkipHex
 }
 
 function Write-HookLogEntry {

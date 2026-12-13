@@ -6,7 +6,8 @@ Set-StrictMode -Version Latest
     Zerlegt Bash-Befehle und sucht darin destruktive Kommandos (#277).
 
 .DESCRIPTION
-    Wird nur vom destructive-command-guard geladen (nach HookHelpers.ps1). Fuehrt nie etwas aus.
+    Wird vom destructive-command-guard geladen (nach HookHelpers.ps1) und von Get-HexSecretRange, wenn ein Befehl eine
+    Folge von 40 oder 64 Hexzeichen enthaelt (#278). Fuehrt nie etwas aus.
 
     Vertrag des Zerlegers (Split-BashCommand):
     - Er liefert Segmente (einfache Befehle) mit Woertern ohne Anfuehrungszeichen, Heredocs und Kommentaren,
@@ -424,7 +425,7 @@ function Get-RootDeleteTarget {
     .DESCRIPTION
         Blockiert: /, Laufwerkswurzel (/c, /mnt/c, C:/), das Heimatverzeichnis, jeder Ordner der ersten Ebene
         unter / (/etc, /usr, /home, /tmp ...), Benutzerordner (/home/x, /Users/x, /c/Users/x), die persoenlichen
-        Ordner darin (Documents, .ssh ..., siehe PersonalFolderPattern), die zweite Ebene der Systemordner
+        Ordner darin (Documents, .ssh ..., siehe PersonalFolderPattern, und source/repos), die zweite Ebene der Systemordner
         (/etc/ssh, /usr/lib, /c/Windows/System32) sowie *, ./*, .* und das aktuelle Verzeichnis ($PWD, $(pwd)).
         Alles darunter ist erlaubt, z. B. /c/Temp/x, /tmp/x, ~/.cache/x, *.log. '.', '..' und ein Suchmuster am Ende
         werden aufgeloest. Ein unbekannter Name direkt unter der Wurzel, dem Laufwerk oder dem Heimatverzeichnis
@@ -455,6 +456,8 @@ function Get-RootDeleteTarget {
     foreach ($part in $rest.Split('/')) {
         if ($part -eq '' -or $part -eq '.') { continue }
         if ($part -ne '..') { $parts.Add($part); continue }
+        # $PWD/../x ist dasselbe wie ../x
+        if ($parts.Count -eq 0 -and $kind -eq 'current') { continue }
         if ($parts.Count -eq 0) { return $name }
         $parts.RemoveAt($parts.Count - 1)
     }
@@ -467,11 +470,13 @@ function Get-RootDeleteTarget {
     $unknown = $first -match '^(?:\$\w+|\$\{[^}]*\}|\$\(\))+$'
     if ($kind -eq 'home') {
         if ($parts.Count -eq 1 -and ($unknown -or $first -match $script:PersonalFolderPattern)) { return $name }
+        if (($parts -join '/') -eq 'source/repos') { return $name }
         return ''
     }
     # Leer wird aus /$X/y der Ordner /y
     if ($unknown -and $parts.Count -le 2) { return $name }
     if ($parts.Count -eq 3 -and $first -match '^(?:home|users)$' -and $parts[2] -match $script:PersonalFolderPattern) { return $name }
+    if (($parts -join '/') -match '^(?:home|users)/[^/]+/source/repos$') { return $name }
     if ($kind -eq 'drive') {
         if ($parts.Count -eq 1 -and $first -match '[*?\[{]') { return $name }
         if ($parts.Count -le 2 -and $first -match '^(?:users|windows|program(?: ?files.*)?|programdata|progra~\d)$') { return $name }
@@ -689,6 +694,15 @@ function Get-BashSegmentInfo {
         }
     }
     if ($name -ceq 'tee') { foreach ($argument in $arguments) { if (-not $argument.StartsWith('-')) { $files.Add($argument) } } }
+    if ($name -ceq 'sed' -and ($arguments -cmatch '^(?:-[a-zA-Z]*i|--in-place)')) {
+        # sed -i schreibt in seine Dateien. Ohne -e ist das erste Argument das Skript.
+        $hasScript = [bool]($arguments -cmatch '^(?:-[a-zA-Z]*e$|--expression)')
+        for ($i = 0; $i -lt $arguments.Count; $i++) {
+            if ($arguments[$i] -cmatch '^(?:-[a-zA-Z]*e|--expression)$') { $i++; continue }
+            if (-not $arguments[$i] -or $arguments[$i].StartsWith('-')) { continue }
+            if ($hasScript) { $files.Add($arguments[$i]) } else { $hasScript = $true }
+        }
+    }
     $writes = $false
     foreach ($file in $files) { if ($file -notmatch $script:HarmlessFilePattern) { $writes = $true } }
     $firstWord = if ($words.Count -gt 0) { $words[0].Value } else { '' }
@@ -769,6 +783,164 @@ function Hide-TextRange {
         for (; $position -lt $range[0]; $position++) { if ($Chars[$position] -ne "`n") { $Chars[$position] = $Fill } }
         $position = $range[1]
     }
+}
+
+# --- Commit-Nummern (#278) ---------------------------------------------------------
+
+function Test-RevisionCommand {
+    <#
+    .SYNOPSIS
+        Prueft, ob eine lange Hexfolge in diesem Befehl eine Commit-Nummer ist: git und gh, ausser den Unterbefehlen,
+        die Geheimnisse oder freie Werte entgegennehmen (git config, git credential, gh secret, gh auth ...).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowEmptyString()][string]$Name, [AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments)
+
+    $tool = ($Name -split '[\\/]')[-1] -replace '\.exe$', ''
+    if ($tool -notin 'git', 'gh') { return $false }
+    $withValue = if ($tool -eq 'git') { '-C', '-c', '--git-dir', '--work-tree', '--namespace' } else { '-R', '--repo' }
+    $denied = if ($tool -eq 'git') { 'config', 'credential' } else { 'secret', 'variable', 'auth', 'ssh-key', 'gpg-key', 'codespace', 'cs' }
+    for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        if ($Arguments[$i] -cin $withValue) { $i++; continue }
+        if ($Arguments[$i].StartsWith('-')) { continue }
+        if ($Arguments[$i] -in $denied -or $Arguments[$i] -notmatch '^[\w-]+$') { return $false }
+        # gh api repos/o/r/actions/secrets/X ist dasselbe wie gh secret
+        return -not ($tool -eq 'gh' -and $Arguments[$i] -eq 'api' -and ($Arguments -match '/(?:secrets|variables)(?:[/?#]|$)'))
+    }
+    $false
+}
+
+function Get-RevisionVariableName {
+    <#
+    .SYNOPSIS
+        Liefert die Variablen, deren Wert als Commit-Nummer gilt: git bekommt sie als Argument, der Name enthaelt kein
+        Schluesselwort, und kein Argument setzt sie in eine Adresse oder Kopfzeile ein (https://$X@host).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments)
+
+    $keyword = (Get-HexRule).Keyword
+    $used = [System.Collections.Generic.HashSet[string]]::new()
+    $refused = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($argument in $Arguments) {
+        $isAddress = $argument -match '://|header'
+        foreach ($match in [regex]::Matches($argument, '\$\{?(\w+)')) { $null = if ($isAddress) { $refused.Add($match.Groups[1].Value) } else { $used.Add($match.Groups[1].Value) } }
+    }
+    foreach ($name in $used) { if (-not $refused.Contains($name) -and $name -notmatch $keyword) { $name } }
+}
+
+function Get-RevisionCommandRange {
+    <#
+    .SYNOPSIS
+        Liefert die Bereiche eines Befehls, die zu den Argumenten von git oder gh gehoeren (Test-RevisionCommand).
+        Wirft eine Ausnahme, wenn der Befehl nicht sicher zerlegbar ist.
+    .DESCRIPTION
+        Dazu zaehlen Nachrichten und Heredocs, auch als "$(cat <<'EOF' ...)". Ein anderer Befehl in $(...) gehoert
+        nicht dazu, ebenso wenig Zuweisungen davor, Umleitungsziele und Kommentare.
+        Zusaetzlich: der Wert einer einfachen Zuweisung oder Schleifenliste, wenn git die Variable bekommt
+        (OLD=<sha>; git diff $OLD). Der Wert muss allein aus der Commit-Nummer oder einem Bereich bestehen.
+    .OUTPUTS
+        PSCustomObject mit Start und End, ueberschneidungsfrei.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell)
+
+    $revision = '^[a-fA-F0-9]{40,64}(?:\.{2,3}[a-fA-F0-9]{40,64})?$'
+    $gitArguments = [System.Collections.Generic.List[string]]::new()
+    if ($PowerShell) {
+        # Sehr viele Klammern: Schutz vor Stapelueberlauf im Parser
+        if (($Command -replace '[^({\[]', '').Length -gt 2000) { throw [System.FormatException]::new('Zu viele Klammern') }
+        $tokens = $null; $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count -gt 0) { throw [System.FormatException]::new('Nicht zerlegbar') }
+        foreach ($call in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+            $values = [string[]]@(foreach ($el in $call.CommandElements) { if ($el.PSObject.Properties['Value']) { "$($el.Value)" } else { $el.Extent.Text } })
+            if (-not (Test-RevisionCommand -Name "$($call.GetCommandName())" -Arguments @($values | Select-Object -Skip 1))) { continue }
+            $isGit = $call.GetCommandName() -match '(?:^|[\\/])git(?:\.exe)?$'
+            foreach ($el in ($call.CommandElements | Select-Object -Skip 1)) {
+                if ($isGit) { $gitArguments.Add($el.Extent.Text) }
+                $inner = [System.Collections.Generic.List[int[]]]::new()
+                $last = -1
+                foreach ($nested in $el.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+                    if ($nested.Extent.StartOffset -lt $last) { continue }
+                    $last = $nested.Extent.EndOffset
+                    $inner.Add(@($nested.Extent.StartOffset, $last))
+                }
+                Get-RemainingRange -Start $el.Extent.StartOffset -End $el.Extent.EndOffset -Without $inner
+            }
+        }
+        $names = @(Get-RevisionVariableName -Arguments $gitArguments)
+        if ($names.Count -eq 0) { return }
+        foreach ($node in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -or $n -is [System.Management.Automation.Language.ForEachStatementAst] }, $true)) {
+            $isLoop = $node -is [System.Management.Automation.Language.ForEachStatementAst]
+            $variable = if ($isLoop) { $node.Variable } else { $node.Left -as [System.Management.Automation.Language.VariableExpressionAst] }
+            if (-not $variable -or $variable.VariablePath.UserPath -notin $names) { continue }
+            $source = if ($isLoop) { $node.Condition } else { $node.Right }
+            if ($source.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -or $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) { continue }
+            foreach ($text in $source.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)) {
+                if ($text.Value -match $revision) { [pscustomobject]@{ Start = $text.Extent.StartOffset; End = $text.Extent.EndOffset } }
+            }
+        }
+        return
+    }
+
+    $belongs = [System.Collections.Generic.Dictionary[object, int]]::new()
+    $segments = (Split-BashCommand -Command $Command).Segments
+    $parts = foreach ($segment in $segments) {
+        $words = @(foreach ($word in $segment.Words) { if (-not $word.Redirect) { $word } })
+        $index = Get-BashCommandIndex -Words $words
+        $name = if ($index -ge 0) { $words[$index].Value } else { '' }
+        $first = if ($index -ge 0) { $words[$index].Start } else { 0 }
+        if ($index -ge 0 -and (Test-RevisionCommand -Name $name -Arguments @($words | Select-Object -Skip ($index + 1) | ForEach-Object { $_.Value }))) { $belongs[$segment] = $first }
+        [pscustomobject]@{ Segment = $segment; Words = $words; Index = $index; Name = $name; First = $first }
+    }
+    foreach ($part in $parts) {
+        $segment = $part.Segment
+        if (-not $belongs.ContainsKey($segment)) {
+            # git commit -m "$(cat <<'EOF' ...)": der Text gehoert zum umgebenden Befehl
+            $owner = $segment.Owner
+            if ($part.Name -cnotin 'cat', 'echo', 'printf' -or $segment.PipeTo -or -not $owner) { continue }
+            if (-not $belongs.ContainsKey($owner) -or $part.First -lt $belongs[$owner]) { continue }
+        }
+        $isGit = $part.Name -match '(?:^|[\\/])git(?:\.exe)?$'
+        for ($i = $part.Index; $i -lt $part.Words.Count; $i++) {
+            if ($isGit) { $gitArguments.Add($part.Words[$i].Value) }
+            Get-RemainingRange -Start $part.Words[$i].Start -End $part.Words[$i].End -Without $part.Words[$i].Subs
+        }
+        foreach ($doc in $segment.Heredocs) { Get-RemainingRange -Start $doc.Start -End $doc.End -Without $doc.Subs }
+    }
+    $names = @(Get-RevisionVariableName -Arguments $gitArguments)
+    if ($names.Count -eq 0) { return }
+    foreach ($part in $parts) {
+        $words = $part.Words
+        if ($part.Index -lt 0) {
+            # Nur Zuweisungen: OLD=<sha> NEW=<sha>
+            foreach ($word in $words) {
+                if ($word.Value -match '^(\w+)=(.*)$' -and $Matches[1] -cin $names -and $Matches[2] -match $revision) { [pscustomobject]@{ Start = $word.Start; End = $word.End } }
+            }
+        } elseif ($part.Name -ceq 'for' -and $words.Count -gt $part.Index + 3 -and $words[$part.Index + 1].Value -cin $names -and $words[$part.Index + 2].Value -ceq 'in') {
+            foreach ($word in ($words | Select-Object -Skip ($part.Index + 3))) { if ($word.Value -match $revision) { [pscustomobject]@{ Start = $word.Start; End = $word.End } } }
+        }
+    }
+}
+
+function Get-RemainingRange {
+    <#
+    .SYNOPSIS
+        Liefert einen Bereich ohne die enthaltenen Teilbereiche (aufsteigend sortiert).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([int]$Start, [int]$End, [AllowNull()][AllowEmptyCollection()][System.Collections.Generic.List[int[]]]$Without)
+
+    foreach ($range in $Without) {
+        if ($range[0] -gt $Start) { [pscustomobject]@{ Start = $Start; End = $range[0] } }
+        $Start = [math]::Max($Start, $range[1])
+    }
+    if ($End -gt $Start) { [pscustomobject]@{ Start = $Start; End = $End } }
 }
 
 # --- Einstieg --------------------------------------------------------------------
