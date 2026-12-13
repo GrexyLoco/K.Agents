@@ -9,6 +9,7 @@ Set-StrictMode -Version Latest
 #   releases   : Liste (tag_name, draft, prerelease)
 #   push       : Schreibrecht des Nutzers; ohne Schreibrecht blendet gh Drafts aus
 #   branches   : vorhandene Branchnamen
+#   prBases    : Ziel-Branch je PR-Nummer fuer 'pr view <Nr>'; fehlt die Nummer, scheitert der Aufruf
 #   fail       : Abfrage, die mit HTTP 500 scheitert (milestones|releases|permission|branches)
 #   malformed  : Abfrage, die kein auswertbares JSON liefert
 #   calls      : Pfad der Aufrufprotokoll-Datei
@@ -44,6 +45,12 @@ if ($a.Count -ge 2 -and $a[0] -eq 'release' -and $a[1] -eq 'list') {
 }
 if ($a.Count -ge 2 -and $a[0] -eq 'issue' -and $a[1] -eq 'list') { Write-Json @(Get-Val 'issues' @()); exit 0 }
 if ($a.Count -ge 2 -and $a[0] -eq 'pr' -and $a[1] -eq 'list')    { Write-Json @(Get-Val 'prs' @());    exit 0 }
+
+if ($a.Count -ge 3 -and $a[0] -eq 'pr' -and $a[1] -eq 'view') {
+    $bases = Get-Val 'prBases' @{}
+    if ($bases.ContainsKey("$($a[2])")) { Write-Output $bases["$($a[2])"]; exit 0 }
+    exit 1
+}
 
 if ($a.Count -ge 1 -and $a[0] -eq 'api') {
     $endpoint = ''

@@ -16,6 +16,11 @@ $ErrorActionPreference = 'Stop'
 
     Nur Promotion-PRs (dev/* → release/*) und Stable-PRs (release/* → master) sind erlaubt.
 
+    Geprueft werden nur Befehle, die ausgefuehrt wuerden (#304, Get-ExecutedCommand in ExecutedCommand.ps1), auch
+    hinter &&, in $( ), in bash -c "..." und mit globalen Optionen (gh -R o/r pr create, git -C <pfad> push).
+    Text in Argumenten, Commit-Nachrichten, Heredocs, Kommentaren und Suchmustern blockiert nicht.
+    Ist der Befehl nicht sicher lesbar oder bekommt ein unbekanntes Programm den Text, gilt die Textsuche wie frueher.
+
     Break-Glass: Setze RELEASEFLOW_BYPASS=1 in der Shell, um den Guardrail zu umgehen.
 
 .NOTES
@@ -50,11 +55,8 @@ $UnknownBaseBranch   = 'master/main (unbekannt)'
 $command = Get-ShellToolCommand -HookData $hookData
 if (-not $command) { exit 0 }
 
-# Nur relevante Kommandos pruefen
-$isPrCreate = $command -match '\bgh\s+pr\s+create\b'
-$isPrMerge  = $command -match '\bgh\s+pr\s+merge\b'
-$isGitPush  = $command -match '\bgit\s+push\b'
-if (-not $isPrCreate -and -not $isPrMerge -and -not $isGitPush) { exit 0 }
+# Nur relevante Kommandos pruefen: billige Wortsuche, bevor die Zerlegung geladen wird
+if (-not (Test-ReleaseFlowHint -Command $command)) { exit 0 }
 
 $cwd = $hookData['cwd']
 if (-not $cwd -or -not (Test-Path $cwd)) { exit 0 }
@@ -94,7 +96,181 @@ function Test-IsReleaseFlowRepo {
     return $false
 }
 
-if (-not (Test-IsReleaseFlowRepo -RepoPath $cwd)) { exit 0 }
+# Nur git -C kann ein anderes Repo meinen als den Arbeitsordner
+if ($command -cnotmatch '-C' -and -not (Test-IsReleaseFlowRepo -RepoPath $cwd)) { exit 0 }
+
+$masterPattern  = '^(master|main)$'
+$releasePattern = '^release/v'
+$devPattern     = '^dev/v'
+
+# --- Geschuetzte Aufrufe finden ---
+function Get-TextCall {
+    <#
+    .SYNOPSIS
+        Bisherige Textsuche: findet die geschuetzten Befehle irgendwo im Text. Rueckfall, wenn die Zerlegung nicht reicht.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([AllowEmptyString()][string]$Text)
+
+    if ($Text -match '\bgit\s+push\b') { [pscustomobject]@{ Kind = 'push'; Base = ''; Number = ''; Repo = ''; Path = $cwd } }
+    if ($Text -match '\bgh\s+pr\s+create\b') {
+        $baseMatch = [regex]::Match($Text, '--base\s+[''"]?([^\s''"]+)[''"]?')
+        [pscustomobject]@{ Kind = 'create'; Base = if ($baseMatch.Success) { $baseMatch.Groups[1].Value } else { '' }; Number = ''; Repo = ''; Path = $cwd }
+    }
+    if ($Text -match '\bgh\s+pr\s+merge\b') {
+        $numberMatch = [regex]::Match($Text, '\bgh\s+pr\s+merge\s+(\d+)')
+        [pscustomobject]@{ Kind = 'merge'; Base = ''; Number = if ($numberMatch.Success) { $numberMatch.Groups[1].Value } else { '' }; Repo = ''; Path = $cwd }
+    }
+}
+
+function Resolve-GitPath {
+    <#
+    .SYNOPSIS
+        Loest den Pfad von git -C relativ zu einem Ordner auf. Fehlt der Pfad, bleibt es beim bisherigen Ordner.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string]$Base, [AllowEmptyString()][string]$Path)
+
+    if (-not $Path) { return $Base }
+    if ($Path -match '^~(?=/|\\|$)') { $Path = $HOME + $Path.Substring(1) }
+    # Git Bash schreibt Laufwerke als /c/...
+    elseif ($IsWindows -and $Path -match '^/(?:mnt/|cygdrive/)?(?<drive>[A-Za-z])(?<rest>/.*)?$') { $Path = "$($Matches['drive']):$($Matches['rest'] ?? '/')" }
+    $full = if ([System.IO.Path]::IsPathRooted($Path)) { $Path } else { Join-Path $Base $Path }
+    if (Test-Path -LiteralPath $full -PathType Container) { (Resolve-Path -LiteralPath $full).ProviderPath } else { $Base }
+}
+
+function Get-GitPushCall {
+    <#
+    .SYNOPSIS
+        Liefert den Aufruf, wenn die Argumente von git ein push sind, sonst nichts. -C bestimmt das Repo: es zaehlt
+        dessen Stammordner, dort liegen die Marker. Liegt der Ordner in keinem Repo, gilt der Arbeitsordner.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([AllowEmptyCollection()][object[]]$Arguments)
+
+    $path = $cwd
+    $hasPath = $false
+    for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        $value = $Arguments[$i].Value
+        if ($value -ceq '-C') {
+            $i++
+            if ($i -lt $Arguments.Count -and -not $Arguments[$i].Dynamic) { $path = Resolve-GitPath -Base $path -Path $Arguments[$i].Value; $hasPath = $true }
+        } elseif ($value -cin '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix', '--attr-source') { $i++ }
+        elseif ($value.StartsWith('-')) { continue }
+        # Eine Variable vor dem Unterbefehl kann leer sein, Optionen enthalten oder selbst 'push' sein
+        elseif ($Arguments[$i].Dynamic) { Get-TextCall -Text $command }
+        else {
+            if ($value -ne 'push') { return }
+            if ($hasPath) {
+                $root = try { & git -C $path rev-parse --show-toplevel 2>$null } catch { '' }
+                $path = if ($root) { "$root" } else { $cwd }
+            }
+            return [pscustomobject]@{ Kind = 'push'; Base = ''; Number = ''; Repo = ''; Path = $path }
+        }
+    }
+}
+
+function Get-GhPrCall {
+    <#
+    .SYNOPSIS
+        Liefert den Aufruf, wenn die Argumente von gh ein pr create oder pr merge sind, sonst nichts.
+    .DESCRIPTION
+        Optionen duerfen ueberall stehen, auch als --base=x, -B x, -Bx und gebuendelt (-dB x). Gross- und Kleinschreibung
+        zaehlt: -B ist das Ziel, -b der Text. Nennt der Befehl mehrere Ziele, gewinnt master/main.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([AllowEmptyCollection()][object[]]$Arguments)
+
+    $words = [System.Collections.Generic.List[string]]::new()
+    $bases = [System.Collections.Generic.List[string]]::new()
+    $repo = ''
+    # Optionen mit Wert: --head x. -F, -t, -b, -R gibt es in create und merge, der Rest nur in einem davon
+    $longValue = '--base', '--repo', '--title', '--body', '--body-file', '--head', '--assignee', '--label', '--milestone', '--project', '--reviewer',
+        '--template', '--recover', '--subject', '--author-email', '--match-head-commit'
+    for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        $value = $Arguments[$i].Value
+        $option = ''
+        $given = $null
+        if ($value -match '^(?<name>--[\w-]+)(?:=(?<value>[\s\S]*))?$') {
+            $option = $Matches['name']
+            if ($Matches.ContainsKey('value')) { $given = $Matches['value'] }
+            elseif ($option -cnotin $longValue) { continue }
+        } elseif ($value -cmatch '^-[defwhs]*?(?<name>[BRtbFHalpTA])(?:=?(?<value>[\s\S]+))?$') {
+            $option = '-' + $Matches['name']
+            if ($Matches.ContainsKey('value')) { $given = $Matches['value'] }
+        } elseif ($value -cin '-m', '-r') {
+            # create: Meilenstein und Reviewer mit Wert. merge: Art des Merges ohne Wert
+            if ($words.Count -ge 2 -and $words[1] -eq 'create') { $i++ }
+            continue
+        } elseif ($value.StartsWith('-') -and $value.Length -gt 1) { continue }
+        else {
+            # Eine Variable vor dem Unterbefehl kann leer sein, Optionen enthalten oder selbst 'pr', 'create' sein
+            if ($words.Count -lt 2 -and $Arguments[$i].Dynamic) { Get-TextCall -Text $command; continue }
+            $words.Add($value)
+            if ($words.Count -eq 1 -and $value -ne 'pr') { return }
+            if ($words.Count -eq 2 -and $value -notin 'create', 'merge') { return }
+            continue
+        }
+        if ($null -eq $given) {
+            $i++
+            $given = if ($i -lt $Arguments.Count) { $Arguments[$i].Value } else { '' }
+        }
+        if ($option -cin '--base', '-B' -and $given) { $bases.Add($given) }
+        if ($option -cin '--repo', '-R') { $repo = $given }
+    }
+    if ($words.Count -lt 2) { return }
+    $base = @(@($bases) -match $masterPattern) + @($bases) | Select-Object -First 1
+    $number = if ($words.Count -gt 2 -and $words[2] -match '^\d+$') { $words[2] } else { '' }
+    [pscustomobject]@{ Kind = $words[1].ToLowerInvariant(); Base = "$base"; Number = $number; Repo = $repo; Path = $cwd }
+}
+
+function Get-GuardedCall {
+    <#
+    .SYNOPSIS
+        Liefert die geschuetzten Aufrufe (push, create, merge) eines Befehls.
+    .DESCRIPTION
+        Die Textsuche kommt dazu, wenn die Zerlegung unvollstaendig ist (ganzer Text) oder ein Programm seine
+        Argumente ausfuehren koennte (Text dieses Befehls). Laesst sich die Zerlegung nicht laden, gilt nur sie.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$Command, [switch]$PowerShell)
+
+    try {
+        . (Join-Path $PSScriptRoot 'BashCommand.ps1')
+        . (Join-Path $PSScriptRoot 'ExecutedCommand.ps1')
+        $result = Get-ExecutedCommand -Command $Command -PowerShell:$PowerShell
+        $calls = @(
+            foreach ($item in $result.Commands) {
+                if ($item.Name -eq 'git') { Get-GitPushCall -Arguments $item.Arguments }
+                elseif ($item.Name -eq 'gh') { Get-GhPrCall -Arguments $item.Arguments }
+                if ($item.Opaque) { Get-TextCall -Text $item.Text }
+            }
+            if (-not $result.Complete) { Get-TextCall -Text $Command }
+        )
+    } catch {
+        $calls = @(Get-TextCall -Text $Command)
+    }
+    $calls
+}
+
+$calls = @(Get-GuardedCall -Command $command -PowerShell:($hookData['tool_name'] -eq 'PowerShell'))
+
+# --- Repo und Branch je Aufruf ---
+$branches = @{}
+foreach ($path in @($calls | ForEach-Object { $_.Path } | Select-Object -Unique)) {
+    if (-not (Test-IsReleaseFlowRepo -RepoPath $path)) { continue }
+    $branches[$path] = try {
+        $result = & git -C $path rev-parse --abbrev-ref HEAD 2>$null
+        if ($LASTEXITCODE -eq 0) { $result.Trim() } else { '' }
+    } catch { '' }
+}
+$calls = @($calls | Where-Object { $branches.ContainsKey($_.Path) })
+if ($calls.Count -eq 0) { exit 0 }
 
 # --- Break-Glass: RELEASEFLOW_BYPASS=1 ---
 if ($env:RELEASEFLOW_BYPASS -eq '1') {
@@ -102,16 +278,6 @@ if ($env:RELEASEFLOW_BYPASS -eq '1') {
     Write-GuardEvent -EventName 'releaseflow_guardrail_bypass' -HookData $hookData
     exit 0
 }
-
-# --- Aktuellen Git-Branch ermitteln ---
-$currentBranch = try {
-    $result = & git -C $cwd rev-parse --abbrev-ref HEAD 2>$null
-    if ($LASTEXITCODE -eq 0) { $result.Trim() } else { '' }
-} catch { '' }
-
-$masterPattern  = '^(master|main)$'
-$releasePattern = '^release/v'
-$devPattern     = '^dev/v'
 
 # --- Hilfsfunktion: Block-Antwort schreiben ---
 function Write-GuardrailBlock {
@@ -124,9 +290,11 @@ function Write-GuardrailBlock {
 # =========================================================
 # Check 0: git push auf feature/* oder fix/* → aktiver Train erforderlich
 # =========================================================
-if ($isGitPush -and $currentBranch -match '^(feature|fix)/') {
+foreach ($path in @($calls | Where-Object { $_.Kind -eq 'push' } | ForEach-Object { $_.Path } | Select-Object -Unique)) {
+    $currentBranch = $branches[$path]
+    if ($currentBranch -notmatch '^(feature|fix)/') { continue }
     $repoSlug = try {
-        $result = & git -C $cwd remote get-url origin 2>$null
+        $result = & git -C $path remote get-url origin 2>$null
         if ($LASTEXITCODE -eq 0 -and $result -match 'github\.com[:/](.+?)(?:\.git)?$') {
             $Matches[1]
         } else { '' }
@@ -170,14 +338,13 @@ Break-Glass (falls beabsichtigt):
 # =========================================================
 # Check 1: gh pr create
 # =========================================================
-if ($isPrCreate) {
-    # --base Flag aus dem Kommando extrahieren
-    $baseMatch  = [regex]::Match($command, '--base\s+[''"]?([^\s''"]+)[''"]?')
-    $baseBranch = if ($baseMatch.Success) { $baseMatch.Groups[1].Value } else { '' }
+foreach ($call in @($calls | Where-Object { $_.Kind -eq 'create' })) {
+    $currentBranch = $branches[$call.Path]
+    $baseBranch = $call.Base
 
     if ($baseBranch -match $masterPattern) {
         # Erlaubt: release/v* → master (Stable-PR)
-        if ($currentBranch -match $releasePattern) { exit 0 }
+        if ($currentBranch -match $releasePattern) { continue }
 
         Write-GuardrailBlock -Check 'Check 1: gh pr create nach master' -Reason @"
 ⛔ ReleaseFlow-Guardrail: Direkter $baseBranch-Merge blockiert
@@ -200,9 +367,7 @@ Break-Glass (falls beabsichtigt):
 
     # Kein --base angegeben und kein erlaubter Branch → warnen
     if (-not $baseBranch) {
-        if ($currentBranch -match $releasePattern -or $currentBranch -match $devPattern) {
-            exit 0
-        }
+        if ($currentBranch -match $releasePattern -or $currentBranch -match $devPattern) { continue }
         Write-GuardrailBlock -Check 'Check 1: gh pr create ohne --base' -Reason @"
 ⚠️  ReleaseFlow-Guardrail: Kein --base angegeben
 
@@ -232,20 +397,20 @@ Break-Glass (falls beabsichtigt):
 # =========================================================
 # Check 2: gh pr merge
 # =========================================================
-if ($isPrMerge) {
+foreach ($call in @($calls | Where-Object { $_.Kind -eq 'merge' })) {
+    $currentBranch = $branches[$call.Path]
     # Erlaubt: release/v* darf immer mergen
-    if ($currentBranch -match $releasePattern) { exit 0 }
+    if ($currentBranch -match $releasePattern) { continue }
 
-    # PR-Nummer aus Kommando lesen und Base-Branch via gh abfragen
-    # gh muss im Repo-Verzeichnis (cwd) ausgefuehrt werden, da kein --repo-Flag bekannt ist
+    # Base-Branch des PR via gh abfragen. gh laeuft im Repo-Verzeichnis (cwd).
     $baseBranch = ''
-    $prNumberMatch = [regex]::Match($command, '\bgh\s+pr\s+merge\s+(\d+)')
     try {
-        Push-Location $cwd -ErrorAction Stop
-        if ($prNumberMatch.Success) {
-            $prNumber = $prNumberMatch.Groups[1].Value
+        Push-Location $call.Path -ErrorAction Stop
+        if ($call.Number) {
+            $prNumber = $call.Number
+            $repoArguments = @(if ($call.Repo -match '^\w[\w./:-]*$') { '--repo', $call.Repo })
             # 2>$null: gh-Fehler (kein Auth, PR nicht gefunden) werden bewusst ignoriert
-            $ghResult = & gh pr view $prNumber --json baseRefName --jq '.baseRefName' 2>$null
+            $ghResult = & gh pr view $prNumber @repoArguments --json baseRefName --jq '.baseRefName' 2>$null
             if ($LASTEXITCODE -eq 0) { $baseBranch = $ghResult.Trim() }
         } else {
             # Kein PR-Nummer → PR des aktuellen Branches ermitteln

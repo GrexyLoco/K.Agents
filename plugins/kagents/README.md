@@ -265,6 +265,15 @@ Branching-Prozess umgehen wuerden.
 > (Retry: `gh workflow run auto-pr.yml --ref <branch>`). `gh pr create` ist nur die Ausnahme fuer Repos
 > ohne `auto-pr.yml` und nur auf ausdruecklichen Befehl des Users.
 
+Geprüft werden nur Befehle, die ausgeführt würden, in Bash und PowerShell: auch hinter `&&`, in `$( )`, in
+`bash -c "…"` und mit Optionen davor (`gh -R owner/repo pr create`, `git -C <pfad> push`). Bei `git -C <pfad>` zählen
+Repo und Branch dieses Pfads, wenn er fest angegeben ist und existiert. `--base x`, `--base=x` und `-B x` sind gleichwertig.
+
+Text blockiert nicht: Suchmuster (`rg "gh pr create"`), Commit-Nachrichten, `--body` und `--title`, Heredocs, Kommentare.
+Zwei Ausnahmen, in denen wie früher der ganze Text zählt: Der Befehl ist nicht sicher lesbar (offene Anführungszeichen,
+Befehl aus einer Variable), oder ein unbekanntes Programm bzw. eine Skriptdatei könnte den Text ausführen
+(`npx x "git push"`).
+
 ### 1.10.2 ReleaseFlow-Branching-Modell
 
 ```

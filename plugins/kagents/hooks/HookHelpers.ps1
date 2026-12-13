@@ -274,6 +274,19 @@ function Test-DestructiveHint {
     $Command -match '(?i)rm\b|rm["''\\]|drop|truncate|777|mkfs|\bdd\b|/dev/|--force|--hard|push[\s"''\\]+-f'
 }
 
+function Test-ReleaseFlowHint {
+    <#
+    .SYNOPSIS
+        Billige Vorpruefung: kommen die Woerter vor, ohne die der releaseflow-guardrail nichts zu pruefen hat?
+        Muss breiter sein als seine Textsuche. Nur dann laedt er die Zerlegung (ExecutedCommand.ps1).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$Command)
+
+    ($Command -match '\bgh\b' -and $Command -match '\b(?:create|merge)\b') -or ($Command -match '\bgit\b' -and $Command -match '\bpush\b')
+}
+
 function ConvertTo-PathCandidate {
     <#
     .SYNOPSIS
