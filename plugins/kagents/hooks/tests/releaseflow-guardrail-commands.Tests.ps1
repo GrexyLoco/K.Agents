@@ -57,7 +57,7 @@ BeforeAll {
 
     function script:New-Repo([string]$Name, [string]$Branch, [switch]$NoMarker) {
         $path = Join-Path $script:TempRoot $Name
-        New-Item -ItemType Directory -Path (Join-Path $path '.github') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $path '.github'), (Join-Path $path 'src') -Force | Out-Null
         if (-not $NoMarker) { Set-Content -LiteralPath (Join-Path $path '.github' 'releaseflow.json') -Value '{}' }
         Set-Content -LiteralPath (Join-Path $path 'README.md') -Value '# test'
         git -C $path init --quiet 2>$null | Out-Null
@@ -127,6 +127,15 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
         Invoke-Guard 'git -C .. -C other push' 'Bash' $script:Master | Should -Match "Branch 'feature/y'"
         Invoke-Guard "git -C '$($script:Plain.Replace('\', '/'))' push" 'Bash' $script:Repo | Should -BeNullOrEmpty
         Invoke-Guard "git -C '$($script:Master.Replace('\', '/'))' push" 'Bash' $script:Repo | Should -BeNullOrEmpty
+    }
+    It 'sucht bei git -C in einem Unterordner die Marker im Stammordner des Repos' {
+        $target = "$($script:Other.Replace('\', '/'))/src"
+        Invoke-Guard "git -C '$target' push" 'Bash' $script:Master | Should -Match "Branch 'feature/y'"
+        Invoke-Guard 'git -C ../other/src push' 'PowerShell' $script:Plain | Should -Match "Branch 'feature/y'"
+        Invoke-Guard 'git -C src push' 'Bash' $script:Plain | Should -BeNullOrEmpty
+    }
+    It 'nimmt den Arbeitsordner, wenn der Ordner von git -C in keinem Repo liegt' {
+        Invoke-Guard 'cd src && git -C .. push' | Should -Match "Branch 'feature/x'"
     }
     It 'nimmt bei git -C mit Variable den Arbeitsordner' {
         Invoke-Guard 'git -C "$DIR" push' | Should -Match "Branch 'feature/x'"

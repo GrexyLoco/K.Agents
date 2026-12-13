@@ -144,25 +144,31 @@ function Resolve-GitPath {
 function Get-GitPushCall {
     <#
     .SYNOPSIS
-        Liefert den Aufruf, wenn die Argumente von git ein push sind, sonst nichts. -C bestimmt das Repo.
+        Liefert den Aufruf, wenn die Argumente von git ein push sind, sonst nichts. -C bestimmt das Repo: es zaehlt
+        dessen Stammordner, dort liegen die Marker. Liegt der Ordner in keinem Repo, gilt der Arbeitsordner.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param([AllowEmptyCollection()][object[]]$Arguments)
 
     $path = $cwd
+    $hasPath = $false
     for ($i = 0; $i -lt $Arguments.Count; $i++) {
         $value = $Arguments[$i].Value
         if ($value -ceq '-C') {
             $i++
-            if ($i -lt $Arguments.Count -and -not $Arguments[$i].Dynamic) { $path = Resolve-GitPath -Base $path -Path $Arguments[$i].Value }
+            if ($i -lt $Arguments.Count -and -not $Arguments[$i].Dynamic) { $path = Resolve-GitPath -Base $path -Path $Arguments[$i].Value; $hasPath = $true }
         } elseif ($value -cin '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix', '--attr-source') { $i++ }
         elseif ($value.StartsWith('-')) { continue }
         # Eine Variable vor dem Unterbefehl kann leer sein, Optionen enthalten oder selbst 'push' sein
         elseif ($Arguments[$i].Dynamic) { Get-TextCall -Text $command }
         else {
-            if ($value -eq 'push') { [pscustomobject]@{ Kind = 'push'; Base = ''; Number = ''; Repo = ''; Path = $path } }
-            return
+            if ($value -ne 'push') { return }
+            if ($hasPath) {
+                $root = try { & git -C $path rev-parse --show-toplevel 2>$null } catch { '' }
+                $path = if ($root) { "$root" } else { $cwd }
+            }
+            return [pscustomobject]@{ Kind = 'push'; Base = ''; Number = ''; Repo = ''; Path = $path }
         }
     }
 }

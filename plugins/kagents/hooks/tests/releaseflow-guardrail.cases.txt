@@ -30,6 +30,27 @@ git --no-pager push origin HEAD
 git -C "<OTHER>" push
 git -C . push
 git -C does/not/exist push
+git -C src push
+cd src && git -C .. push
+fd -e md -x git push
+fd -e md -X git push
+fd --exec git push
+fd --exec=git push
+fd -Hx git push
+fd -x git -C . push
+fd md -x sh -c "git push"
+rg --pre "git push" foo
+rg --pre="git push" foo
+sort --compress-program="git push" x
+less "+!git push" x
+wget --use-askpass="git push" localhost
+ag --pager "git push" x
+sed "/x/e git push" x
+gh config set editor "git push"
+gh repo clone o/r -- --config core.sshCommand="git push"
+git rebase -x"git push" main
+git clone "ext::git push"
+git send-email --to-cmd "git push" x
 git status && git push
 git status; gh pr create --title x
 git status | git push
@@ -38,6 +59,7 @@ bash -lc "git status && git -C . push"
 sh -c "gh pr merge 3"
 pwsh -NoProfile -Command "gh pr create --title x"
 pwsh -c "git -C . push"
+pwsh -Command 'git push', 'origin'
 powershell -NoProfile -EncodedCommand <B64> # gh pr create
 cmd /c "git status && gh pr create"
 echo "$(gh pr create --title x)"
@@ -95,6 +117,10 @@ alias p="gh pr create"; p
 python -c "import os; os.system('gh pr create')"
 python - <<'EOF'<NL>import os<NL>os.system("gh pr create")<NL>EOF
 git commit -m "$(gh pr create)"
+CMD="git push"; pwsh -Command - <<EOF<NL>$CMD<NL>EOF
+CMD="git push"; cat <<EOF | pwsh -Command -<NL>$CMD<NL>EOF
+perl - <<'EOF'<NL>`git push`;<NL>EOF
+LESSOPEN="|git push" less x
 gh issue create --body "$(git push 2>&1)"
 echo "offen && gh pr create
 gh pr create --title "$(cat <<'EOF'<NL>a<NL>EOF<NL>)"
@@ -148,6 +174,24 @@ Set-Alias g git; g push; Write-Output 'git push'
 'git push' | Set-Content .git/hooks/pre-commit; git commit -m x
 (New-Object -ComObject WScript.Shell).Run('git push')
 iex "git $x"; Write-Output "git push"
+iex ('git push origin ' + $b)
+iex ('gh pr create --title {0}' -f $t)
+iex ("gh pr merge 13 " + $x)
+Invoke-Expression -Command ('git push origin ' + $b)
+iex ([string]::Format('git push origin {0}', $b))
+iex ('git push', $b -join ' ')
+pwsh -Command ('git push origin ' + $b)
+git push, origin
+git 'push','origin'
+$c = 'git push'; iex [string]$c
+bash -c ('git push origin ' + $b)
+('git push origin ' + $b) | iex
+iex "git push $b"
+Set-Content x.psm1 'git push'; Import-Module ./x.psm1
+Set-Content x.psm1 'git push'; ipmo ./x.psm1
+Set-Content x.Tests.ps1 'git push'; Invoke-Pester ./x.Tests.ps1
+Set-Item env:GIT_EDITOR 'git push'; git commit
+Set-Item function:foo 'git push'; foo
 gh pr $a; Write-Output 'gh pr merge'
 [both-allow]
 git status
@@ -167,6 +211,14 @@ git status && git commit -m "gh pr create"
 dotnet build && git commit -m "docs: gh pr create"
 rg "gh pr create"
 rg 'git push' docs
+rg --pre-glob "*.md" "git push" docs
+fd push && echo "git push"
+fd "git push" docs
+fd -e md "git push"
+sort x.md | grep "git push"
+less +G x.md && echo "git push"
+sed "s/the git push/x/" x.md
+gh repo view o/r && echo "git push"
 grep -rn "gh pr merge" .
 echo "gh pr create"
 gh issue create --title x --body "nutze gh pr create"
@@ -211,3 +263,6 @@ Get-Content x.md | Where-Object { $_ -match 'git push' }
 if ('gh pr create' -match 'gh') { git status }
 <# gh pr create #> git status
 Invoke-Pester -FullNameFilter '*gh pr create*'
+Import-Module Pester; git commit -m 'git push'
+Set-Content notiz.md 'git push'; Invoke-Pester ./tests
+iex "git status $b"; Write-Output 'git push'

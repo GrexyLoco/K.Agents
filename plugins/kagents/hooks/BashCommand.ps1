@@ -270,12 +270,15 @@ function Read-BashHeredoc {
         if ($bodyEnd -lt 0) { throw [System.FormatException]::new('Heredoc ohne Ende') }
         $after = [math]::Min($lineEnd + 1, $text.Length)
         $subs = [System.Collections.Generic.List[int[]]]::new()
+        $outerDynamic = $Context.Dynamic
+        $Context.Dynamic = $false
         if (-not $doc.Literal) {
             while ($true) {
                 $next = $text.IndexOfAny([char[]]'\$`', $Context.Pos)
                 if ($next -lt 0 -or $next -ge $bodyEnd) { break }
                 $Context.Pos = $next
-                if ($text[$next] -eq '\') { $Context.Pos += 2 } else {
+                # \$x wird zu $x: auch dann ist der Quelltext nicht der echte Text
+                if ($text[$next] -eq '\') { $Context.Dynamic = $true; $Context.Pos += 2 } else {
                     $owner = $Context.Owner
                     $Context.Owner = $doc.Segment
                     $null = Read-BashExpansion $Context $subs $Depth $true
@@ -284,7 +287,8 @@ function Read-BashHeredoc {
                 if ($Context.Pos -gt $bodyEnd) { throw [System.FormatException]::new('Ersetzung endet nicht im Heredoc') }
             }
         }
-        $doc.Segment.Heredocs.Add([pscustomobject]@{ Start = $bodyStart; End = $bodyEnd; Subs = $subs })
+        $doc.Segment.Heredocs.Add([pscustomobject]@{ Start = $bodyStart; End = $bodyEnd; Subs = $subs; Dynamic = $Context.Dynamic })
+        $Context.Dynamic = $outerDynamic
         $Context.Pos = $after
     }
     $Pending.Clear()
