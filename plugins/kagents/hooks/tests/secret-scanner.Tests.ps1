@@ -35,7 +35,10 @@ BeforeAll {
     # Ersetzt die Platzhalter aus SecretPattern.cases.txt
     function script:Expand-Case([string]$Text) {
         $Text = [regex]::Replace($Text, '<H(\d+)>', { param($m) New-Hex ([int]$m.Groups[1].Value) })
-        $Text.Replace('<B40>', 'Qz/+' * 10).Replace('<GHP>', 'ghp_' + ('A' * 36)).Replace('<NL>', "`n")
+        $Text.Replace('<B40>', 'Qz/+' * 10).Replace('<GHP>', 'ghp_' + ('A' * 36)).Replace('<NL>', "`n").
+            Replace('<GHO>', 'gho_' + ('A' * 36)).Replace('<GHU>', 'ghu_' + ('A' * 36)).Replace('<GHR>', 'ghr_' + ('A' * 36)).
+            Replace('<GHS>', 'ghs_' + ('A' * 36)).Replace('<GHSL>', 'ghs_' + ('Ab_-.9' * 87)).Replace('<GHSX>', 'ghs_' + ('x' * 8)).
+            Replace('<GHSN>', 'ghs_' + 'installation_access_token_validator_service_name')
     }
 
     # Pattern per Laufzeit-Verkettung — nie als Literal im Quellcode
@@ -50,8 +53,8 @@ AfterAll {
 }
 
 Describe 'secret-scanner' {
-    Context 'GitHub PAT erkannt' {
-        It 'blockiert GitHub PAT im Bash-Kommando' {
+    Context 'GitHub Token erkannt' {
+        It 'blockiert GitHub Token im Bash-Kommando' {
             $output = Invoke-Guard @{
                 tool_name  = 'Bash'
                 session_id = 'test'
@@ -59,7 +62,7 @@ Describe 'secret-scanner' {
             }
             $result = $output | ConvertFrom-Json
             $result.decision | Should -Be 'block'
-            $result.reason   | Should -Match 'GitHub PAT'
+            $result.reason   | Should -Match 'GitHub Token'
         }
     }
     Context 'OpenAI Key erkannt' {
@@ -183,8 +186,8 @@ Describe 'Find-SecretPattern' {
         Find-SecretPattern -ToolName 'Bash' -ToolInput @{ tokenSha = New-Hex 40 } | Should -Not -BeNullOrEmpty
     }
     It 'gibt die Musterliste nicht zum Aendern heraus' {
-        { (Get-SecretPatternMap)['GitHub PAT'] = [regex]'x' } | Should -Throw
-        Find-SecretPattern -ToolName 'Write' -ToolInput @{ content = Expand-Case '<GHP>' } | Should -Be 'GitHub PAT'
+        { (Get-SecretPatternMap)['GitHub Token'] = [regex]'x' } | Should -Throw
+        Find-SecretPattern -ToolName 'Write' -ToolInput @{ content = Expand-Case '<GHP>' } | Should -Be 'GitHub Token'
     }
     It 'vertraegt leere Eingaben' {
         Find-SecretPattern -ToolName 'Bash' -ToolInput $null | Should -BeNullOrEmpty
@@ -196,7 +199,37 @@ Describe 'Find-SecretPattern' {
         Find-SecretPattern -ToolName 'Write' -ToolInput @{ content = "$part.$part" } | Should -Be 'JWT'
         Find-SecretPattern -ToolName 'Write' -ToolInput @{ content = "x$('ey' + 'J')$part.$part" } | Should -Be 'JWT'
     }
+    It 'schwaerzt das ganze GitHub-Token samt Rest: <Name>' -TestCases @(
+        @{ Name = 'langes ghs_'; Token = 'ghs_' + ('Ab_-.9' * 87) }
+        @{ Name = 'altes ghp_ mit Rest'; Token = 'ghp_' + ('A' * 36) + 'Rest_x.y-z' }
+        @{ Name = 'gho_'; Token = 'gho_' + ('A' * 36) }
+    ) {
+        foreach ($tool in 'Bash', 'Write') {
+            $clean = Hide-SecretText -Text "a $Token b" -ToolName $tool
+            $clean | Should -Be 'a [REDACTED:GitHub Token] b'
+        }
+    }
+    It 'blockiert GitHub-Token ohne linke Wortgrenze (<Tool>): <Pre><Tok>' -TestCases @(
+        foreach ($tool in 'Write', 'Bash') {
+            foreach ($tok in '<GHP>', '<GHO>', '<GHS>', '<GHSL>') {
+                foreach ($pre in 'a%3D', 'a%20', 'Bearer%20', 'a\n', 'token_', 'x', '1', 'my') {
+                    @{ Tool = $tool; Tok = $tok; Pre = $pre }
+                }
+            }
+        }
+    ) {
+        Find-SecretPattern -ToolName $Tool -ToolInput @{ content = $Pre + (Expand-Case $Tok); command = $Pre + (Expand-Case $Tok) } | Should -Be 'GitHub Token'
+        Find-SecretPattern -ToolName $Tool -ToolInput @{ content = "{`"a`":`"$Pre$(Expand-Case $Tok)`"}" } | Should -Be 'GitHub Token'
+    }
+    It 'laesst lange snake_case-Namen mit ghs_ durch' {
+        Find-SecretPattern -ToolName 'Write' -ToolInput @{ content = Expand-Case 'x <GHSN> y' } | Should -BeNullOrEmpty
+        Find-SecretPattern -ToolName 'Write' -ToolInput @{ content = 'my' + (Expand-Case '<GHSN>') } | Should -BeNullOrEmpty
+    }
     It 'bleibt linear: <Name>' -TestCases @(
+        @{ Name = 'ghs_ ohne Ziffer und Grossbuchstaben'; Unit = 'ghs_' + ('a' * 40) + '-'; Small = 500000; Tool = 'Write' }
+        @{ Name = 'wiederholtes ghs_'; Unit = 'ghs_-'; Small = 500000; Tool = 'Write' }
+        @{ Name = 'ghs_ mit Punkt und Strich'; Unit = 'ghs_.a-'; Small = 500000; Tool = 'Write' }
+        @{ Name = 'ghp_ mit Rest'; Unit = 'ghp_' + ('b' * 35) + ' '; Small = 500000; Tool = 'Write' }
         @{ Name = 'wiederholtes eyJ'; Unit = 'ey' + 'J'; Small = 500000; Tool = 'Write' }
         @{ Name = 'Punkt und eyJ'; Unit = '.ey' + 'J'; Small = 500000; Tool = 'Write' }
         @{ Name = 'Commit-Nummern mit Kennung'; Unit = 'sha=<H40> '; Small = 500000; Tool = 'Bash' }
