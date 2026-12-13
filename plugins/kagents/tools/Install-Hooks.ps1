@@ -30,7 +30,11 @@
     - project: Aendert .claude/settings.json im aktuellen Repo
 
 .PARAMETER Uninstall
-    Entfernt die K.Agents Hooks aus der Zielkonfiguration.
+    Entfernt ausschliesslich die K.Agents Hooks aus der Zielkonfiguration. Fremde
+    Hooks, Matcher und uebrige Einstellungen bleiben erhalten; der hooks-Block
+    verschwindet nur, wenn er danach leer ist. Eintraege mit einem eigenen
+    Skriptnamen, die sich nicht eindeutig K.Agents zuordnen lassen, bleiben
+    erhalten und werden in der Ausgabe genannt. Gleiche Logik wie Uninstall-Hooks.ps1.
 
 .PARAMETER Force
     Ueberschreibt bestehende Hook-Eintraege ohne Rueckfrage.
@@ -83,15 +87,8 @@ $preToolScript    = Join-Path $hooksDir 'pre_tool_call.ps1'
 $guardrailScript  = Join-Path $hooksDir 'releaseflow-guardrail.ps1'
 $postToolScript   = Join-Path $hooksDir 'post_tool_call.ps1'
 
-function Get-ClaudeSettingsPath {
-    [CmdletBinding()]
-    param([string]$Scope)
-    if ($Scope -eq 'user') {
-        $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-        return Join-Path $userHome '.claude' 'settings.json'
-    }
-    return Join-Path (Get-Location) '.claude' 'settings.json'
-}
+# Gemeinsame Logik (Settings-Pfad, Hook-Erkennung, Uninstall, atomares Schreiben)
+. (Join-Path $PSScriptRoot 'HookSettings.ps1')
 
 function New-ClaudeHookEntry {
     [CmdletBinding()]
@@ -154,8 +151,7 @@ function Remove-LegacyHookEntries {
             }
             $filteredHooks = [System.Collections.Generic.List[object]]::new()
             foreach ($hook in $matcher['hooks']) {
-                $isKAgentsHook = $hook.ContainsKey('command') -and
-                    $hook['command'] -match 'kagents|pre_tool_call|post_tool_call|releaseflow-guardrail'
+                $isKAgentsHook = Test-IsKAgentsHook -Hook $hook -HooksDir (Get-KAgentsHookDir)
                 if ($isKAgentsHook -and (Test-IsLegacyHookEntry -HookEntry $hook)) {
                     $removed = $true
                 } else {
@@ -177,24 +173,23 @@ function Install-ClaudeHooks {
     [CmdletBinding()]
     param([string]$Scope, [switch]$Uninstall, [switch]$Force)
 
-    $settingsPath = Get-ClaudeSettingsPath -Scope $Scope
-    $settings = if (Test-Path $settingsPath) {
-        Get-Content $settingsPath -Raw | ConvertFrom-Json -AsHashtable
-    } else { @{} }
-
+    # Uninstall: gemeinsame Logik mit Uninstall-Hooks.ps1 (entfernt nur K.Agents-Hooks)
     if ($Uninstall) {
-        if ($settings.ContainsKey('hooks')) {
-            $settings.Remove('hooks')
-            $settingsDir = Split-Path $settingsPath -Parent
-            if (-not (Test-Path $settingsDir)) {
-                New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
-            }
-            $settings | ConvertTo-Json -Depth 10 | Set-Content $settingsPath -Encoding utf8
-            Write-Output "K.Agents Hooks entfernt aus: $settingsPath"
-        } else {
-            Write-Output "Keine Hooks gefunden in: $settingsPath"
-        }
+        Invoke-KAgentsHookUninstall -Scope $Scope -HooksDir $hooksDir
         return
+    }
+
+    $settingsPath = Get-ClaudeSettingsPath -Scope $Scope
+    $settings = @{}
+    if (Test-Path $settingsPath) {
+        try {
+            $settings = Get-Content $settingsPath -Raw | ConvertFrom-Json -AsHashtable
+        } catch {
+            throw "Settings-Datei ist kein gueltiges JSON, nichts geaendert: $settingsPath ($($_.Exception.Message))"
+        }
+        if ($settings -isnot [hashtable]) {
+            throw "Settings-Datei enthaelt kein JSON-Objekt, nichts geaendert: $settingsPath"
+        }
     }
 
     # Legacy-Migration: veraltete Eintraege (shell: powershell / & "...") automatisch ersetzen
@@ -212,7 +207,7 @@ function Install-ClaudeHooks {
                 foreach ($matcher in $existingHooks[$hookType]) {
                     if ($matcher.ContainsKey('hooks')) {
                         foreach ($hook in $matcher['hooks']) {
-                            if ($hook.ContainsKey('command') -and $hook['command'] -match 'kagents') { $hasKAgentsHook = $true }
+                            if (Test-IsKAgentsHook -Hook $hook -HooksDir $hooksDir) { $hasKAgentsHook = $true }
                         }
                     }
                 }
@@ -250,11 +245,7 @@ function Install-ClaudeHooks {
         $settings['hooks'][$hookType] = $merged.ToArray()
     }
 
-    $settingsDir = Split-Path $settingsPath -Parent
-    if (-not (Test-Path $settingsDir)) {
-        New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
-    }
-    $settings | ConvertTo-Json -Depth 10 | Set-Content $settingsPath -Encoding utf8
+    Write-ClaudeSettingsText -Path $settingsPath -Text ($settings | ConvertTo-Json -Depth 100)
 
     Write-Output "K.Agents Hooks installiert ($Scope): $settingsPath"
     Write-Output ''
