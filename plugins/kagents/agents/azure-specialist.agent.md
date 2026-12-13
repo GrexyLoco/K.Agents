@@ -4,8 +4,8 @@ description: "Azure resources, .NET Aspire integration, Application Insights, Op
 skills:
   - azure-monitoring
   - aspire-architecture
-tools: ['search', 'read', 'edit', 'execute', 'web']
-model: Claude Sonnet 4.6
+tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']
+model: sonnet
 handoffs:
   - label: .NET-Integration implementieren
     agent: dotnet-developer

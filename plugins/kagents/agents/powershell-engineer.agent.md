@@ -6,8 +6,8 @@ skills:
   - github-actions-architecture
   - powershell-module-design
   - releaseflow-coding-patterns
-tools: ['search', 'read', 'edit', 'execute', 'web']
-model: Claude Sonnet 4.6
+tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']
+model: sonnet
 handoffs:
   - label: Tests schreiben (Pester)
     agent: pester-tester

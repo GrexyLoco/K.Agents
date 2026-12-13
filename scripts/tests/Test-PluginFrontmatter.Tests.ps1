@@ -27,6 +27,31 @@ BeforeAll {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         Set-Content -Path (Join-Path $dir 'SKILL.md') -Value $Content -NoNewline
     }
+
+    # Legt einen Agent unter <root>/agents/<Path> an; Kopf aus Standardwerten,
+    # einzelne Zeilen per Parameter ersetzbar ('' laesst die Zeile weg).
+    function script:New-TestAgent {
+        param(
+            [Parameter(Mandatory)][string]$Root,
+            [Parameter(Mandatory)][string]$Path,
+            [string]$Name = 'name: Test Agent',
+            [string]$Description = 'description: "Ein Agent. USE FOR: tests"',
+            [string]$Tools = "tools: ['search', 'read', 'Read', 'Grep', 'Glob']",
+            [string]$Model = 'model: sonnet',
+            [string]$Extra = ''
+        )
+        $file = Join-Path $Root 'agents' $Path
+        New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
+        $head = @($Name, $Description, $Tools, $Model, $Extra) | Where-Object { $_ }
+        Set-Content -Path $file -Value "---`n$($head -join "`n")`n---`n# Body`n" -NoNewline
+    }
+
+    # Liest den Kopf eines echten Agents als Hashtable.
+    function script:Get-AgentHead {
+        param([Parameter(Mandatory)][string]$Path)
+        $raw = (Get-Content -LiteralPath $Path -Raw -Encoding utf8) -replace '\r\n', "`n"
+        ConvertFrom-Yaml -Yaml ($raw -split '(?m)^---$')[1]
+    }
 }
 
 Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
@@ -36,6 +61,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             # Frisches Plugin-Verzeichnis je Test, damit sich Fixtures nicht beeinflussen
             $script:Root = Join-Path $TestDrive "plugin-$(New-Guid)"
             New-Item -ItemType Directory -Path $script:Root -Force | Out-Null
+            New-TestAgent -Root $script:Root -Path 'valid.agent.md'
         }
 
         It 'akzeptiert einen gueltigen Skill-Kopf' {
@@ -131,5 +157,111 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r.ExitCode | Should -Be 0
         }
 
+    }
+}
+
+Describe 'Test-PluginFrontmatter.ps1 - Agent-Koepfe' {
+
+    Context 'Fixtures' {
+        BeforeEach {
+            $script:Root = Join-Path $TestDrive "plugin-$(New-Guid)"
+            New-TestSkill -Root $script:Root -Name 'good' -Content "---`nname: good`ndescription: `"ok`"`n---`n"
+        }
+
+        It 'akzeptiert <Case>' -ForEach @(
+            @{ Case = 'eine gemischte Werkzeugliste'; Set = @{} }
+            @{ Case = 'Schreibwerkzeuge zusammen mit edit'; Set = @{ Tools = "tools: ['edit', 'Edit', 'Write']" } }
+            @{ Case = 'Werkzeuge als Text mit Komma'; Set = @{ Tools = 'tools: Read, Grep' } }
+            @{ Case = 'Agent mit Typliste und MCP-Werkzeuge'; Set = @{ Tools = "tools: ['agent', 'Agent(worker, helper)', 'mcp__srv__*', 'github/*']" } }
+            @{ Case = 'eine volle Modellkennung'; Set = @{ Model = 'model: claude-opus-5-5' } }
+            @{ Case = 'model inherit'; Set = @{ Model = 'model: inherit' } }
+            @{ Case = 'einen vorhandenen Skill'; Set = @{ Extra = "skills:`n  - good" } }
+        ) {
+            New-TestAgent -Root $script:Root -Path 'sample.agent.md' @Set
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.Output | Should -Not -Match '::error'
+            $r.Output | Should -Match '(?m)^1 Agent-Koepfe geprueft'
+            $r.ExitCode | Should -Be 0
+        }
+
+        It 'schlaegt fehl und nennt die Datei: <Case>' -ForEach @(
+            @{ Case = 'name fehlt'; Set = @{ Name = '' }; Message = "Pflichtfeld 'name' fehlt" }
+            @{ Case = 'description fehlt'; Set = @{ Description = '' }; Message = "Pflichtfeld 'description' fehlt" }
+            @{ Case = 'tools fehlt'; Set = @{ Tools = '' }; Message = "Pflichtfeld 'tools' fehlt" }
+            @{ Case = 'tools leer'; Set = @{ Tools = 'tools: []' }; Message = 'kein gueltiger Claude-Code-Werkzeugname' }
+            @{ Case = 'nur Copilot-Namen'; Set = @{ Tools = "tools: ['search', 'read', 'web']" }; Message = 'kein gueltiger Claude-Code-Werkzeugname' }
+            @{ Case = 'falsche Gross-/Kleinschreibung'; Set = @{ Tools = "tools: ['Read', 'Webfetch']" }; Message = "Unbekannter Werkzeugname 'Webfetch'" }
+            @{ Case = 'Schreibwerkzeug ohne edit'; Set = @{ Tools = "tools: ['read', 'Read', 'Write']" }; Message = "'Write' ohne 'edit'" }
+            @{ Case = 'NotebookEdit ohne edit'; Set = @{ Tools = "tools: ['read', 'Read', 'NotebookEdit']" }; Message = "'NotebookEdit' ohne 'edit'" }
+            @{ Case = 'model fehlt'; Set = @{ Model = '' }; Message = "Pflichtfeld 'model' fehlt" }
+            @{ Case = 'Anzeigename als Modell'; Set = @{ Model = 'model: Claude Sonnet 4.6' }; Message = "Ungueltiges Modell 'Claude Sonnet 4.6'" }
+            @{ Case = 'Modell in Grossschreibung'; Set = @{ Model = 'model: Sonnet' }; Message = "Ungueltiges Modell 'Sonnet'" }
+            @{ Case = 'Modellkennung ohne Version'; Set = @{ Model = 'model: claude-opus-latest' }; Message = "Ungueltiges Modell 'claude-opus-latest'" }
+            @{ Case = 'Modell als Liste'; Set = @{ Model = "model:`n  - local-coder`n  - sonnet" }; Message = "Pflichtfeld 'model' ist leer oder kein Text" }
+            @{ Case = 'unbekannter Skill'; Set = @{ Extra = "skills:`n  - good`n  - missing-skill" }; Message = "Skill 'missing-skill' nicht gefunden" }
+        ) {
+            New-TestAgent -Root $script:Root -Path 'sample.agent.md' @Set
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "::error file=[^\n]*sample\.agent\.md::[^\n]*$([regex]::Escape($Message))"
+        }
+
+        It 'prueft auch Markdown-Dateien in Unterordnern von agents' {
+            New-TestAgent -Root $script:Root -Path 'sample.agent.md'
+            $dir = Join-Path $script:Root 'agents' 'sample' 'evals'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            Set-Content -Path (Join-Path $dir 'README.md') -Value "# kein Agent`n"
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'README\.md::Kein YAML-Kopf'
+        }
+
+        It 'schlaegt fehl, wenn kein Agent gefunden wird' {
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'Keine Agents gefunden'
+        }
+    }
+
+    Context 'Echte Agents' {
+        BeforeAll {
+            Import-Module powershell-yaml
+            $script:AgentsDir = Join-Path $script:RealPlugin 'agents'
+            $script:AgentFiles = @(Get-ChildItem -LiteralPath $script:AgentsDir -Filter '*.agent.md' -File)
+        }
+
+        It 'alle Agents haben einen gueltigen Kopf' {
+            $script:AgentFiles.Count | Should -BeGreaterThan 0
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:RealPlugin
+            $r.Output | Should -Not -Match '::error'
+            $r.Output | Should -Match "(?m)^$($script:AgentFiles.Count) Agent-Koepfe geprueft"
+            $r.ExitCode | Should -Be 0
+        }
+
+        It 'die Claude-Code-Namen entsprechen genau den Copilot-Namen' {
+            $map = @{
+                search = 'Grep', 'Glob'; read = , 'Read'; edit = 'Edit', 'Write'
+                execute = 'Bash', 'PowerShell'; web = 'WebFetch', 'WebSearch'
+                # Nur der Orchestrator: er weist zu und liest dafuer hoechstens nach
+                agent = 'Agent', 'Read', 'Grep', 'Glob'
+            }
+            foreach ($file in $script:AgentFiles) {
+                $tools = @((Get-AgentHead -Path $file.FullName).tools)
+                $copilot = @($tools | Where-Object { $map.Keys -ccontains $_ })
+                $expected = @($copilot | ForEach-Object { $map[$_] } | Sort-Object)
+                $actual = @($tools | Where-Object { $copilot -cnotcontains $_ } | Sort-Object)
+                ($actual -join ',') | Should -BeExactly ($expected -join ',') -Because $file.Name
+            }
+        }
+
+        It 'die Routing-Tabelle des Orchestrators nennt jeden anderen Agent mit beiden Namen' {
+            $body = Get-Content -LiteralPath (Join-Path $script:AgentsDir 'orchestrator.agent.md') -Raw -Encoding utf8
+            $rows = @([regex]::Matches($body, '(?m)^\|.*\| `(?<file>[a-z-]+)` \| `(?<type>kagents:[^`]+)` \|\s*$'))
+            $actual = @($rows | ForEach-Object { "$($_.Groups['file'].Value)=$($_.Groups['type'].Value)" } | Sort-Object)
+            $expected = @($script:AgentFiles | Where-Object Name -NE 'orchestrator.agent.md' | ForEach-Object {
+                    "$($_.Name -replace '\.agent\.md$')=kagents:$((Get-AgentHead -Path $_.FullName).name)"
+                } | Sort-Object)
+            ($actual -join "`n") | Should -BeExactly ($expected -join "`n")
+        }
     }
 }

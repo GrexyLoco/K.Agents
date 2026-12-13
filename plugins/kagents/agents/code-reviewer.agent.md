@@ -8,10 +8,8 @@ skills:
   - csharp-patterns
   - owasp-dotnet
   - powershell-module-design
-tools: ['search', 'read', 'web']
-model:
-  - local-coder
-  - Claude Opus 4.6
+tools: ['search', 'read', 'web', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']
+model: opus
 handoffs:
   - label: Findings beheben (.NET)
     agent: .NET Developer

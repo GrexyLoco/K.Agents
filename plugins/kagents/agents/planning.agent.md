@@ -5,8 +5,8 @@ skills:
   - changelog-automation
   - conventional-commits
   - releaseflow-domain
-tools: ['search', 'read', 'web']
-model: Claude Opus 4.6
+tools: ['search', 'read', 'web', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']
+model: opus
 handoffs:
   - label: App-Architektur klären
     agent: app-architect

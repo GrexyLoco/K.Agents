@@ -4,8 +4,8 @@ description: "Security analysis — dependency scanning, OWASP Top 10, NuGet vul
 skills:
   - security-audit
   - owasp-dotnet
-tools: ['search', 'read', 'execute', 'web']
-model: Claude Sonnet 4.6
+tools: ['search', 'read', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']
+model: sonnet
 handoffs:
   - label: Security-Fix (.NET)
     agent: dotnet-developer

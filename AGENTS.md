@@ -17,7 +17,7 @@ Diese Codebase gehört zu einer Software-Entwicklungsabteilung mit folgenden Sch
 
 Dieses Projekt verfügt über 16 Agents (15 spezialisierte + 1 Orchestrator). Der **Orchestrator** ist der empfohlene Einstiegspunkt — er analysiert die Aufgabe und delegiert automatisch an den passenden Agenten.
 
-Wähle den Orchestrator im **Agent-Picker** (Copilot Chat, Claude Code).
+Wähle den Orchestrator im **Agent-Picker** (Copilot Chat) oder mit `@agent-kagents:Orchestrator` (Claude Code). In Claude Code heißen die Agents `kagents:<Name>` mit dem `name` aus dem Agent-Kopf, z. B. `kagents:.NET Developer`; die Tabellen hier nennen die Dateinamen.
 
 **Beispiele — Orchestrator leitet automatisch weiter:**
 
@@ -34,6 +34,7 @@ Wähle direkt einen spezialisierten Agenten, wenn der Aufgabentyp klar ist:
 | Beliebige Aufgabe (automatisches Routing) | `orchestrator` |
 | Feature planen, Issues erstellen | `planning` |
 | .NET/Blazor/MAUI Architektur entscheiden | `app-architect` |
+| .NET-Technologie auswählen, Refactoring planen | `dotnet-architect` |
 | CI/CD-Pipelines, Release-Strategie entwerfen | `automation-architect` |
 | C#/.NET Code schreiben | `dotnet-developer` |
 | PowerShell Scripts/Module implementieren | `powershell-engineer` |
@@ -45,6 +46,7 @@ Wähle direkt einen spezialisierten Agenten, wenn der Aufgabentyp klar ist:
 | Code Review | `code-reviewer` |
 | Dokumentation erstellen | `documentation` |
 | Git-Historie analysieren, Commits prüfen | `git-forensics` |
+| Commit-Nachricht formulieren | `commit-messenger` |
 
 ## 1.3 Globale Regeln (gelten für ALLE Agents)
 

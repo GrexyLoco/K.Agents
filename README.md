@@ -60,7 +60,7 @@ Optimiert für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und
 | Platform | Aufruf |
 |----------|--------|
 | VS Code Copilot Chat | `@Orchestrator <Aufgabe>` im Chat-Eingabefeld |
-| Claude Code (CLI) | `claude` starten → Shift+Tab → Agent-Picker → `Orchestrator` wählen |
+| Claude Code | `@agent-kagents:Orchestrator <Aufgabe>` im Prompt oder `claude --agent kagents:Orchestrator` im Terminal |
 | Visual Studio 2026 | Copilot Chat öffnen → Agent-Dropdown → `Orchestrator` wählen |
 
 #### Warum Orchestrator?
@@ -72,7 +72,7 @@ K.Agents enthält 15 spezialisierte Agents — für neue User ist es nicht immer
 - Führt niemals Tasks selbst aus — kein Code, keine Datei-Änderungen, keine technischen Erklärungen
 - Beantwortet keine fachlichen oder technischen Fragen direkt
 - Stellt maximal eine Rückfrage bei echter Unklarheit, delegiert danach immer sofort
-- Hat keine Tools — kann ausschließlich über Handoffs an Spezialisten weiterleiten
+- Ändert nichts: hat nur Werkzeuge zum Weitergeben (`agent`/`Agent`) und zum Nachlesen (`Read`, `Grep`, `Glob`). In Copilot leitet er per Handoff weiter, in Claude Code per `Agent`-Werkzeug
 
 #### Aufrufbeispiele
 
@@ -102,6 +102,7 @@ Der Orchestrator ist der empfohlene Einstieg für alle Flows (Feature-Flow, CI/C
 | [Planning Agent](plugins/kagents/agents/planning.agent.md) | Feature-Planung → GitHub Issues/Milestones | Opus |
 | [App Architect](plugins/kagents/agents/app-architect.agent.md) | .NET/Blazor/MAUI Architektur, Modular Monolith | Opus |
 | [Automation Architect](plugins/kagents/agents/automation-architect.agent.md) | CI/CD, Workflows, Release-Strategie | Opus |
+| [.NET Architect](plugins/kagents/agents/dotnet-architect.agent.md) | .NET-Technologieauswahl, Refactoring-Pläne | Opus |
 
 ### 1.4.3 Implementierung
 | Agent | Beschreibung | Model |
@@ -124,6 +125,9 @@ Der Orchestrator ist der empfohlene Einstieg für alle Flows (Feature-Flow, CI/C
 |-------|-------------|-------|
 | [Documentation](plugins/kagents/agents/documentation.agent.md) | README, Changelog, API-Docs | Sonnet |
 | [Git Forensics](plugins/kagents/agents/git-forensics.agent.md) | Blame, Bisect, Conventional Commits | Sonnet |
+| [Commit Messenger](plugins/kagents/agents/commit-messenger.agent.md) | Commit-Nachrichten formulieren und prüfen | Sonnet |
+
+Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude Code gemeinsam: [Tool-Namen und Modelle → INSTALLATION.md](INSTALLATION.md#188-tool-namen-und-modelle)
 
 ## 1.5 Skills
 

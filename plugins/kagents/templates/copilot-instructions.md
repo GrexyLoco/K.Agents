@@ -20,7 +20,7 @@ Dieses Projekt nutzt das **K.Agents Plugin** mit:
 
 ### 1.1.2 Agent-Routing
 
-Der **Orchestrator** ist der empfohlene Einstiegspunkt — er analysiert die Aufgabe und delegiert via Handoff an den passenden Agenten:
+Der **Orchestrator** ist der empfohlene Einstiegspunkt — er analysiert die Aufgabe und delegiert an den passenden Agenten (Copilot: Handoff, Claude Code: `Agent`-Werkzeug mit `kagents:<Name>`, z. B. `kagents:.NET Developer`):
 
 | Aufgaben-Typ | Ziel-Agent |
 |---|---|

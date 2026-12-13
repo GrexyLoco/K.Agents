@@ -4,8 +4,8 @@ description: "EF Core database engineering — DbContext design, entity configur
 skills:
   - efcore-patterns
   - database-performance
-tools: ['search', 'read', 'edit', 'execute', 'web']
-model: Claude Sonnet 4.6
+tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']
+model: sonnet
 handoffs:
   - label: Service-Layer implementieren
     agent: dotnet-developer
