@@ -98,12 +98,12 @@ if ($env:KAGENTS_LINT_FULL -eq '1' -and (Get-Command Invoke-ScriptAnalyzer -Erro
 }
 
 if ($violations.Count -gt 0) {
-    # Blockade notieren: ein Ereignis je verletzter Regel, nur der feste Regelname (kein Inhalt, kein Pfad)
-    foreach ($rule in $ruleHits) { Write-GuardEvent -EventName 'lint_guard_block' -HookData $hookData -PatternName $rule }
     $violationText = ($violations | ForEach-Object { "  - $_" }) -join "`n"
     Write-Output (ConvertTo-Json ([ordered]@{
         decision = 'block'
         reason   = "CrossPlatform Lint Guard — $($violations.Count) Verstoss(e) in '$(Split-Path $filePath -Leaf)':`n$violationText`n`nBreak-Glass: KAGENTS_LINT_BYPASS=1"
     }) -Compress)
+    # Erst die Entscheidung ausgeben, dann die Blockade notieren (ein gesperrtes Log darf sie nicht verzoegern). Ein Ereignis je Regel, nur fester Regelname
+    foreach ($rule in $ruleHits) { Write-GuardEvent -EventName 'lint_guard_block' -HookData $hookData -PatternName $rule }
     exit 0
 }

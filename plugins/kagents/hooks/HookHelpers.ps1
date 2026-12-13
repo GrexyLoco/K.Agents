@@ -225,12 +225,54 @@ function Hide-SecretText {
     param([AllowNull()][AllowEmptyString()][string]$Text)
 
     if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    # Schluesselbloecke komplett: von BEGIN bis zur END-Zeile, ohne END bis zum Textende.
+    # Funktioniert mit echten Zeilenumbruechen und mit JSON-escaptem \n (Punkt trifft alles).
+    $keyBlock = '-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?(?:-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\z)'
+    $Text = [regex]::Replace($Text, $keyBlock, '[REDACTED:Private Key]', [System.Text.RegularExpressions.RegexOptions]::Singleline)
     $map = Get-SecretPatternMap
     $map['Generic Hex Token'] = '[a-fA-F0-9]{40,}'
     foreach ($entry in $map.GetEnumerator()) {
         $Text = [regex]::Replace($Text, $entry.Value, "[REDACTED:$($entry.Key)]")
     }
     $Text
+}
+
+function ConvertTo-RedactedValue {
+    <#
+    .SYNOPSIS
+        Liefert eine Kopie des Werts, in der alle Zeichenketten (auch verschachtelt in
+        Hashtables und Arrays) mit Hide-SecretText geschwaerzt sind. Das Original bleibt unveraendert.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([AllowNull()]$Value, [int]$Depth = 0)
+
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [string]) { return (Hide-SecretText -Text $Value) }
+    if ($Depth -ge 10) { return '[DEPTH]' }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $copy = [ordered]@{}
+        foreach ($key in $Value.Keys) { $copy[$key] = ConvertTo-RedactedValue -Value $Value[$key] -Depth ($Depth + 1) }
+        return $copy
+    }
+    if ($Value -is [System.Collections.IEnumerable]) {
+        return , @(foreach ($item in $Value) { ConvertTo-RedactedValue -Value $item -Depth ($Depth + 1) })
+    }
+    $Value
+}
+
+function Format-LogText {
+    <#
+    .SYNOPSIS
+        Schwaerzt Secrets in einem Text und kuerzt ihn danach auf MaxLength Zeichen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][AllowEmptyString()][string]$Text, [int]$MaxLength = 200)
+
+    $clean = Hide-SecretText -Text $Text
+    if ($null -ne $clean -and $clean.Length -gt $MaxLength) { return $clean.Substring(0, $MaxLength) + '...' }
+    "$clean"
 }
 
 function Format-InputPreview {
@@ -251,13 +293,12 @@ function Format-InputPreview {
     )
 
     $raw = if ($HookData.ContainsKey('tool_input')) {
-        ($HookData['tool_input'] | ConvertTo-Json -Compress -Depth 3)
+        # Werte vor der JSON-Umwandlung schwaerzen (sonst brechen Muster an maskierten Anfuehrungszeichen)
+        $redacted = ConvertTo-RedactedValue -Value $HookData['tool_input']
+        ($redacted | ConvertTo-Json -Compress -Depth 3)
     } else { '' }
 
-    $raw = Hide-SecretText -Text $raw
-    if ($raw.Length -gt $MaxLength) {
-        $raw.Substring(0, $MaxLength) + '...'
-    } else { $raw }
+    Format-LogText -Text $raw -MaxLength $MaxLength
 }
 
 function Write-HookLogEntry {

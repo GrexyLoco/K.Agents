@@ -235,6 +235,7 @@ Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14
 ```powershell
 & (Join-Path $env:CLAUDE_PLUGIN_ROOT 'tools' 'cleanup-logs.ps1') -RetentionDays 14
 ```
+
 ## 1.10 ReleaseFlow-Guardrail
 
 K.Agents schuetzt den [K.Actions.ReleaseFlow](https://github.com/GrexyLoco/K.Actions.ReleaseFlow)-Prozess

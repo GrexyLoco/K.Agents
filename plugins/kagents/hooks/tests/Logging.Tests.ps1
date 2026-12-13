@@ -474,3 +474,97 @@ Write-HookLogEntry -LogFile $File -Entry ([ordered]@{ event = 'konflikt' })
         } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+Describe 'Schwaerzung: Schluesselbloecke, JSON-Escapes und verschachtelte Werte' {
+    BeforeAll {
+        function script:New-Dummy([int]$Len, [string]$Alphabet = 'QRSTUVWXYZ') {
+            -join (1..$Len | ForEach-Object { $Alphabet[(Get-Random -Maximum $Alphabet.Length)] })
+        }
+        function script:Invoke-Hide([string]$Text) {
+            $dir = New-TempDir
+            try {
+                Set-Content (Join-Path $dir 'in.txt') $Text -NoNewline
+                Set-Content (Join-Path $dir 'run.ps1') @'
+param([string]$Helpers, [string]$In)
+. $Helpers
+Hide-SecretText -Text (Get-Content $In -Raw)
+'@
+                (pwsh -NoProfile -NonInteractive -File (Join-Path $dir 'run.ps1') (Join-Path $script:HooksDir 'HookHelpers.ps1') (Join-Path $dir 'in.txt') 2>$null) -join "`n"
+            } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        $script:Begin = '-----BEGIN RSA ' + 'PRIVATE KEY-----'
+        $script:End = '-----END RSA ' + 'PRIVATE KEY-----'
+    }
+    BeforeEach {
+        $script:Root = New-TempDir
+        $script:Data = New-TempDir
+        $script:Env = @{ CLAUDE_PLUGIN_ROOT = $script:Root; CLAUDE_PLUGIN_DATA = $script:Data; CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = 'true' }
+    }
+    AfterEach { Remove-Item $script:Root, $script:Data -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'Hide-SecretText entfernt den Schluesselkoerper (echte Zeilenumbrueche)' {
+        $body = New-Dummy 60
+        $out = Invoke-Hide "vorher`n$($script:Begin)`n$body`n$($script:End)`nnachher"
+        $out | Should -Not -Match $body
+        $out | Should -Match 'vorher'
+        $out | Should -Match 'nachher'
+    }
+    It 'Hide-SecretText entfernt den Schluesselkoerper (JSON-escaped \n)' {
+        $body = New-Dummy 60
+        $out = Invoke-Hide ('vorher\n' + $script:Begin + '\n' + $body + '\n' + $script:End + '\nnachher')
+        $out | Should -Not -Match $body
+        $out | Should -Match 'nachher'
+    }
+    It 'Hide-SecretText entfernt mehrere Schluessel und Koerper ohne END bis zum Textende' {
+        $b1 = New-Dummy 50; $b2 = New-Dummy 50; $b3 = New-Dummy 50
+        $out = Invoke-Hide "$($script:Begin)`n$b1`n$($script:End)`nmitte`n$($script:Begin)`n$b2`n$($script:End)"
+        $out | Should -Not -Match $b1
+        $out | Should -Not -Match $b2
+        $out | Should -Match 'mitte'
+        $out3 = Invoke-Hide "anfang`n$($script:Begin)`n$b3"
+        $out3 | Should -Not -Match $b3
+        $out3 | Should -Match 'anfang'
+    }
+    It 'pre schwaerzt AWS-Schluessel in Anfuehrungszeichen (Befehl)' {
+        $secret = New-Dummy 40
+        $cmd = 'export AWS_KEY="' + $secret + '"'
+        Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = $cmd } } $script:Env | Out-Null
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') -Filter '*.jsonl' | Get-Content -Raw
+        $raw | Should -Not -Match $secret
+        $raw | Should -Match 'REDACTED'
+    }
+    It 'pre schwaerzt verschachtelte Werte (Hashtable in Array in Hashtable)' {
+        $secret = New-Dummy 40
+        $body = New-Dummy 60
+        $nested = @{ edits = @( @{ new_string = 'AWS_KEY="' + $secret + '"' }, @{ new_string = "$($script:Begin)`n$body`n$($script:End)" } ) }
+        Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Edit'; session_id = 's1'; tool_input = $nested } $script:Env | Out-Null
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') -Filter '*.jsonl' | Get-Content -Raw
+        $raw | Should -Not -Match $secret
+        $raw | Should -Not -Match $body
+    }
+    It 'post schwaerzt Fehlertext (Schluesselkoerper, AWS in Anfuehrungszeichen) und kuerzt ihn' {
+        $secret = New-Dummy 40
+        $body = New-Dummy 60
+        $err = "fehler AWS_KEY=`"$secret`" $($script:Begin)`n$body`n$($script:End) " + ('e' * 400)
+        Invoke-HookScript 'post_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = @{ command = 'x' }; tool_response = @{ is_error = $true; error = $err } } $script:Env | Out-Null
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') -Filter '*.jsonl' | Get-Content -Raw
+        $raw | Should -Not -Match $secret
+        $raw | Should -Not -Match $body
+        $entry = (Get-LogLines $script:Data) | Where-Object { $_.event -eq 'post_tool_use_failure' }
+        $entry.error.Length | Should -BeLessOrEqual 203
+    }
+    It 'Format-InputPreview veraendert die Eingabedaten nicht' {
+        $dir = New-TempDir
+        try {
+            Set-Content (Join-Path $dir 'run.ps1') @'
+param([string]$Helpers)
+. $Helpers
+$d = @{ tool_input = @{ command = 'AWS_KEY="' + ('Q' * 40) + '"' } }
+$null = Format-InputPreview -HookData $d
+$d['tool_input']['command']
+'@
+            $out = (pwsh -NoProfile -NonInteractive -File (Join-Path $dir 'run.ps1') (Join-Path $script:HooksDir 'HookHelpers.ps1') 2>$null) -join ''
+            $out | Should -Match ('Q' * 40)
+        } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
