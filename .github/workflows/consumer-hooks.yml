@@ -115,7 +115,8 @@ jobs:
             exit 0
           fi
 
-          git commit -m "chore(plugin): Version auf $NEW_VERSION gesetzt"
+          git commit -m "chore(plugin): version auf $NEW_VERSION gesetzt" \
+            -m "- Manifeste von Plugin und Marketplace auf $NEW_VERSION gesetzt"
           git push origin "$PR_BRANCH"
 
       - name: Summary
@@ -236,7 +237,8 @@ jobs:
             exit 0
           fi
 
-          git commit -m "chore(plugin): Version auf $NEW_VERSION aktualisiert [skip ci]"
+          git commit -m "chore(plugin): version auf $NEW_VERSION aktualisiert [skip ci]" \
+            -m "- Auffangweg nach dem Stable: Manifeste auf $NEW_VERSION gesetzt"
           git push origin master
 
       - name: Summary
