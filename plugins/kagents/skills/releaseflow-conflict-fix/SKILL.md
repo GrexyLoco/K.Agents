@@ -33,7 +33,7 @@ Das Script erstellt einen `fix/conflict-*`-Branch und zeigt die Konflikt-Dateien
 
 Das Script committet und pusht den `fix/`-Branch. Es legt **keinen PR** an und schaltet **kein Auto-Merge** ein. Den PR legt `auto-pr.yml` an.
 
-Sicherheitsprüfungen vor Commit und Push: Das Script verweigert, wenn der aktuelle Branch kein `fix/`-Branch ist oder ungemergte Dateien noch Konfliktmarker enthalten (es nennt dann die Dateien).
+Sicherheitsprüfungen vor Commit und Push: Das Script verweigert (ohne etwas zu ändern), wenn der Branch kein `fix/`-Branch ist, kein Merge läuft und der Branch keine Commits über `origin/release/vX.Y.Z` hat, geänderte Dateien (auch mit `git add` gestagte) Konfliktmarker enthalten oder Binär-/modify-delete-Konflikte ohne Entscheidung offen sind (`git add <datei>` oder `git rm <datei>`). Es staget nur verfolgte Änderungen und Konflikt-Dateien, nie `git add -A`; unversionierte Dateien nennt es in einer Warnung. Nach einem Push-Fehler oder bei `-Complete` gefolgt von `-Complete -CreatePr` überspringt es den schon vorhandenen Commit und pusht nur.
 
 ## 1.3 Wann `-CreatePr`?
 
