@@ -93,6 +93,11 @@ Describe 'destructive-command-guard' {
         It 'laesst git status durch' {
             Invoke-Guard 'git status' 'PowerShell' | Should -BeNullOrEmpty
         }
+        It 'vergleicht den Werkzeugnamen ohne Beachtung der Schreibweise' {
+            (Invoke-Guard 'git reset --hard' 'powershell' | ConvertFrom-Json).decision | Should -Be 'block'
+            (Invoke-Guard 'git reset --hard' 'bash' | ConvertFrom-Json).decision | Should -Be 'block'
+            (Invoke-Guard 'Remove-Item -Recurse -Force C:\' 'POWERSHELL' | ConvertFrom-Json).decision | Should -Be 'block'
+        }
         It 'prueft Remove-Item im Bash-Werkzeug nicht (nur Bash-Muster dort)' {
             Invoke-Guard 'Remove-Item -Recurse -Force C:\' 'Bash' | Should -BeNullOrEmpty
         }

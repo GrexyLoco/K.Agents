@@ -201,7 +201,7 @@ function Test-IsShellTool {
     [OutputType([bool])]
     param([AllowNull()][AllowEmptyString()][string]$ToolName)
 
-    $ToolName -ceq 'Bash' -or $ToolName -ceq 'PowerShell'
+    $ToolName -eq 'Bash' -or $ToolName -eq 'PowerShell'
 }
 
 function Get-ShellToolCommand {
@@ -223,48 +223,207 @@ function Get-ShellToolCommand {
     ''
 }
 
-function Test-PowerShellRootDelete {
+function ConvertTo-PathCandidate {
     <#
     .SYNOPSIS
-        Erkennt rekursives, erzwungenes Loeschen eines Wurzelpfads in PowerShell-Syntax.
-    .DESCRIPTION
-        Eigenstaendig und pro Befehlsabschnitt aufrufbar. Erkennt Remove-Item und die Aliase
-        rm, ri, del, rd, rmdir, erase (auch mit Modulpraefix) ohne Beachtung der Gross-/Kleinschreibung.
-        Verlangt -Recurse und -Force (auch als eindeutige Abkuerzung, in beliebiger Reihenfolge,
-        auch -Recurse:$true) und mindestens ein Wurzelziel: /, Laufwerkswurzel (C:\, C:/, C:), ~,
-        $HOME, $env:USERPROFILE, jeweils auch mit abschliessendem Trenner oder \* bzw. /*.
-        Ziele koennen positional oder per -Path/-LiteralPath, in Anfuehrungszeichen und
-        kommagetrennt angegeben sein. -WhatIf macht den Aufruf harmlos. Unterordner bleiben erlaubt.
-        Innerhalb der Zeichenkette begrenzen ; | & und Zeilenumbruch einen Aufruf.
-        Anfuehrungszeichen und Here-Strings werden nicht ausgewertet (siehe #277).
+        Vereinheitlicht Variablenschreibweisen in einem Pfadtext: ${HOME} und $($HOME) werden zu $HOME.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $t = [regex]::Replace($Text.Trim(), '\$\{([^}]+)\}', '$$$1')
+    [regex]::Replace($t, '\$\(\s*(\$[A-Za-z_][\w:]*)\s*\)', '$1')
+}
+
+function Get-PowerShellPathString {
+    <#
+    .SYNOPSIS
+        Liefert die statisch erkennbaren Pfadtexte eines Ausdrucks (Zeichenketten, Variablen, Listen,
+        @(...), (...), $(...)). Dynamische Ausdruecke liefern nichts.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([AllowNull()][System.Management.Automation.Language.Ast]$Ast, [int]$Depth = 0)
+
+    if ($null -eq $Ast -or $Depth -gt 8) { return @() }
+    $found = [System.Collections.Generic.List[string]]::new()
+    $next = $Depth + 1
+    switch ($Ast) {
+        { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] } { $found.Add((ConvertTo-PathCandidate $_.Value)) }
+        { $_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst] } { $found.Add((ConvertTo-PathCandidate $_.Value)) }
+        { $_ -is [System.Management.Automation.Language.VariableExpressionAst] } {
+            if (-not $_.Splatted) { $found.Add('$' + $_.VariablePath.UserPath) }
+        }
+        { $_ -is [System.Management.Automation.Language.ArrayLiteralAst] } {
+            foreach ($e in $_.Elements) { $found.AddRange([string[]]@(Get-PowerShellPathString -Ast $e -Depth $next)) }
+        }
+        { $_ -is [System.Management.Automation.Language.ArrayExpressionAst] } {
+            foreach ($s in $_.SubExpression.Statements) { $found.AddRange([string[]]@(Get-PowerShellPathString -Ast $s -Depth $next)) }
+        }
+        { $_ -is [System.Management.Automation.Language.SubExpressionAst] } {
+            foreach ($s in $_.SubExpression.Statements) { $found.AddRange([string[]]@(Get-PowerShellPathString -Ast $s -Depth $next)) }
+        }
+        { $_ -is [System.Management.Automation.Language.ParenExpressionAst] } {
+            $found.AddRange([string[]]@(Get-PowerShellPathString -Ast $_.Pipeline -Depth $next))
+        }
+        { $_ -is [System.Management.Automation.Language.PipelineAst] } {
+            if ($_.PipelineElements.Count -eq 1) { $found.AddRange([string[]]@(Get-PowerShellPathString -Ast $_.PipelineElements[0] -Depth $next)) }
+        }
+        { $_ -is [System.Management.Automation.Language.CommandExpressionAst] } {
+            $found.AddRange([string[]]@(Get-PowerShellPathString -Ast $_.Expression -Depth $next))
+        }
+    }
+    $found.ToArray()
+}
+
+function Test-RootPathText {
+    <#
+    .SYNOPSIS
+        Prueft, ob ein Pfadtext eine Wurzel ist: /, Laufwerk (C:, C:\, C:/), ~, $HOME, $env:USERPROFILE,
+        $env:HOME, $env:SystemDrive, $env:HOMEDRIVE, auch mit Trennern, '.', '*' oder '*.*' am Ende.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    # Jedes Zeichen hat genau eine Alternative: kein exponentielles Backtracking.
+    $Path.Trim() -match '^(?:[\\/]|[A-Za-z]:|~|\$home|\$env:home|\$env:userprofile|\$env:systemdrive|\$env:homedrive)(?:[\\/]|\.(?=[\\/]|$))*(?:\*(?:\.\*)?)?$'
+}
+
+function Get-PowerShellCommandTarget {
+    <#
+    .SYNOPSIS
+        Wertet die Elemente eines Befehls (AST) aus: Schalter -Recurse/-Force/-WhatIf (auch Abkuerzungen)
+        und die Pfadziele (positional, -Path, -LiteralPath, -PSPath).
     .OUTPUTS
-        System.Boolean — $true, wenn der Befehl blockiert werden soll.
+        PSCustomObject mit Recurse, Force, WhatIf, Targets, Filtered.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][System.Management.Automation.Language.CommandAst]$Command)
+
+    $valueParams = @('path', 'literalpath', 'filter', 'include', 'exclude', 'credential', 'stream', 'depth', 'attributes')
+    $recurse = $false; $force = $false; $whatIf = $false; $filtered = $false
+    $targets = [System.Collections.Generic.List[string]]::new()
+    $elements = $Command.CommandElements
+    for ($j = 1; $j -lt $elements.Count; $j++) {
+        $el = $elements[$j]
+        if ($el -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+            $targets.AddRange([string[]]@(Get-PowerShellPathString -Ast $el))
+            continue
+        }
+        $name = $el.ParameterName.ToLowerInvariant()
+        $arg = $el.Argument
+        $argText = if ($arg) { $arg.Extent.Text.Trim() } else { '' }
+        if ('recurse'.StartsWith($name)) { $recurse = -not ($arg -and $argText -match '^(?i:\$false|0)$') }
+        elseif ($name.Length -ge 2 -and 'force'.StartsWith($name)) { $force = -not ($arg -and $argText -match '^(?i:\$false|0)$') }
+        elseif ('whatif'.StartsWith($name)) { $whatIf = (-not $arg) -or $argText -match '^(?i:\$true|1)$' }
+        elseif ($name -eq 'lp' -or $name -eq 'pspath' -or 'path'.StartsWith($name) -or 'literalpath'.StartsWith($name)) {
+            if ($arg) { $targets.AddRange([string[]]@(Get-PowerShellPathString -Ast $arg)) }
+            elseif ($j + 1 -lt $elements.Count -and $elements[$j + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+                $j++
+                $targets.AddRange([string[]]@(Get-PowerShellPathString -Ast $elements[$j]))
+            }
+        } else {
+            $isValue = $false
+            foreach ($vp in $valueParams) { if ($vp.StartsWith($name)) { $isValue = $true } }
+            if (($name.Length -ge 2 -and 'filter'.StartsWith($name)) -or 'include'.StartsWith($name) -or 'exclude'.StartsWith($name)) { $filtered = $true }
+            if ($isValue -and -not $arg -and $j + 1 -lt $elements.Count -and $elements[$j + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]) { $j++ }
+        }
+    }
+    [pscustomobject]@{ Recurse = $recurse; Force = $force; WhatIf = $whatIf; Targets = $targets.ToArray(); Filtered = $filtered }
+}
+
+function Get-NestedPowerShellText {
+    <#
+    .SYNOPSIS
+        Liefert den Skripttext, den pwsh/powershell -Command/-EncodedCommand oder Invoke-Expression/iex
+        mit einer konstanten Zeichenkette ausfuehrt, sonst $null.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][System.Management.Automation.Language.CommandAst]$Command, [Parameter(Mandatory)][bool]$IsInterpreter)
+
+    $elements = $Command.CommandElements
+    $constType = [System.Management.Automation.Language.StringConstantExpressionAst]
+    $expType = [System.Management.Automation.Language.ExpandableStringExpressionAst]
+    $textOf = {
+        param($e)
+        if ($e -is $constType -or $e -is $expType) { $e.Value } else { $e.Extent.Text }
+    }
+    if (-not $IsInterpreter) {
+        # Invoke-Expression / iex: erstes positionales Element oder -Command
+        for ($j = 1; $j -lt $elements.Count; $j++) {
+            $el = $elements[$j]
+            if ($el -is [System.Management.Automation.Language.CommandParameterAst]) {
+                if ('command'.StartsWith($el.ParameterName.ToLowerInvariant()) -and $el.Argument) { return (& $textOf $el.Argument) }
+                continue
+            }
+            if ($el -is $constType -or $el -is $expType) { return $el.Value }
+            return $null
+        }
+        return $null
+    }
+    for ($j = 1; $j -lt $elements.Count; $j++) {
+        $el = $elements[$j]
+        if ($el -isnot [System.Management.Automation.Language.CommandParameterAst]) { continue }
+        $name = $el.ParameterName.ToLowerInvariant()
+        if ('file'.StartsWith($name)) { return $null }
+        $isCommand = $name -eq 'c' -or ($name.Length -ge 3 -and 'command'.StartsWith($name))
+        if ($isCommand) {
+            $parts = [System.Collections.Generic.List[string]]::new()
+            if ($el.Argument) { $parts.Add((& $textOf $el.Argument)) }
+            for ($k = $j + 1; $k -lt $elements.Count; $k++) { $parts.Add((& $textOf $elements[$k])) }
+            if ($parts.Count -eq 0) { return $null }
+            return ($parts -join ' ')
+        }
+        if ('encodedcommand'.StartsWith($name)) {
+            $b64 = if ($el.Argument) { & $textOf $el.Argument } elseif ($j + 1 -lt $elements.Count) { & $textOf $elements[$j + 1] } else { '' }
+            try { return [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($b64)) } catch { return $null }
+        }
+    }
+    # Ohne Schalter: erstes positionales Element ist der Befehlstext
+    for ($j = 1; $j -lt $elements.Count; $j++) {
+        if ($elements[$j] -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+            $parts = [System.Collections.Generic.List[string]]::new()
+            for ($k = $j; $k -lt $elements.Count; $k++) { $parts.Add((& $textOf $elements[$k])) }
+            return ($parts -join ' ')
+        }
+    }
+    $null
+}
+
+function Test-PowerShellRootDeleteText {
+    <#
+    .SYNOPSIS
+        Rueckfall fuer nicht parsebare Befehle: textbasierte Pruefung (frueherer Stand), linear im Aufwand.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([AllowNull()][AllowEmptyString()][string]$Command)
 
     if ([string]::IsNullOrWhiteSpace($Command)) { return $false }
-
     $cmdletPattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:remove-item|rm|ri|del|rd|rmdir|erase))$'
-    $rootPattern = '^(?i:(?:[\\/]|[A-Za-z]:|~|\$home|\$\{home\}|\$env:home|\$\{env:home\}|\$env:userprofile|\$\{env:userprofile\}))[\\/]*\*?$'
-    # Parameter mit Wert (verbrauchen das naechste Token): Path, LiteralPath, Filter, Include, Exclude, Credential, Stream
     $valueParams = @('path', 'literalpath', 'filter', 'include', 'exclude', 'credential', 'stream')
 
     foreach ($call in ($Command -split '[;|&\r\n]+')) {
         $tokens = @($call -split '\s+' | Where-Object { $_ })
-        for ($i = 0; $i -lt $tokens.Count; $i++) {
-            if ($tokens[$i].Trim('''"') -notmatch $cmdletPattern) { continue }
+        $i = 0
+        while ($i -lt $tokens.Count) {
+            if ($tokens[$i].Trim('''"') -notmatch $cmdletPattern) { $i++; continue }
 
             $recurse = $false; $force = $false; $whatIf = $false
             $targets = [System.Collections.Generic.List[string]]::new()
-            for ($j = $i + 1; $j -lt $tokens.Count; $j++) {
+            $j = $i + 1
+            for (; $j -lt $tokens.Count; $j++) {
                 $tok = $tokens[$j]
                 if ($tok -match '^-(?<name>[A-Za-z]+)(?::(?<val>.*))?$') {
                     $name = $Matches['name'].ToLowerInvariant()
                     $hasVal = $null -ne $Matches['val'] -and $Matches['val'] -ne ''
                     $val = if ($hasVal) { $Matches['val'] } else { '' }
-                    # Schalter ist an, ausser der Wert ist ausdruecklich $false/0/false
                     $on = -not ($hasVal -and $val -match '^(?i:\$false|false|0)$')
                     if ('recurse'.StartsWith($name)) { $recurse = $on }
                     elseif ($name.Length -ge 2 -and 'force'.StartsWith($name)) { $force = $on }
@@ -281,17 +440,115 @@ function Test-PowerShellRootDelete {
                     $targets.Add($tok)
                 }
             }
+            # Alle restlichen Tokens des Abschnitts sind verbraucht: jedes Token wird nur einmal gelesen.
+            $i = $j
 
             if (-not $recurse -or -not $force -or $whatIf) { continue }
             foreach ($target in $targets) {
                 foreach ($part in ($target -split ',')) {
-                    $clean = $part.Trim().Trim('''"').Trim()
-                    if ($clean -and $clean -match $rootPattern) { return $true }
+                    if (Test-RootPathText -Path (ConvertTo-PathCandidate $part.Trim().Trim('''"'))) { return $true }
                 }
             }
         }
     }
     $false
+}
+
+function Test-PowerShellRootDeleteAst {
+    <#
+    .SYNOPSIS
+        Kern von Test-PowerShellRootDelete: parst den Text (ohne ihn auszufuehren) und wertet alle
+        Befehle im AST aus, einschliesslich konstanter Skripttexte von pwsh -Command und Invoke-Expression.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Command, [int]$Depth = 0)
+
+    $tokens = $null; $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)
+    $deletePattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:remove-item|rm|ri|del|rd|rmdir|erase))$'
+    $listPattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:get-childitem|gci|ls|dir|get-item|gi))$'
+    $interpreterPattern = '(?i)(?:^|[\\/])(?:pwsh|powershell)(?:\.exe)?$'
+    $iexPattern = '^(?i:invoke-expression|iex)$'
+
+    $commands = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true)
+    foreach ($cmd in $commands) {
+        $name = $cmd.GetCommandName()
+        if (-not $name) { continue }
+
+        if ($name -match $deletePattern) {
+            $info = Get-PowerShellCommandTarget -Command $cmd
+            if (-not $info.Recurse -or -not $info.Force -or $info.WhatIf) { continue }
+            foreach ($t in $info.Targets) { if (Test-RootPathText -Path $t) { return $true } }
+            if ($info.Targets.Count -gt 0) { continue }
+
+            # Keine eigenen Ziele: direkt vorgeschaltete Stufe liefert die Ziele (ungefilterter Wurzelinhalt).
+            $pipeline = $cmd.Parent -as [System.Management.Automation.Language.PipelineAst]
+            if (-not $pipeline) { continue }
+            $index = -1
+            for ($p = 0; $p -lt $pipeline.PipelineElements.Count; $p++) {
+                if ([object]::ReferenceEquals($pipeline.PipelineElements[$p], $cmd)) { $index = $p; break }
+            }
+            if ($index -lt 1) { continue }
+            $prev = $pipeline.PipelineElements[$index - 1]
+            if ($prev -is [System.Management.Automation.Language.CommandExpressionAst]) {
+                foreach ($t in @(Get-PowerShellPathString -Ast $prev.Expression)) { if (Test-RootPathText -Path $t) { return $true } }
+            } elseif ($prev -is [System.Management.Automation.Language.CommandAst] -and "$($prev.GetCommandName())" -match $listPattern) {
+                $up = Get-PowerShellCommandTarget -Command $prev
+                if (-not $up.Filtered) {
+                    foreach ($t in $up.Targets) { if (Test-RootPathText -Path $t) { return $true } }
+                }
+            }
+            continue
+        }
+
+        if ($Depth -ge 3) { continue }
+        $isInterpreter = $name -match $interpreterPattern
+        if ($isInterpreter -or $name -match $iexPattern) {
+            $nested = Get-NestedPowerShellText -Command $cmd -IsInterpreter $isInterpreter
+            if ($nested -and (Test-PowerShellRootDeleteAst -Command $nested -Depth ($Depth + 1))) { return $true }
+        }
+    }
+
+    # Nicht parsebarer Text (z. B. Bash-Syntax im PowerShell-Werkzeug): nur dann zusaetzlich die Textpruefung.
+    if ($parseErrors -and $parseErrors.Count -gt 0) { return (Test-PowerShellRootDeleteText -Command $Command) }
+    $false
+}
+
+function Test-PowerShellRootDelete {
+    <#
+    .SYNOPSIS
+        Erkennt rekursives, erzwungenes Loeschen eines Wurzelpfads in PowerShell-Syntax.
+    .DESCRIPTION
+        Eigenstaendig und pro Befehlsabschnitt aufrufbar. Der Text wird mit dem PowerShell-Parser
+        ([System.Management.Automation.Language.Parser]::ParseInput) in einen AST zerlegt. ParseInput
+        fuehrt nichts aus. Kommentare, Zeilenfortsetzung mit Backtick, Klammern, Bloecke und Zuweisungen
+        loest der Parser auf.
+
+        Erkannt werden Remove-Item und die Aliase rm, ri, del, rd, rmdir, erase (auch mit Modulpraefix,
+        ohne Beachtung der Schreibweise) mit -Recurse und -Force (auch als eindeutige Abkuerzung, in
+        beliebiger Reihenfolge, auch -Recurse:$true) und mindestens einem Wurzelziel: /, Laufwerkswurzel
+        (C:, C:\, C:/), ~, $HOME, $env:USERPROFILE, $env:SystemDrive, $env:HOMEDRIVE, jeweils auch mit
+        Trenner, '.', '*' oder '*.*' am Ende. Ziele koennen positional oder per -Path/-LiteralPath,
+        in Anfuehrungszeichen, als Liste oder @(...) angegeben sein. -WhatIf (echter Parameter, nicht
+        -WhatIf:$false) macht den Aufruf harmlos. Unterordner bleiben erlaubt.
+
+        Ohne eigenes Ziel zaehlt die direkt vorgeschaltete Stufe: eine Wurzel-Zeichenkette oder
+        Get-ChildItem/Get-Item auf eine Wurzel ohne -Filter/-Include/-Exclude. Zwischen- oder
+        Filterstufen (Where-Object usw.) lassen den Aufruf zu.
+
+        Auch konstante Skripttexte von pwsh/powershell -Command/-EncodedCommand und Invoke-Expression/iex
+        werden ausgewertet (Tiefe 3). Laesst sich der Text nicht parsen, wird der teilweise AST genutzt
+        und zusaetzlich eine Textpruefung als Rueckfall.
+    .OUTPUTS
+        System.Boolean — $true, wenn der Befehl blockiert werden soll.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$Command)
+
+    if ([string]::IsNullOrWhiteSpace($Command)) { return $false }
+    Test-PowerShellRootDeleteAst -Command $Command
 }
 
 function Get-SecretPatternMap {

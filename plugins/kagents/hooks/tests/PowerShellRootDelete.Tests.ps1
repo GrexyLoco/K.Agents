@@ -15,6 +15,7 @@ BeforeDiscovery {
         if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('##')) { continue }
         if ($line -eq '[block]') { $section = 'block'; continue }
         if ($line -eq '[allow]') { $section = 'allow'; continue }
+        $line = $line.Replace('<NL>', "`n")
         if ($section -eq 'block') { $block.Add(@{ Cmd = $line; Idx = $block.Count }) }
         elseif ($section -eq 'allow') { $allow.Add(@{ Cmd = $line; Idx = $allow.Count }) }
     }
@@ -50,6 +51,7 @@ ConvertTo-Json -InputObject @($cmds | ForEach-Object { [bool](Test-PowerShellRoo
         if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('##')) { continue }
         if ($line -eq '[block]') { $sec = 'block'; continue }
         if ($line -eq '[allow]') { $sec = 'allow'; continue }
+        $line = $line.Replace('<NL>', "`n")
         if ($sec -eq 'block') { $script:BlockLines.Add($line) } elseif ($sec -eq 'allow') { $script:AllowLines.Add($line) }
     }
     $script:Blocked = Get-RootDeleteResult $script:BlockLines.ToArray()
@@ -70,5 +72,25 @@ Describe 'Test-PowerShellRootDelete' {
     }
     It 'laesst durch: <Cmd>' -ForEach $script:AllowCases {
         $script:Allowed[$Idx] | Should -BeFalse
+    }
+    Context 'Laufzeit' {
+        It 'wertet 3000 rm-Tokens in einer Zeile ohne quadratischen Aufwand aus' {
+            $line = ('rm ' * 3000) + 'C:\Temp\x'
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $res = Get-RootDeleteResult @($line)
+            $sw.Stop()
+            $res[0] | Should -BeFalse
+            $sw.Elapsed.TotalSeconds | Should -BeLessThan 20
+            Write-Information "3000 rm-Tokens: $($sw.ElapsedMilliseconds) ms (inkl. pwsh-Start)" -InformationAction Continue
+        }
+        It 'wertet 3000 getrennte rm-Aufrufe ohne quadratischen Aufwand aus' {
+            $line = ('rm -Recurse -Force C:\Temp\x; ' * 3000)
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $res = Get-RootDeleteResult @($line)
+            $sw.Stop()
+            $res[0] | Should -BeFalse
+            $sw.Elapsed.TotalSeconds | Should -BeLessThan 20
+            Write-Information "3000 rm-Aufrufe: $($sw.ElapsedMilliseconds) ms (inkl. pwsh-Start)" -InformationAction Continue
+        }
     }
 }

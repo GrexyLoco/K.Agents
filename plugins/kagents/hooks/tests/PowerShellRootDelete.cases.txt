@@ -1,6 +1,41 @@
 ## Testfaelle fuer Test-PowerShellRootDelete (nur Zeichenketten, nie ausgefuehrt).
-## Abschnitte: [block] = muss erkannt werden, [allow] = darf nicht erkannt werden.
-## Eine Zeile je Befehl, Leerzeilen und Zeilen mit ## werden ignoriert.
+## Abschnitte: [block] = muss erkannt werden, Remove-Item `<NL>  -Recurse `<NL>  -Force `<NL>  C:\
+Remove-Item -Recurse `<NL>  -Force `<NL>  -Path `<NL>  C:\
+(Remove-Item -Recurse -Force C:\)
+$(Remove-Item -Recurse -Force C:\)
+if ($true) {Remove-Item -Recurse -Force C:\}
+if ($true) {Remove-Item -Recurse -Force C:\;}
+Remove-Item -Recurse -Force -Path @('C:\')
+Remove-Item -Recurse -Force @('C:\Temp\x','C:\')
+Get-ChildItem C:\ | Remove-Item -Recurse -Force
+Get-ChildItem $HOME | Remove-Item -Recurse -Force
+Get-ChildItem C:\ -Recurse | Remove-Item -Recurse -Force
+'C:\' | Remove-Item -Recurse -Force
+Remove-Item -Recurse -Force C:\.
+Remove-Item -Recurse -Force C:\*.*
+Remove-Item -Recurse -Force $env:SystemDrive\
+Remove-Item -Recurse -Force $env:HOMEDRIVE\
+Remove-Item -Recurse -Force "$($env:USERPROFILE)"
+Remove-Item -Recurse -Force "${HOME}"
+Remove-Item -Recurse -Force ${HOME}
+Remove-Item -Recurse -Force ${env:USERPROFILE}
+$x = Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:\ 2>&1
+Remove-Item -Recurse -Force C:\ > $null
+Remove-Item -Recurse -Force C:\ # -WhatIf
+Remove-Item -Recurse -Force C:\ # nur Kommentar<NL>Get-Date
+Write-Output hi # Notiz<NL>Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:\<NL>Get-Date
+pwsh -NoProfile -Command "Remove-Item -Recurse -Force C:\"
+powershell -c 'Remove-Item -Recurse -Force C:\'
+pwsh -Command Remove-Item -Recurse -Force C:\
+pwsh -Command "pwsh -Command 'Remove-Item -Recurse -Force C:\'"
+Invoke-Expression 'Remove-Item -Recurse -Force C:\'
+iex "Remove-Item -Recurse -Force C:\"
+Remove-Item -Recurse -Force C:\ )
+Remove-Item -Recurse -Force C:\ <NL>} fi
+[allow] = darf nicht erkannt werden.
+## Eine Zeile je Befehl (<NL> steht fuer einen Zeilenumbruch), Leerzeilen und Zeilen mit ## werden ignoriert.
 [block]
 Remove-Item -Recurse -Force C:\
 Remove-Item -Recurse -Force C:/
@@ -42,6 +77,41 @@ Microsoft.PowerShell.Management\Remove-Item -Recurse -Force C:\
 Write-Output hi; Remove-Item -Recurse -Force C:\
 Remove-Item -Recurse -Force C:\ -WhatIf:$false
 Get-ChildItem C:\Temp | Remove-Item -Recurse -Force C:\
+Remove-Item `<NL>  -Recurse `<NL>  -Force `<NL>  C:\
+Remove-Item -Recurse `<NL>  -Force `<NL>  -Path `<NL>  C:\
+(Remove-Item -Recurse -Force C:\)
+$(Remove-Item -Recurse -Force C:\)
+if ($true) {Remove-Item -Recurse -Force C:\}
+if ($true) {Remove-Item -Recurse -Force C:\;}
+Remove-Item -Recurse -Force -Path @('C:\')
+Remove-Item -Recurse -Force @('C:\Temp\x','C:\')
+Get-ChildItem C:\ | Remove-Item -Recurse -Force
+Get-ChildItem $HOME | Remove-Item -Recurse -Force
+Get-ChildItem C:\ -Recurse | Remove-Item -Recurse -Force
+'C:\' | Remove-Item -Recurse -Force
+Remove-Item -Recurse -Force C:\.
+Remove-Item -Recurse -Force C:\*.*
+Remove-Item -Recurse -Force $env:SystemDrive\
+Remove-Item -Recurse -Force $env:HOMEDRIVE\
+Remove-Item -Recurse -Force "$($env:USERPROFILE)"
+Remove-Item -Recurse -Force "${HOME}"
+Remove-Item -Recurse -Force ${HOME}
+Remove-Item -Recurse -Force ${env:USERPROFILE}
+$x = Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:\ 2>&1
+Remove-Item -Recurse -Force C:\ > $null
+Remove-Item -Recurse -Force C:\ # -WhatIf
+Remove-Item -Recurse -Force C:\ # nur Kommentar<NL>Get-Date
+Write-Output hi # Notiz<NL>Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:\<NL>Get-Date
+pwsh -NoProfile -Command "Remove-Item -Recurse -Force C:\"
+powershell -c 'Remove-Item -Recurse -Force C:\'
+pwsh -Command Remove-Item -Recurse -Force C:\
+pwsh -Command "pwsh -Command 'Remove-Item -Recurse -Force C:\'"
+Invoke-Expression 'Remove-Item -Recurse -Force C:\'
+iex "Remove-Item -Recurse -Force C:\"
+Remove-Item -Recurse -Force C:\ )
+Remove-Item -Recurse -Force C:\ <NL>} fi
 [allow]
 Remove-Item -Recurse -Force C:\Temp\x
 Remove-Item -Recurse -Force C:/Temp/x
@@ -65,3 +135,19 @@ Get-ChildItem C:\ -Recurse -Force
 Copy-Item -Recurse -Force C:\ D:\x
 Remove-Item -Recurse -Force C:\Temp\x; Get-ChildItem C:\
 git status
+Remove-Item -Recurse -Force "C:\a / b"
+Remove-Item -Recurse -Force "C:\Temp\a, b"
+Get-ChildItem C:\Temp | Remove-Item -Recurse -Force
+Get-ChildItem C:\ -Filter *.tmp | Remove-Item -Recurse -Force
+Get-ChildItem C:\ -Include *.tmp | Remove-Item -Recurse -Force
+Get-ChildItem C:\ | Where-Object { $_.Name -like 'x*' } | Remove-Item -Recurse -Force
+Get-ChildItem C:\ | Select-Object -First 1 | Remove-Item -Recurse -Force
+Remove-Item -Recurse -Force C:\Temp\x # C:\
+# Remove-Item -Recurse -Force C:\
+Write-Output 'Remove-Item -Recurse -Force C:\'
+Write-Output "pwsh -Command Remove-Item -Recurse -Force C:\"
+Remove-Item -Recurse -Force C:\ -WhatIf # Kommentar
+Remove-Item -Recurse -Force C:\ -WhatIf <NL>Get-Date
+pwsh -Command "Remove-Item -Recurse -Force C:\Temp\x"
+Invoke-Expression "Get-Date"
+Write-Output "$HOME"

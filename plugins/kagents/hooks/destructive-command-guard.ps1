@@ -64,7 +64,7 @@ if ($env:KAGENTS_DESTRUCTIVE_BYPASS -eq '1') {
 
 # --- PowerShell-Muster: Remove-Item -Recurse -Force auf Wurzelpfade (nur im PowerShell-Werkzeug) ---
 # Vor der Allowlist, damit ein erlaubter Teil (z. B. node_modules) einen Wurzel-Aufruf nicht verdeckt.
-if ($hookData['tool_name'] -ceq 'PowerShell' -and (Test-PowerShellRootDelete -Command $command)) {
+if ($hookData['tool_name'] -eq 'PowerShell' -and (Test-PowerShellRootDelete -Command $command)) {
     $patternName = 'Remove-Item -Recurse -Force (Wurzelpfad)'
     Write-GuardEvent -EventName 'destructive_guard_block' -HookData $hookData -PatternName $patternName
     Write-Output (ConvertTo-Json ([ordered]@{
