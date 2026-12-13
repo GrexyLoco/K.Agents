@@ -17,8 +17,9 @@ $ErrorActionPreference = 'Stop'
       Pattern                 Regex
       ----------------------- ----------------------------------------------------------
       GitHub Token            gh[pour]_[A-Za-z0-9]{36} (altes Format), ghs_[A-Za-z0-9_.-]{36,} (App-Token, auch
-                              das neue Format mit rund 520 Zeichen; keine Obergrenze). Linke Wortgrenze:
-                              myghs_... und ghp_example treffen nicht. Die Schwaerzung entfernt das ganze Token.
+                              das neue Format mit rund 520 Zeichen; keine Obergrenze). Bei ghs_ muss in den ersten
+                              36 Zeichen eine Ziffer oder ein Grossbuchstabe stehen: ghs_snake_case_name trifft nicht.
+                              Keine Wortgrenze davor. Die Schwaerzung entfernt das ganze Token.
       GitHub Fine-grained PAT github_pat_[A-Za-z0-9_]{82}
       AWS Access Key          AKIA[A-Z0-9]{16}
       AWS Secret Key          aws.{0,20}['"][0-9a-zA-Z/+]{40}['"]

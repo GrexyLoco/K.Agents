@@ -37,7 +37,8 @@ BeforeAll {
         $Text = [regex]::Replace($Text, '<H(\d+)>', { param($m) New-Hex ([int]$m.Groups[1].Value) })
         $Text.Replace('<B40>', 'Qz/+' * 10).Replace('<GHP>', 'ghp_' + ('A' * 36)).Replace('<NL>', "`n").
             Replace('<GHO>', 'gho_' + ('A' * 36)).Replace('<GHU>', 'ghu_' + ('A' * 36)).Replace('<GHR>', 'ghr_' + ('A' * 36)).
-            Replace('<GHS>', 'ghs_' + ('A' * 36)).Replace('<GHSL>', 'ghs_' + ('Ab_-.9' * 87)).Replace('<GHSX>', 'ghs_' + ('x' * 8))
+            Replace('<GHS>', 'ghs_' + ('A' * 36)).Replace('<GHSL>', 'ghs_' + ('Ab_-.9' * 87)).Replace('<GHSX>', 'ghs_' + ('x' * 8)).
+            Replace('<GHSN>', 'ghs_' + 'installation_access_token_validator_service_name')
     }
 
     # Pattern per Laufzeit-Verkettung — nie als Literal im Quellcode
@@ -208,7 +209,24 @@ Describe 'Find-SecretPattern' {
             $clean | Should -Be 'a [REDACTED:GitHub Token] b'
         }
     }
+    It 'blockiert GitHub-Token ohne linke Wortgrenze (<Tool>): <Pre><Tok>' -TestCases @(
+        foreach ($tool in 'Write', 'Bash') {
+            foreach ($tok in '<GHP>', '<GHO>', '<GHS>', '<GHSL>') {
+                foreach ($pre in 'a%3D', 'a%20', 'Bearer%20', 'a\n', 'token_', 'x', '1', 'my') {
+                    @{ Tool = $tool; Tok = $tok; Pre = $pre }
+                }
+            }
+        }
+    ) {
+        Find-SecretPattern -ToolName $Tool -ToolInput @{ content = $Pre + (Expand-Case $Tok); command = $Pre + (Expand-Case $Tok) } | Should -Be 'GitHub Token'
+        Find-SecretPattern -ToolName $Tool -ToolInput @{ content = "{`"a`":`"$Pre$(Expand-Case $Tok)`"}" } | Should -Be 'GitHub Token'
+    }
+    It 'laesst lange snake_case-Namen mit ghs_ durch' {
+        Find-SecretPattern -ToolName 'Write' -ToolInput @{ content = Expand-Case 'x <GHSN> y' } | Should -BeNullOrEmpty
+        Find-SecretPattern -ToolName 'Write' -ToolInput @{ content = 'my' + (Expand-Case '<GHSN>') } | Should -BeNullOrEmpty
+    }
     It 'bleibt linear: <Name>' -TestCases @(
+        @{ Name = 'ghs_ ohne Ziffer und Grossbuchstaben'; Unit = 'ghs_' + ('a' * 40) + '-'; Small = 500000; Tool = 'Write' }
         @{ Name = 'wiederholtes ghs_'; Unit = 'ghs_-'; Small = 500000; Tool = 'Write' }
         @{ Name = 'ghs_ mit Punkt und Strich'; Unit = 'ghs_.a-'; Small = 500000; Tool = 'Write' }
         @{ Name = 'ghp_ mit Rest'; Unit = 'ghp_' + ('b' * 35) + ' '; Small = 500000; Tool = 'Write' }
