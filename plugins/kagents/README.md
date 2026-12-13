@@ -201,7 +201,7 @@ Immer notiert (ohne Befehlstext, Dateipfad oder Inhalt; nur `timestamp`, `sessio
 | `releaseflow_guardrail_block` / `releaseflow_guardrail_bypass` | releaseflow-guardrail blockiert (Check-Name) / Bypass genutzt |
 | `lint_guard_block` / `lint_guard_bypass` | crossplatform-lint-guard blockiert (Regelname) / Bypass genutzt |
 
-Nur mit `tool_logging` = `true` (enthält Auszüge der Eingaben, gekürzt auf 200 Zeichen, bekannte Secret-Muster geschwärzt; Commit-Nummern bleiben lesbar, solange kein Schlüsselwort wie `token=` direkt davor steht):
+Nur mit `tool_logging` = `true` (enthält Auszüge der Eingaben, gekürzt auf 200 Zeichen, bekannte Secret-Muster geschwärzt; Commit-Nummern bleiben lesbar, wo der secret-scanner sie erlaubt):
 
 | Event | Trigger |
 |-------|---------|

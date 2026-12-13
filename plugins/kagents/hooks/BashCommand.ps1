@@ -6,7 +6,8 @@ Set-StrictMode -Version Latest
     Zerlegt Bash-Befehle und sucht darin destruktive Kommandos (#277).
 
 .DESCRIPTION
-    Wird nur vom destructive-command-guard geladen (nach HookHelpers.ps1). Fuehrt nie etwas aus.
+    Wird vom destructive-command-guard geladen (nach HookHelpers.ps1) und von Get-HexSecretRange, wenn ein Befehl eine
+    Folge von 40 oder 64 Hexzeichen enthaelt (#278). Fuehrt nie etwas aus.
 
     Vertrag des Zerlegers (Split-BashCommand):
     - Er liefert Segmente (einfache Befehle) mit Woertern ohne Anfuehrungszeichen, Heredocs und Kommentaren,
@@ -782,6 +783,109 @@ function Hide-TextRange {
         for (; $position -lt $range[0]; $position++) { if ($Chars[$position] -ne "`n") { $Chars[$position] = $Fill } }
         $position = $range[1]
     }
+}
+
+# --- Commit-Nummern (#278) ---------------------------------------------------------
+
+function Test-RevisionCommand {
+    <#
+    .SYNOPSIS
+        Prueft, ob eine lange Hexfolge in diesem Befehl eine Commit-Nummer ist: git und gh, ausser den Unterbefehlen,
+        die Geheimnisse oder freie Werte entgegennehmen (git config, git credential, gh secret, gh auth ...).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowEmptyString()][string]$Name, [AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments)
+
+    $tool = ($Name -split '[\\/]')[-1] -replace '\.exe$', ''
+    if ($tool -notin 'git', 'gh') { return $false }
+    $withValue = if ($tool -eq 'git') { '-C', '-c', '--git-dir', '--work-tree', '--namespace' } else { '-R', '--repo' }
+    $denied = if ($tool -eq 'git') { 'config', 'credential' } else { 'secret', 'variable', 'auth', 'ssh-key', 'gpg-key', 'codespace', 'cs' }
+    for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        if ($Arguments[$i] -cin $withValue) { $i++; continue }
+        if ($Arguments[$i].StartsWith('-')) { continue }
+        if ($Arguments[$i] -in $denied -or $Arguments[$i] -notmatch '^[\w-]+$') { return $false }
+        # gh api repos/o/r/actions/secrets/X ist dasselbe wie gh secret
+        return -not ($tool -eq 'gh' -and $Arguments[$i] -eq 'api' -and ($Arguments -match '/(?:secrets|variables)(?:/|$)'))
+    }
+    $false
+}
+
+function Get-RevisionCommandRange {
+    <#
+    .SYNOPSIS
+        Liefert die Bereiche eines Befehls, die zu den Argumenten von git oder gh gehoeren (Test-RevisionCommand).
+        Wirft eine Ausnahme, wenn der Befehl nicht sicher zerlegbar ist.
+    .DESCRIPTION
+        Dazu zaehlen Nachrichten und Heredocs, auch als "$(cat <<'EOF' ...)". Ein anderer Befehl in $(...) gehoert
+        nicht dazu, ebenso wenig Zuweisungen davor, Umleitungsziele und Kommentare.
+    .OUTPUTS
+        PSCustomObject mit Start und End, ueberschneidungsfrei.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell)
+
+    if ($PowerShell) {
+        # Sehr viele Klammern: Schutz vor Stapelueberlauf im Parser
+        if (($Command -replace '[^({\[]', '').Length -gt 2000) { throw [System.FormatException]::new('Zu viele Klammern') }
+        $tokens = $null; $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count -gt 0) { throw [System.FormatException]::new('Nicht zerlegbar') }
+        foreach ($call in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+            $values = [string[]]@(foreach ($el in $call.CommandElements) { if ($el.PSObject.Properties['Value']) { "$($el.Value)" } else { $el.Extent.Text } })
+            if (-not (Test-RevisionCommand -Name "$($call.GetCommandName())" -Arguments @($values | Select-Object -Skip 1))) { continue }
+            foreach ($el in ($call.CommandElements | Select-Object -Skip 1)) {
+                $inner = [System.Collections.Generic.List[int[]]]::new()
+                $last = -1
+                foreach ($nested in $el.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+                    if ($nested.Extent.StartOffset -lt $last) { continue }
+                    $last = $nested.Extent.EndOffset
+                    $inner.Add(@($nested.Extent.StartOffset, $last))
+                }
+                Get-RemainingRange -Start $el.Extent.StartOffset -End $el.Extent.EndOffset -Without $inner
+            }
+        }
+        return
+    }
+
+    $belongs = [System.Collections.Generic.Dictionary[object, int]]::new()
+    $segments = (Split-BashCommand -Command $Command).Segments
+    $parts = foreach ($segment in $segments) {
+        $words = @(foreach ($word in $segment.Words) { if (-not $word.Redirect) { $word } })
+        $index = Get-BashCommandIndex -Words $words
+        $name = if ($index -ge 0) { $words[$index].Value } else { '' }
+        $first = if ($index -ge 0) { $words[$index].Start } else { 0 }
+        if ($index -ge 0 -and (Test-RevisionCommand -Name $name -Arguments @($words | Select-Object -Skip ($index + 1) | ForEach-Object { $_.Value }))) { $belongs[$segment] = $first }
+        [pscustomobject]@{ Segment = $segment; Words = $words; Index = $index; Name = $name; First = $first }
+    }
+    foreach ($part in $parts) {
+        $segment = $part.Segment
+        if (-not $belongs.ContainsKey($segment)) {
+            # git commit -m "$(cat <<'EOF' ...)": der Text gehoert zum umgebenden Befehl
+            $owner = $segment.Owner
+            if ($part.Name -cnotin 'cat', 'echo', 'printf' -or $segment.PipeTo -or -not $owner) { continue }
+            if (-not $belongs.ContainsKey($owner) -or $part.First -lt $belongs[$owner]) { continue }
+        }
+        for ($i = $part.Index; $i -lt $part.Words.Count; $i++) { Get-RemainingRange -Start $part.Words[$i].Start -End $part.Words[$i].End -Without $part.Words[$i].Subs }
+        foreach ($doc in $segment.Heredocs) { Get-RemainingRange -Start $doc.Start -End $doc.End -Without $doc.Subs }
+    }
+}
+
+function Get-RemainingRange {
+    <#
+    .SYNOPSIS
+        Liefert einen Bereich ohne die enthaltenen Teilbereiche (aufsteigend sortiert).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([int]$Start, [int]$End, [AllowNull()][AllowEmptyCollection()][System.Collections.Generic.List[int[]]]$Without)
+
+    foreach ($range in $Without) {
+        if ($range[0] -gt $Start) { [pscustomobject]@{ Start = $Start; End = $range[0] } }
+        $Start = [math]::Max($Start, $range[1])
+    }
+    if ($End -gt $Start) { [pscustomobject]@{ Start = $Start; End = $End } }
 }
 
 # --- Einstieg --------------------------------------------------------------------
