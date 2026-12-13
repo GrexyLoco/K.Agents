@@ -56,3 +56,12 @@ chore(plugin): plugin.json um neuen Skill ergänzt
 - [ ] Handoffs definiert (wenn sinnvoll)
 - [ ] Workflow-Schritte beschrieben
 - [ ] Regeln-Sektion vorhanden
+
+## 1.5 Plugin-Version und Release-Gate
+
+Die Versionsangabe steht in vier Manifesten: `plugins/kagents/.claude-plugin/plugin.json`, `plugins/kagents/.github/plugin/plugin.json`, `.claude-plugin/marketplace.json` und `.github/plugin/marketplace.json` (dort zusätzlich `metadata.version`). Das Format ist `X.Y.Z` ohne `v`.
+
+- **Wer setzt die Version:** Niemand von Hand. Nach der ersten Alpha eines Release-Trains setzt `consumer-hooks.yml` (Ereignis `releaseflow-prepare-promotion`) alle Manifeste auf der `dev/vX.Y.Z`-Linie. Nach dem Stable gibt es einen Auffangweg (Ereignis `releaseflow-stable`), der die Version nachzieht, falls der erste Weg nicht gegriffen hat.
+- **Was prüft das Gate:** Bei einem Pull Request von `release/vX.Y.Z` nach `master` oder `main` führt `quality-gate` `scripts/Test-PluginVersion.ps1 -ExpectedVersion X.Y.Z` aus. Jede abweichende Datei wird mit Ist und Soll genannt; ein `release/`-Branch, der nicht dem Muster `release/vX.Y.Z` entspricht, ist ebenfalls ein Fehler.
+- **Wenn das Gate rot ist:** Die genannten Dateien auf `X.Y.Z` setzen (auf dem Release-Branch über einen `fix/`-Branch und PR, nie direkt) oder prüfen, warum `consumer-hooks.yml` nicht gelaufen ist. Lokal prüfen: `pwsh -File scripts/Test-PluginVersion.ps1 -ExpectedVersion X.Y.Z`.
+- **Commit-Lint und Bot-Commits:** `commit-message-lint.yml` überspringt genau zwei Kopfzeilen der Bots (`chore(version): update to X.Y.Z[-alphaN|-betaN]` und `chore(plugin): Version auf X.Y.Z gesetzt`), entschieden von `scripts/Test-BotCommitMessage.ps1`. Alle anderen Commits werden voll geprüft.

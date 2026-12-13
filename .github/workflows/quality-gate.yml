@@ -102,7 +102,11 @@ jobs:
 
           $checks = @(
             @{
-              Path = 'plugins/kagents/.github/plugin.json'
+              Path = 'plugins/kagents/.github/plugin/plugin.json'
+              Required = @('name', 'version', 'description')
+            }
+            @{
+              Path = 'plugins/kagents/.claude-plugin/plugin.json'
               Required = @('name', 'version', 'description')
             }
             @{
@@ -118,7 +122,8 @@ jobs:
           $failed = $false
           foreach ($c in $checks) {
             if (-not (Test-Path $c.Path)) {
-              Write-Output "::warning::$($c.Path) nicht vorhanden — übersprungen."
+              Write-Output "::error::$($c.Path) fehlt."
+              $failed = $true
               continue
             }
             try {
@@ -151,6 +156,22 @@ jobs:
           ./scripts/Test-PluginFrontmatter.ps1 -PluginRoot plugins/kagents
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # Release-PR gegen master/main: Die Versionsangabe der Manifeste muss zum Branchnamen
+      # release/vX.Y.Z passen. Branchname nur ueber env: (kein Einsetzen in den Skripttext).
+      - name: Plugin-Version folgt dem Release-Branch
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/') && (github.base_ref == 'master' || github.base_ref == 'main')
+        shell: pwsh
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:HEAD_REF -cnotmatch '^release/v([0-9]+\.[0-9]+\.[0-9]+)$') {
+            Write-Output "::error::Release-Branch entspricht nicht dem Muster release/vX.Y.Z."
+            exit 1
+          }
+          ./scripts/Test-PluginVersion.ps1 -ExpectedVersion $Matches[1]
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Summary
         if: always()
         shell: bash
@@ -163,5 +184,6 @@ jobs:
             echo "| PSScriptAnalyzer (plugins/kagents) | ${{ job.status }} |"
             echo "| Plugin-Manifest-Validation | ${{ job.status }} |"
             echo "| Skill-Frontmatter-Validation | ${{ job.status }} |"
+            echo "| Plugin-Version (nur Release-PR gegen master/main) | ${{ job.status }} |"
             echo "| Pester Unit-Tests (plugins/kagents, scripts/tests) | ${{ needs.unit-tests.result }} |"
           } >> "$GITHUB_STEP_SUMMARY"
