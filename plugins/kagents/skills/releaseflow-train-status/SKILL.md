@@ -7,9 +7,11 @@ description: "Aktuellen ReleaseFlow-Train-Status abfragen — Phase, erlaubte Br
 
 # 1. ReleaseFlow Train-Status
 
+`${CLAUDE_PLUGIN_ROOT}` setzt Claude Code beim Laden des Skills ein. In Programmen, die den Platzhalter nicht ersetzen (z. B. Copilot), den Pfad des installierten Plugins verwenden.
+
 Führe aus:
 ```powershell
-& "${env:CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Get-ReleaseTrain.ps1"
+& "${CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Get-ReleaseTrain.ps1"
 ```
 
 Ein Train ist aktiv, wenn offener Milestone `vX.Y.Z`, Draft-Release `vX.Y.Z` sowie die Branches

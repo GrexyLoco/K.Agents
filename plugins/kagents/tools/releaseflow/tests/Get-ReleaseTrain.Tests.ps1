@@ -459,3 +459,68 @@ Describe 'Get-ActiveReleaseTrain (#285)' {
         @(Get-ActiveReleaseTrain -Repo 'Owner/Repo').Count | Should -Be 1
     }
 }
+
+Describe 'Invoke-GetReleaseTrain ohne -Repo (#276)' {
+
+    Context 'gh repo view scheitert wegen Netzwerk oder Anmeldung' {
+        BeforeAll {
+            Mock gh {
+                $joined = $args -join ' '
+                if ($joined -match '^repo view') {
+                    $script:LASTEXITCODE = 1
+                    return 'error connecting to api.github.com'
+                }
+                $script:LASTEXITCODE = 0
+                return '[]'
+            }
+        }
+
+        It 'liefert das Objekt mit TrainState Unknown und PushAllowed UNKNOWN statt eines Fehlers' {
+            $result = Invoke-GetReleaseTrain -WarningVariable w -WarningAction SilentlyContinue
+            $result.TrainState  | Should -Be 'Unknown'
+            $result.PushAllowed | Should -Be 'UNKNOWN'
+            $result.Phase       | Should -Be 'Unknown'
+        }
+
+        It 'gibt eine Warnung aus' {
+            $null = Invoke-GetReleaseTrain -WarningVariable w -WarningAction SilentlyContinue
+            @($w).Count | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'aktueller Ordner ist offensichtlich kein GitHub-Repository' {
+        BeforeAll {
+            Mock gh {
+                $joined = $args -join ' '
+                if ($joined -match '^repo view') {
+                    $script:LASTEXITCODE = 1
+                    return 'no git remotes found'
+                }
+                $script:LASTEXITCODE = 0
+                return '[]'
+            }
+        }
+
+        It 'bleibt bei einem klaren Fehler' {
+            { Invoke-GetReleaseTrain -ErrorAction Stop } | Should -Throw -ExpectedMessage '*kein GitHub-Repository*'
+        }
+    }
+
+    Context 'Ordner ist kein Git-Repository' {
+        BeforeAll {
+            Mock gh {
+                $joined = $args -join ' '
+                if ($joined -match '^repo view') {
+                    $script:LASTEXITCODE = 1
+                    return 'fatal: not a git repository (or any of the parent directories): .git'
+                }
+                $script:LASTEXITCODE = 0
+                return '[]'
+            }
+        }
+
+        It 'bleibt bei einem klaren Fehler' {
+            { Invoke-GetReleaseTrain -ErrorAction Stop } | Should -Throw -ExpectedMessage '*kein GitHub-Repository*'
+        }
+    }
+}
