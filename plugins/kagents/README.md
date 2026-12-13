@@ -255,8 +255,12 @@ Branching-Prozess umgehen wuerden.
 | Kommando | Geprueft | Erlaubt |
 |----------|----------|---------|
 | `gh pr create --base master` | Head-Branch muss `release/v*` sein | Nur Stable-PRs |
-| `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen |
+| `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen (nur in Repos ohne `auto-pr.yml`, auf Befehl des Users) |
 | `gh pr merge` | Head-Branch muss `release/v*` sein | Nur von release-Branches |
+
+> **Hinweis:** In ReleaseFlow-Repos legt `auto-pr.yml` den PR fuer `feature/*` und `fix/*` beim Push an
+> (Retry: `gh workflow run auto-pr.yml --ref <branch>`). `gh pr create` ist nur die Ausnahme fuer Repos
+> ohne `auto-pr.yml` und nur auf ausdruecklichen Befehl des Users.
 
 ### 1.10.2 ReleaseFlow-Branching-Modell
 

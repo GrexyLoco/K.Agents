@@ -212,7 +212,10 @@ Das wuerde den ReleaseFlow-Prozess umgehen.
 ReleaseFlow-Branching-Modell:
   feature/* oder fix/*  →  dev/vX.Y.Z  →  release/vX.Y.Z  →  master
 
-Bitte --base explizit angeben:
+In ReleaseFlow-Repos legt auto-pr.yml den PR fuer feature/* und fix/* beim Push an.
+Retry bei ausgebliebenem PR: gh workflow run auto-pr.yml --ref <branch>
+
+Nur in Repos ohne auto-pr.yml und auf ausdruecklichen Befehl des Users: --base explizit angeben:
   • gh pr create --base dev/vX.Y.Z   (Feature/Bugfix → Alpha)
   • gh pr create --base release/vX.Y.Z  (Freeze-PR oder Beta-Fix)
   • gh pr create --base master          (nur von release/v*)
