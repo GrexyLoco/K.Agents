@@ -95,6 +95,28 @@ gci C:\ | Remove-Item -Recurse -Force -ea Ignore
 'C:\' | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 (gci C:\) | ri -r -fo
 $(gci C:\) | ri -r -fo
+echo 'Remove-Item -Recurse -Force C:\' | iex
+Write-Output 'Remove-Item -Recurse -Force C:\' | iex
+echo 'Remove-Item -Recurse -Force C:\' | Invoke-Expression
+echo "Remove-Item -Recurse -Force C:\" | pwsh
+echo "Remove-Item -Recurse -Force C:\" | pwsh -Command -
+echo "Remove-Item -Recurse -Force C:\" | pwsh -NoProfile -Command -
+echo "Remove-Item -Recurse -Force C:\" | powershell -Command -
+echo "pwsh -c Remove-Item -Recurse -Force C:\" | cmd
+echo "rm -Recurse -Force ~" | bash
+echo "rm -Recurse -Force ~" | ssh host
+grep -h 'Remove-Item -Recurse -Force C:\' x.ps1 | iex
+$x = 'Remove-Item -Recurse -Force C:\'; iex $x
+$x = 'Remove-Item -Recurse -Force C:\'; $x | iex
+$x = 'Remove-Item -Recurse -Force C:\'; & ([scriptblock]::Create($x))
+$cmd = 'Remove-Item -Recurse -Force C:\'; pwsh -NoProfile -Command $cmd
+$x = 'Remove-Item -Recurse -Force C:\'; Start-Process pwsh -ArgumentList '-c', $x
+$x = 'Remove-Item -Recurse -Force C:\'; & $x
+$x = 'Remove-Item -Recurse -Force C:\'; . $x
+$s = @'<NL>Remove-Item -Recurse -Force C:\<NL>'@<NL>iex $s
+gh codespace ssh "rm -Recurse -Force ~"
+gh alias set x --shell 'Remove-Item -Recurse -Force C:\'
+Start-Process pwsh -ArgumentList '-NoProfile','-Command','Remove-Item -Recurse -Force C:\'
 [allow]
 Remove-Item -Recurse -Force C:\Temp\x
 Remove-Item -Recurse -Force C:/Temp/x
@@ -142,3 +164,8 @@ gh issue comment 1 --body "Remove-Item -Recurse -Force C:\"
 rg 'Remove-Item -Recurse -Force C:\' src
 $msg = 'Remove-Item -Recurse -Force C:\'
 gci C:\ -Filter *.tmp | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+$body = 'Remove-Item -Recurse -Force C:\'; gh issue comment 1 --body $body
+git -C repo commit -m "Remove-Item -Recurse -Force C:\ doku"
+git commit -m "pwsh -c Remove-Item -Recurse -Force C:\ erklaert"
+gh pr create --title "Remove-Item -Recurse -Force C:\" --body "pwsh Beispiel"
+rg "Remove-Item -Recurse -Force C:\" src

@@ -439,7 +439,7 @@ function Test-PowerShellRootDeleteText {
     $valueParams = @('path', 'literalpath', 'filter', 'include', 'exclude', 'credential', 'stream')
 
     foreach ($call in ($Command -split '[;|&\r\n]+')) {
-        $tokens = @($call -split '\s+' | Where-Object { $_ })
+        $tokens = @($call -split '[\s,]+' | Where-Object { $_ })
         $i = 0
         while ($i -lt $tokens.Count) {
             if ($tokens[$i].Trim('''"') -notmatch $cmdletPattern) { $i++; continue }
@@ -540,13 +540,52 @@ function Test-QuotedConstantString {
     $false
 }
 
+function Test-ExecutesTextName {
+    <#
+    .SYNOPSIS
+        Prueft, ob ein Befehlsname Text ausfuehren kann: iex/Invoke-Expression, Invoke-Command, pwsh/powershell,
+        cmd, bash/sh/zsh/wsl, ssh, Start-Process/saps/start, eval, xargs oder eine Skriptdatei (.ps1/.sh/.cmd/.bat).
+        Ein leerer Name (dynamischer Aufruf, z. B. & $x oder . $x) zaehlt ebenfalls.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$Name)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $true }
+    if ($Name -match '(?i)\.(?:ps1|sh|cmd|bat)$') { return $true }
+    if ($Name -match '(?i)(?:^|[\\/])(?:pwsh|powershell|cmd|bash|sh|zsh|wsl|ssh)(?:\.exe)?$') { return $true }
+    $Name -match '^(?i:(?:Microsoft\.PowerShell\.Utility\\)?(?:invoke-expression|iex)|(?:Microsoft\.PowerShell\.Core\\)?(?:invoke-command|icm)|start-process|saps|start|eval|xargs)$'
+}
+
+function Get-OptionName {
+    <#
+    .SYNOPSIS
+        Liefert den kleingeschriebenen Optionsnamen eines Befehlselements (-b, --body) oder $null.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param($Element)
+
+    if ($Element -is [System.Management.Automation.Language.CommandParameterAst]) { return $Element.ParameterName.ToLowerInvariant() }
+    if ($Element -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+        $Element.StringConstantType -eq [System.Management.Automation.Language.StringConstantType]::BareWord -and
+        $Element.Value -match '^--?([A-Za-z][\w-]*)$') { return $Matches[1].ToLowerInvariant() }
+    $null
+}
+
 function Hide-PowerShellDataText {
     <#
     .SYNOPSIS
-        Ersetzt nachweislich reine Daten im Befehlstext durch Leerzeichen, damit die Textpruefung sie nicht sieht:
-        Kommentare, konstante Zeichenketten als Argumente von Write-Output/echo/Write-Host/Write-Information/
-        Select-String/rg/grep/gh/git commit, konstante Zeichenketten, die nur einer Variable zugewiesen werden,
-        und ein Ziel in Anfuehrungszeichen mit Leerraum, das keine Wurzel ist. Alles andere bleibt sichtbar.
+        Ersetzt nachweislich reine Daten im Befehlstext durch Leerzeichen, damit die Textpruefung sie nicht sieht.
+    .DESCRIPTION
+        Immer ausgeblendet: Kommentare und ein Ziel eines Loeschbefehls in Anfuehrungszeichen mit Leerraum,
+        das keine Wurzel ist.
+        Nur ausgeblendet, wenn der ganze Befehl nichts enthaelt, das Text ausfuehren kann (iex, pwsh, cmd,
+        bash/sh, ssh, Start-Process, Invoke-Command, [scriptblock]::Create, eval, xargs, & $x, Skriptdateien):
+        konstante Zeichenketten als Argumente von Write-Output/echo/Write-Host/Write-Information/Select-String/rg/grep,
+        git commit (auch git -C pfad commit), die Werte von --body/-b, --title/-t, --notes/-n, --message/-m bei gh
+        und konstante Zeichenketten, die nur einer Variable zugewiesen werden.
+        Ob etwas Text ausfuehrt, wird an den Befehlsnamen im AST und per Textsuche ausserhalb der Datenzeichenketten erkannt.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -556,47 +595,84 @@ function Hide-PowerShellDataText {
         [AllowNull()]$Tokens
     )
 
-    $ranges = [System.Collections.Generic.List[int[]]]::new()
+    $always = [System.Collections.Generic.List[int[]]]::new()
+    $data = [System.Collections.Generic.List[int[]]]::new()
     foreach ($tok in @($Tokens)) {
         if ($tok -and $tok.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment) {
-            $ranges.Add(@($tok.Extent.StartOffset, $tok.Extent.EndOffset))
+            $always.Add(@($tok.Extent.StartOffset, $tok.Extent.EndOffset))
         }
     }
-    $dataPattern = '^(?i:write-output|echo|write-host|write-information|select-string|rg|grep|gh)$'
+    $dataPattern = '^(?i:write-output|echo|write-host|write-information|select-string|rg|grep)$'
     $deletePattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:remove-item|rm|ri|del|rd|rmdir|erase))$'
+    $executes = $false
     foreach ($cmd in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
         $name = $cmd.GetCommandName()
-        if (-not $name) { continue }
-        $isData = $name -match $dataPattern
-        if ($name -ieq 'git' -and $cmd.CommandElements.Count -gt 1) {
-            $sub = $cmd.CommandElements[1]
-            $isData = ($sub -is [System.Management.Automation.Language.StringConstantExpressionAst]) -and $sub.Value -ieq 'commit'
-        }
+        if (Test-ExecutesTextName -Name $name) { $executes = $true; continue }
+        $elements = $cmd.CommandElements
         $isDelete = $name -match $deletePattern
-        if (-not $isData -and -not $isDelete) { continue }
-        for ($j = 1; $j -lt $cmd.CommandElements.Count; $j++) {
-            $el = $cmd.CommandElements[$j]
+        $isData = $name -match $dataPattern
+        $isGh = $name -ieq 'gh'
+        $isGit = $false
+        if ($name -ieq 'git') {
+            # Unterbefehl ermitteln: Optionen ueberspringen, -C/-c nehmen einen Wert
+            for ($j = 1; $j -lt $elements.Count; $j++) {
+                $opt = Get-OptionName -Element $elements[$j]
+                if ($null -ne $opt) { if ($opt -eq 'c') { $j++ }; continue }
+                $isGit = ($elements[$j] -is [System.Management.Automation.Language.StringConstantExpressionAst]) -and $elements[$j].Value -ieq 'commit'
+                break
+            }
+        }
+        if (-not $isDelete -and -not $isData -and -not $isGh -and -not $isGit) { continue }
+        for ($j = 1; $j -lt $elements.Count; $j++) {
+            $el = $elements[$j]
+            if ($isGh) {
+                # nur die Werte von --body/-b, --title/-t, --notes/-n, --message/-m
+                $opt = Get-OptionName -Element $el
+                if ($opt -in 'body', 'b', 'title', 't', 'notes', 'n', 'message', 'm' -and $j + 1 -lt $elements.Count -and
+                    (Test-QuotedConstantString -Ast $elements[$j + 1])) {
+                    $data.Add(@($elements[$j + 1].Extent.StartOffset, $elements[$j + 1].Extent.EndOffset))
+                }
+                continue
+            }
             if (-not (Test-QuotedConstantString -Ast $el)) { continue }
-            if ($isData -or ($el.Value -match '\s' -and -not (Test-RootPathText -Path (ConvertTo-PathCandidate $el.Value)))) {
-                $ranges.Add(@($el.Extent.StartOffset, $el.Extent.EndOffset))
+            if ($isDelete) {
+                if ($el.Value -match '\s' -and -not (Test-RootPathText -Path (ConvertTo-PathCandidate $el.Value))) {
+                    $always.Add(@($el.Extent.StartOffset, $el.Extent.EndOffset))
+                }
+            } else {
+                $data.Add(@($el.Extent.StartOffset, $el.Extent.EndOffset))
             }
         }
     }
     foreach ($assign in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
         $right = $assign.Right
         if ($right -is [System.Management.Automation.Language.CommandExpressionAst] -and (Test-QuotedConstantString -Ast $right.Expression)) {
-            $ranges.Add(@($right.Expression.Extent.StartOffset, $right.Expression.Extent.EndOffset))
+            $data.Add(@($right.Expression.Extent.StartOffset, $right.Expression.Extent.EndOffset))
         }
     }
-    if ($ranges.Count -eq 0) { return $Command }
-    $chars = $Command.ToCharArray()
-    foreach ($r in $ranges) {
-        $end = [math]::Min($r[1], $chars.Length)
-        for ($k = [math]::Max($r[0], 0); $k -lt $end; $k++) {
-            if ($chars[$k] -ne "`r" -and $chars[$k] -ne "`n") { $chars[$k] = ' ' }
+
+    $blank = {
+        param([string]$Text, $RangeLists)
+        $chars = $Text.ToCharArray()
+        foreach ($list in $RangeLists) {
+            foreach ($r in $list) {
+                $end = [math]::Min($r[1], $chars.Length)
+                for ($k = [math]::Max($r[0], 0); $k -lt $end; $k++) {
+                    if ($chars[$k] -ne "`r" -and $chars[$k] -ne "`n") { $chars[$k] = ' ' }
+                }
+            }
         }
+        [string]::new($chars)
     }
-    [string]::new($chars)
+
+    if (-not $executes) {
+        # Textsuche ausserhalb der Datenzeichenketten und Kommentare
+        $probe = & $blank $Command @($always, $data)
+        $executes = $probe -match '(?i)\b(?:iex|invoke-expression|invoke-command|icm|pwsh|powershell|cmd|bash|sh|zsh|wsl|ssh|start-process|saps|eval|xargs)\b|\[scriptblock\]::create|\.(?:ps1|sh|cmd|bat)\b'
+    }
+    if ($executes) { $data.Clear() }
+    if ($always.Count -eq 0 -and $data.Count -eq 0) { return $Command }
+    & $blank $Command @($always, $data)
 }
 
 function Test-PowerShellRootDeleteAst {
