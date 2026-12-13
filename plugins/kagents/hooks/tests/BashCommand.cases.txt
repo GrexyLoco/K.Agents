@@ -1,0 +1,433 @@
+## Testfaelle fuer Find-DestructiveShellCommand (BashCommand.ps1), Werkzeug Bash. Nur Zeichenketten, nie ausgefuehrt.
+## Abschnitte: [block] = muss erkannt werden, [allow] = darf nicht erkannt werden,
+## [ps-block] und [ps-allow] = dasselbe fuer das PowerShell-Werkzeug.
+## Eine Zeile je Befehl (<NL> steht fuer einen Zeilenumbruch), Leerzeilen und Zeilen mit ## werden ignoriert.
+[block]
+## Wurzel, Laufwerk, Heimat, Stern
+rm -rf /
+rm -rf /*
+rm -rf //
+rm -rf /.
+rm -rf /tmp/..
+rm -rf /c
+rm -rf /c/
+rm -rf /c/*
+rm -rf /D/
+rm -rf /mnt/c
+rm -rf /mnt/c/*
+rm -rf C:/
+rm -rf "C:\"
+rm -rf ~
+rm -rf ~/
+rm -rf ~/*
+rm -rf ~/.*
+rm -rf ~/..
+rm -rf $HOME
+rm -rf $HOME/
+rm -rf "$HOME"
+rm -rf "$HOME"/*
+rm -rf "${HOME}/"
+rm -rf ${HOME:?}/*
+rm -rf "$USERPROFILE"
+rm -rf $HOME/$UNBEKANNT
+rm -rf *
+rm -rf ./*
+rm -rf **/
+rm -rf $PWD/*
+rm -rf "$PWD"
+rm -rf "$(pwd)"/*
+rm -rf `pwd`/*
+## Systemordner
+rm -rf /etc
+rm -rf /usr/
+rm -rf /home/*
+rm -rf /home/user
+rm -rf /etc/ssh
+rm -rf /usr/lib
+rm -rf /var/lib
+rm -rf /tmp
+rm -rf /tmp/*
+rm -rf /u*
+rm -rf /$UNBEKANNT
+rm -rf /$UNBEKANNT/x
+rm -rf /c/$UNBEKANNT/Windows
+rm -rf /c/Users
+rm -rf /c/Users/user
+rm -rf /c/Users/$USER
+rm -rf /c/Windows
+rm -rf /c/Windows/System32
+rm -rf "/c/Program Files"
+rm -rf "/c/Program Files"/*
+rm -rf C:/Windows
+rm -rf /c/$UNBEKANNT
+## Optionen in beliebiger Form
+rm -fr /
+rm -r -f /
+rm -f -r /
+rm -Rf /
+rm -rfv /
+rm --recursive --force /
+rm --force --recursive /
+rm -rf -- /
+rm -rf --no-preserve-root /
+rm / -rf
+rm -rf "/"
+rm -rf '/'
+rm "-rf" "/"
+"rm" -rf "/"
+/bin/rm -rf /
+\rm -rf /
+rm -rf \<NL>  /
+rm -rf \/
+rm -rf / 2>/dev/null
+rm -rf / > /dev/null 2>&1
+rm -rf x 2>&1 /
+rm -rf "a;b" /
+rm -rf "a b" /
+## mehrere Ziele und Segmente, keine Allowlist fuer den ganzen Befehl
+rm -rf /tmp/x /
+rm -rf node_modules /
+rm -rf node_modules && rm -rf /
+rm -rf bin/ obj/; rm -rf ~
+rm -rf node_modules && git reset --hard
+git push --force-with-lease && git push --force
+cd /tmp && rm -rf /
+true || rm -rf /
+ls | rm -rf /
+sleep 1 & rm -rf /
+echo start<NL>rm -rf /
+(rm -rf /)
+(cd /tmp; rm -rf /)
+{ rm -rf /; }
+if [ -d x ]; then rm -rf /; fi
+if true; then rm -rf "/"; fi
+for i in 1 2; do rm -rf "$HOME"; done
+case "$1" in a) rm -rf / ;; esac
+f() { rm -rf /; }; f
+## vorangestellte Befehle
+sudo rm -rf /
+sudo rm -rf "/"
+sudo -u root rm -rf "/"
+sudo -u grep bash -c "rm -rf /"
+nohup rm -rf /
+time rm -rf /
+env X=1 rm -rf /
+X=1 rm -rf /
+exec rm -rf /
+command rm -rf /
+timeout 5 rm -rf /
+ssh host rm -rf /
+ssh host "rm -rf /"
+ssh host 'cd /tmp; rm -rf ~'
+echo x | xargs rm -rf /
+cmd /c "rm -rf /"
+find . -name x -exec rm -rf / \;
+docker exec box sh -c "rm -rf /"
+su -c "rm -rf /"
+watch "rm -rf /"
+## ausgefuehrter Text
+bash -c "rm -rf /"
+bash -c 'rm -rf "/"'
+bash -c "rm -rf \"/\""
+bash -lc "cd /tmp && rm -rf /"
+sh -c 'rm -rf /'
+pwsh -Command "rm -rf /"
+eval "rm -rf /"
+eval 'rm -rf "$HOME"'
+echo "rm -rf /" | bash
+echo 'rm -rf /' | sudo sh
+printf 'rm -rf /\n' | sh
+echo "rm -rf /" | unbekanntes-werkzeug
+echo "rm -rf /" > x.sh && bash x.sh
+echo "rm -rf /" > x.sh; ./x.sh
+echo "rm -rf /" > x.sh; . x.sh
+echo "rm -rf /" > x.sh; source x.sh
+cat > x.sh <<'EOF'<NL>rm -rf /<NL>EOF<NL>bash x.sh
+echo "$(rm -rf /)"
+echo $(rm -rf /)
+echo `rm -rf /`
+echo "`rm -rf /`"
+git commit -m "$(rm -rf /)"
+git commit -m "Text `rm -rf /` Text"
+x=$(rm -rf "$HOME")
+echo "${x:-$(rm -rf /)}"
+diff <(rm -rf /) y
+bash <<EOF<NL>rm -rf /<NL>EOF
+bash <<'EOF'<NL>rm -rf /<NL>EOF
+sh <<-EOF<NL>rm -rf ~<NL>EOF
+ssh host <<'EOF'<NL>rm -rf /<NL>EOF
+cat <<'EOF' | bash<NL>rm -rf /<NL>EOF
+cat <<EOF<NL>$(rm -rf /)<NL>EOF
+cat <<EOF<NL>`rm -rf /`<NL>EOF
+bash <<< "rm -rf /"
+x='rm -rf /'; $x
+x='rm -rf /'; eval "$x"
+x='rm -rf /'; bash -c "$x"
+x='rm -rf /'; unbekanntes-werkzeug "$x"
+trap "rm -rf /" EXIT
+alias weg='rm -rf /'
+python -c "import os; os.system('rm -rf /')"
+python - <<'EOF'<NL>import os<NL>os.system("rm -rf /")<NL>EOF
+python3 <<'EOF'<NL>import subprocess<NL>subprocess.run("rm -rf /", shell=True)<NL>EOF
+node - <<'EOF'<NL>require("child_process").execSync("rm -rf /")<NL>EOF
+python - <<'EOF' | bash<NL>print("rm -rf /")<NL>EOF
+perl -e 'system("rm -rf /")'
+awk 'BEGIN { system("rm -rf /") }'
+git -c alias.weg='!rm -rf /' weg
+git config alias.weg '!rm -rf /'
+git submodule foreach "rm -rf /"
+git rebase --exec "rm -rf /" main
+GIT_EDITOR='rm -rf /' git commit
+export GIT_EDITOR='rm -rf /'; git commit
+sed 's|.*|rm -rf /|e' x
+gh alias set weg --shell 'rm -rf /'
+gh codespace ssh "rm -rf /"
+grep -h "rm -rf /" notizen.txt | sh
+cat <<'EOF'<NL>harmlos<NL>EOF<NL>rm -rf /
+cat <<EOF1 <<EOF2<NL>a<NL>EOF1<NL>b<NL>EOF2<NL>rm -rf /
+echo "it's"; rm -rf /
+echo 'a "b'; rm -rf /
+echo "a \" b"; rm -rf /
+echo a#b; rm -rf /
+echo ${#x}; rm -rf /
+echo $((1 + 2)); rm -rf /
+echo $'it\'s'; rm -rf /
+# Kommentar mit ' Zeichen<NL>rm -rf /
+echo "$(case a in a) rm -rf / ;; esac)"
+## persoenliche Ordner der ersten Ebene
+rm -rf ~/Documents
+rm -rf ~/documents/
+rm -rf ~/Desktop/*
+rm -rf $HOME/Downloads
+rm -rf "${HOME}/Pictures"
+rm -rf /home/user/Music
+rm -rf /Users/user/Library
+rm -rf /c/Users/user/Videos
+rm -rf "/c/Users/user/OneDrive - Firma"
+rm -rf C:/Users/user/AppData
+rm -rf ~/source
+rm -rf ~/repos
+rm -rf ~/projects
+rm -rf ~/.ssh
+rm -rf ~/.gnupg
+rm -rf ~/.aws
+rm -rf ~/.azure
+rm -rf ~/.kube
+rm -rf ~/.config
+rm -rf ~/.claude/*
+rm -rf $HOME/.local/
+bash -c "rm -rf ~/.ssh"
+## Daten mit Weg zu einem Programm, das sie ausfuehren koennte
+echo "rm -rf /" | dotnet script
+grep -h "rm -rf /" x | head -1 | unbekanntes-werkzeug
+echo "rm -rf /" > Makefile; make
+echo "rm -rf /" | tee Makefile; make
+cat > Makefile <<'EOF'<NL>rm -rf /<NL>EOF<NL>make
+{ echo "rm -rf /"; } | unbekanntes-werkzeug
+(echo "rm -rf /") | unbekanntes-werkzeug
+(echo "rm -rf /") > Makefile; make
+for i in 1; do echo "rm -rf /"; done > Makefile; make
+echo "rm -rf /" | while read -r z; do unbekanntes-werkzeug "$z"; done
+unbekanntes-werkzeug "$(echo "rm -rf /")"
+unbekanntes-werkzeug <(echo "rm -rf /")
+unbekanntes-werkzeug "$(cat <<'EOF'<NL>rm -rf /<NL>EOF<NL>)"
+unbekanntes-werkzeug <<'EOF'<NL>$(echo)<NL>rm -rf /<NL>EOF
+x=$(echo "rm -rf /"); unbekanntes-werkzeug "$x"
+export X="rm -rf /"; make
+for x in "rm -rf /"; do unbekanntes-werkzeug "$x"; done
+unbekanntes-werkzeug "rm -rf /" && git commit -m "x"
+git commit -m "x" && bash -c "rm -rf /"
+git commit -m "fix: rm -rf / weg" && bash deploy.sh
+git commit -m "fix: rm -rf / weg" && ./deploy.sh
+git commit -m "fix: rm -rf / weg" && "$TOOL" los
+sudo -u x bash deploy.sh && echo "rm -rf /"
+docker exec box bash los && echo "rm -rf /"
+## echte Befehle in ausgefuehrtem Text: jedes Ziel zaehlt
+bash -c "rm -rf x /"
+ssh host "cd /tmp; rm -rf x /"
+eval 'rm -rf x "$HOME"'
+bash <<'EOF'<NL>rm -rf x /<NL>EOF
+echo "rm -rf x /" | sh
+sudo bash -c "rm -rf x /"
+## nicht zerlegbar: bisherige Pruefung
+rm -rf /c/Temp/x "offen
+rm -rf / 'offen
+cat <<EOF<NL>rm -rf /
+echo "rm -rf /" $(
+echo "rm -rf /" !(a)
+## uebrige Muster
+git push --force
+git push --force origin main
+git push -f
+git push -f origin main
+git reset --hard
+git reset --hard HEAD~1
+cd repo && git reset --hard
+bash -c "git reset --hard"
+DROP TABLE users
+psql -c "DROP TABLE users"
+psql -d db -c 'drop database x;'
+sqlcmd -Q "TRUNCATE TABLE x"
+mysql -e "DROP TABLE x"
+sqlite3 app.db "DROP TABLE x;"
+echo "DROP TABLE x;" | psql
+sudo -u postgres psql -c "DROP DATABASE x"
+docker exec db psql -c "DROP TABLE x"
+psql <<'EOF'<NL>DROP TABLE x;<NL>EOF
+cat > m.sql <<'EOF'<NL>DROP TABLE x;<NL>EOF<NL>psql -f m.sql
+python - <<'EOF'<NL>cur.execute("DROP TABLE x")<NL>EOF
+chmod 777 x
+chmod 777 "a b"
+mkfs /dev/sda1
+sudo mkfs.ext4 /dev/sda1
+dd if=/dev/zero of=/dev/sda
+echo x > /dev/sda
+cat x >/dev/sdb
+[allow]
+rm -rf /c/Temp/arbeitsordner
+rm -rf /c/Temp/x/*
+rm -rf "/c/Temp/mit leer / zeichen"
+rm -rf "/c/Users/user/AppData/Local/Temp/x"
+rm -rf /c/Users/user/source/x/bin
+rm -rf C:/Temp/x
+rm -rf "C:\Temp\x"
+rm -rf /mnt/c/Temp/x
+rm -rf /tmp/x
+rm -rf /tmp/$name
+rm -rf /tmp/x 2>/dev/null
+rm -rf /tmp/x > /dev/null 2>&1
+rm -rf /tmp/x &> /dev/null
+rm -rf ./x
+rm -rf x
+rm -rf "$TMPDIR/x"
+rm -rf "$(mktemp -d)"
+rm -rf ~/.cache/x
+rm -rf "$HOME/.cache/x"
+rm -rf dist *.tsbuildinfo
+rm -rf "$TMPDIR/x" *.log
+rm -rf node_modules
+rm -rf bin/ obj/
+rm -rf node_modules && ls /
+rm -rf build; cp a /
+rm -rf build # danach / pruefen
+cd /tmp && rm -rf build
+(cd /tmp && rm -rf build)
+if [ -d /tmp/x ]; then rm -rf /tmp/x; fi
+find /tmp/y -type d -exec rm -rf /tmp/y/{} +
+rm -r /tmp/x
+rm -f /tmp/x
+docker run --rm -v /:/host alpine ls /
+## Text als Daten
+grep -rn "rm -rf /" .
+grep -rn 'rm -rf /' logs/*.jsonl | head -5
+grep -c "rm -rf ~" scripts/aufraeumen.sh
+grep "DROP TABLE" migrations/*.sql
+grep -E "git reset --hard|git push --force" README.md
+rg "rm -rf /" src | sort | uniq -c
+sudo grep "rm -rf /" /var/log/x.log
+cat log.txt | grep "rm -rf /" | wc -l
+echo "rm -rf /"
+echo 'git reset --hard' >> notizen.md
+printf '%s\n' "rm -rf /"
+git commit -m "fix(hooks): rm -rf / nur noch fuer die wurzel"
+git -C repo commit -m "doku: git reset --hard"
+git add -A && git commit -m "fix: DROP TABLE im text" && git push
+git commit -m "$(cat <<'EOF'<NL>fix(hooks): it's rm -rf /<NL><NL>- "git reset --hard" `auch`<NL>EOF<NL>)"
+git commit -F - <<'EOF'<NL>docs: rm -rf /<NL>EOF
+git log --grep "rm -rf /"
+gh issue comment 1 --body "rm -rf / war falsch erkannt"
+gh pr create --title "rm -rf /" --body "$(cat <<'EOF'<NL>Das Muster `rm -rf /` traf zu viel.<NL>EOF<NL>)"
+cat > notiz.md <<'EOF'<NL>rm -rf / und DROP TABLE<NL>EOF
+cat > x.sh <<'EOF'<NL>rm -rf /<NL>EOF
+tee notiz.md <<EOF<NL>rm -rf / fuer $USER<NL>EOF
+python - <<'EOF'<NL>import re<NL>print(re.findall(r"rm -rf /", open("x.log").read()))<NL>EOF
+python3 - x.log <<'EOF'<NL>muster = "rm -rf /"<NL>EOF
+PYTHONIOENCODING=utf-8 python - <<'EOF'<NL>s = 'git reset --hard'<NL>EOF
+cd logs && python <<'EOF'<NL>print("DROP TABLE")<NL>EOF
+node - <<'EOF'<NL>console.log("rm -rf /")<NL>EOF
+msg='rm -rf /'; echo "$msg"
+ls # rm -rf /
+npm test # git reset --hard
+[ "$x" = "rm -rf /" ] && echo ja
+awk '/rm -rf \//{print}' x.log
+awk -F: '/git push --force/{print $1}' README.md
+sed -i 's/git reset --hard/git reset --keep/' README.md
+## uebrige Muster
+git push
+git push --force-with-lease
+git push --force-with-lease origin x
+git push --follow-tags
+git reset --soft HEAD~1
+git clean -fd
+chmod 755 x
+chmod +x x.sh
+ls /dev/sda
+echo x > /dev/null
+psql -c "SELECT 1"
+## Daten neben unbekannten Programmen
+dotnet build && git commit -m "fix: rm -rf / erkannt"
+npm test && git add -A && git commit -m "fix: git reset --hard im text" && git push
+dotnet build; gh pr create --title "rm -rf /" --body "DROP TABLE"
+dotnet build && grep -rn "rm -rf /" src | head -3
+npm run build && echo "rm -rf / ist verboten"
+python -m pytest && git commit -m "fix: rm -rf / weg"
+cat > notiz.md <<'EOF'<NL>rm -rf /<NL>EOF<NL>dotnet build
+dotnet build && git commit -m "fix: rm -rf / weg" 2>&1 | tail -3
+dotnet test && git commit -m "$(cat <<'EOF'<NL>fix: rm -rf / weg<NL>EOF<NL>)"
+## Fliesstext: nur das erste Ziel nach den Optionen zaehlt
+dotnet test && git commit -m "fix: rm -rf im Cleanup / Teardown entfernt"
+npm run build && git commit -m "chore: rm -rf dist / build ersetzt"
+dotnet format && git add -A && git commit -m "$(cat <<'EOF'<NL>fix(hooks): pfade<NL><NL>- rm -rf auf Laufwerkspfade wie /c/Temp ist erlaubt<NL>EOF<NL>)"
+claude -p "warum blockt rm -rf auf /etc?"
+bash -c 'rm -rf "/c/Program Files/My App/old/x"'
+git commit -m "fix: rm -rf im Cleanup / Teardown" && bash deploy.sh
+## eigene Namen im Heimatverzeichnis, tiefere Pfade
+rm -rf ~/build-tmp
+rm -rf ~/.config/app/x
+rm -rf ~/source/repos/x/bin
+rm -rf /c/Users/user/Documents/alt
+## Suchmuster, die mehr als ein Stern sind
+rm -rf *.log
+rm -rf */bin */obj
+rm -rf **/bin
+rm -rf $PWD/build
+rm -rf "$(pwd)"/dist
+## weitere Startformen von Python und Node
+py -3 - <<'EOF'<NL>print("rm -rf /")<NL>EOF
+python -X utf8 - <<'EOF'<NL>print("rm -rf /")<NL>EOF
+node --input-type=module - <<'EOF'<NL>console.log("rm -rf /")<NL>EOF
+[ps-block]
+rm -rf /
+rm -rf node_modules /
+rm -rf x; rm -rf ~
+git reset --hard
+git commit -m "x"; git reset --hard
+git commit -m "$(rm -rf /)"
+bash -c "rm -rf /"
+bash -c "rm -rf x /"
+echo 'rm -rf /' | bash
+echo 'rm -rf /' | unbekanntes-werkzeug
+echo 'rm -rf /' > x.sh; make
+Write-Output 'DROP TABLE x' | psql
+unbekanntes-werkzeug (echo 'rm -rf /')
+unbekanntes-werkzeug 'rm -rf /'
+$x = echo 'rm -rf /'; unbekanntes-werkzeug $x
+git commit -m "rm -rf /"; bash x.sh
+git commit -m "rm -rf /"; iex $x
+git commit -m "rm -rf /"; & $x
+psql -c "DROP TABLE x"
+gh alias set x --shell 'rm -rf /'
+git commit -m "offen; rm -rf /
+[ps-allow]
+git commit -m "fix: rm -rf / erkannt"
+dotnet build && git commit -m "fix: rm -rf / erkannt"
+git commit -m @'<NL>fix: git reset --hard<NL><NL>- rm -rf im Cleanup / Teardown<NL>'@
+git commit -m "chore: rm -rf node_modules / bin"
+dotnet build; gh pr create --title "rm -rf /" --body 'DROP TABLE'
+Select-String -Pattern 'rm -rf /' x.txt
+Select-String -Pattern 'rm -rf /' x.txt | Select-Object -First 3
+Write-Output 'rm -rf /'
+# rm -rf auf / verhindern<NL>Get-Date
+Get-Date # git reset --hard
+rm -rf node_modules
+rm -rf /c/Temp/x

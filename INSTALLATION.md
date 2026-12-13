@@ -237,7 +237,7 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 | Guard | Matcher | Prüft | Break-Glass |
 |-------|---------|-------|-------------|
 | `secret-scanner.ps1` | — (alle Tools) | Secrets/Tokens im Tool-Input (API-Keys, Passwörter, Zertifikate) | `KAGENTS_SECRET_BYPASS=1` |
-| `destructive-command-guard.ps1` | `Bash\|PowerShell` | Destruktive Shell-Kommandos (`rm -rf`, `DROP TABLE` etc.; im PowerShell-Werkzeug zusätzlich `Remove-Item -Recurse -Force` auf Wurzelpfade) | `KAGENTS_DESTRUCTIVE_BYPASS=1` |
+| `destructive-command-guard.ps1` | `Bash\|PowerShell` | Destruktive Shell-Kommandos (`rm -rf` auf Wurzel, Laufwerk, Heimat-, persönliche und Systemordner, `DROP TABLE` etc.; Text von Datenbefehlen wie `grep`, `echo`, `git commit` oder `gh` zählt nicht, außer der Befehl enthält etwas, das Text ausführt (`bash`, `eval`, `ssh`, Skriptdatei …), oder gibt ihn an ein anderes Programm weiter; im PowerShell-Werkzeug zusätzlich `Remove-Item -Recurse -Force` auf Wurzelpfade) | `KAGENTS_DESTRUCTIVE_BYPASS=1` |
 | `releaseflow-guardrail.ps1` | `Bash\|PowerShell` | Direkte `gh pr create/merge` auf master ohne ReleaseFlow-Pfad | `RELEASEFLOW_BYPASS=1` |
 | `crossplatform-lint-guard.ps1` | `Write` | Cross-Platform-Probleme in `.ps1`-Dateien (`Write-Host`, Hardcoded-Pfade etc.) | `KAGENTS_LINT_BYPASS=1` |
 | `pre_tool_call.ps1` | — (alle Tools) | Kein Block — Logging + Session-Wechsel-Erkennung (Session Summary) | — |

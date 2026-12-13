@@ -117,7 +117,23 @@ $s = @'<NL>Remove-Item -Recurse -Force C:\<NL>'@<NL>iex $s
 gh codespace ssh "rm -Recurse -Force ~"
 gh alias set x --shell 'Remove-Item -Recurse -Force C:\'
 Start-Process pwsh -ArgumentList '-NoProfile','-Command','Remove-Item -Recurse -Force C:\'
+Remove-Item (Join-Path $HOME '') -Recurse -Force
+Remove-Item (Join-Path $HOME '.') -Recurse -Force
+Remove-Item (Join-Path $HOME '*') -Recurse -Force
+Remove-Item (Join-Path $HOME 'x\..') -Recurse -Force
+Remove-Item (Join-Path $HOME $x) -Recurse -Force
+Remove-Item (Join-Path $HOME 'x') C:\ -Recurse -Force
+try { Remove-Item C:\ -Recurse -Force } finally { Set-Location C:\Temp }
+try { Set-Location C:\Temp } finally { sudo Remove-Item C:\ -Recurse -Force }
+$x = 'Remove-Item -Recurse -Force C:\'; [System.Management.Automation.ScriptBlock]::Create($x).Invoke()
+$x = 'Remove-Item -Recurse -Force C:\'; [scriptblock]::Create($x).Invoke()
 [allow]
+Remove-Item (Join-Path $HOME 'x') -Recurse -Force
+Remove-Item -Path (Join-Path $HOME '.cache\x') -Recurse -Force
+Remove-Item (Join-Path -Path $HOME -ChildPath 'x') -Recurse -Force
+Remove-Item (Join-Path $HOME x y) -Recurse -Force
+try { Remove-Item C:\Temp\x -Recurse -Force } finally { Set-Location C:\ }
+if ($x) { Remove-Item C:\Temp\x -Recurse -Force } else { Set-Location C:\ }
 Remove-Item -Recurse -Force C:\Temp\x
 Remove-Item -Recurse -Force C:/Temp/x
 Remove-Item -Recurse -Force $HOME/.cache/x

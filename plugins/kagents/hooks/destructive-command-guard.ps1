@@ -11,14 +11,14 @@ $ErrorActionPreference = 'Stop'
     und blockiert es vor der Ausfuehrung. Schreibt jeden Block und jeden Bypass-Vorgang in das
     tagesaktuelle Log.
 
-    Blockierte Patterns:
-        Pattern-Name         Muster
-        -------------------- ------------------------------------------------
-        rm -rf /             rm\s+-rf\s+/
-        rm -rf ~             rm\s+-rf\s+~
-        rm -rf $HOME         rm\s+-rf\s+\$HOME
-        rm -rf *             rm\s+-rf\s+\*
-        git push --force     git\s+push\s+--force(?!-with-lease)
+    Blockierte Kommandos:
+        rm -rf               rekursiv und erzwungen in jeder Schreibweise (-rf, -fr, -r -f, --recursive --force) auf:
+                             / , Laufwerkswurzel (/c, /mnt/c, C:/), ~, $HOME, *, ./*, $PWD
+                             persoenliche Ordner im Heimatverzeichnis (~/Documents, ~/source, ~/.ssh ...)
+                             Ordner der ersten Ebene unter / (/etc, /usr, /home, /tmp ...)
+                             Benutzerordner (/home/x, /c/Users/x), zweite Ebene der Systemordner (/etc/ssh,
+                             /usr/lib, /c/Windows/System32). Alles darunter ist erlaubt, z. B. /c/Temp/x, /tmp/x.
+        git push --force     git\s+push\s+--force(?!-with-lease), auch -f
         git reset --hard     git\s+reset\s+--hard
         DROP TABLE           (?i)\bDROP\s+TABLE\b
         DROP DATABASE        (?i)\bDROP\s+DATABASE\b
@@ -31,11 +31,14 @@ $ErrorActionPreference = 'Stop'
                              (auch Abkuerzungen) auf Wurzelpfade (/, C:\, ~, $HOME, $env:USERPROFILE;
                              -WhatIf erlaubt), siehe Test-PowerShellRootDelete in HookHelpers.ps1
 
-    Allowlist (werden NICHT blockiert, auch wenn ein Block-Muster greifen wuerde):
-        - rm -rf node_modules
-        - rm -rf bin/
-        - rm -rf obj/
-        - git push --force-with-lease
+    Text als Daten (siehe BashCommand.ps1):
+        Kommentare sowie Text in Anfuehrungszeichen und Heredocs von Datenbefehlen (git commit, gh, grep, rg, echo,
+        cat > datei, python mit Heredoc, Select-String, Write-Output ...) blockieren nicht, auch neben einem
+        unbekannten Programm (dotnet build && git commit -m "..."). Sie zaehlen wieder, wenn im Befehl etwas Text ausfuehrt
+        (bash, eval, ssh, xargs, python -c, Skriptdatei ...) oder die Ausgabe an ein anderes Programm geht.
+
+    Eine Allowlist gibt es nicht mehr: rm -rf node_modules, bin/, obj/ und git push --force-with-lease treffen kein
+    Muster, und ein erlaubter Teil hebt die Pruefung der uebrigen Teile nicht auf.
 
     Break-Glass:
         Setze KAGENTS_DESTRUCTIVE_BYPASS=1 in der Shell, um alle Pruefungen zu umgehen.
@@ -63,7 +66,6 @@ if ($env:KAGENTS_DESTRUCTIVE_BYPASS -eq '1') {
 }
 
 # --- PowerShell-Muster: Remove-Item -Recurse -Force auf Wurzelpfade (nur im PowerShell-Werkzeug) ---
-# Vor der Allowlist, damit ein erlaubter Teil (z. B. node_modules) einen Wurzel-Aufruf nicht verdeckt.
 # Ein Fehler in der Pruefung darf die uebrigen Muster nicht ausser Kraft setzen: dann gilt sie als nicht ausgeloest.
 $psRootDelete = $false
 if ($hookData['tool_name'] -eq 'PowerShell') { $psRootDelete = try { Test-PowerShellRootDelete -Command $command } catch { $false } }
@@ -77,47 +79,25 @@ if ($psRootDelete) {
     exit 0
 }
 
-# --- Allowlist (zuerst pruefen — bei Match kein Block) ---
-$allowlist = @(
-    'rm\s+-rf\s+node_modules',
-    'rm\s+-rf\s+bin[/\\]',
-    'rm\s+-rf\s+obj[/\\]',
-    'git\s+push\s+--force-with-lease'
-)
-foreach ($allow in $allowlist) {
-    if ($command -match $allow) { exit 0 }
-}
-
-# --- Block-Patterns ---
-$blockPatterns = [ordered]@{
-    'rm -rf /'         = 'rm\s+-rf\s+/'
-    'rm -rf ~'         = 'rm\s+-rf\s+~'
-    'rm -rf $HOME'     = 'rm\s+-rf\s+\$HOME'
-    'rm -rf *'         = 'rm\s+-rf\s+\*'
-    'git push --force' = 'git\s+push\s+--force(?!-with-lease)'
-    'git reset --hard' = 'git\s+reset\s+--hard'
-    'DROP TABLE'       = '(?i)\bDROP\s+TABLE\b'
-    'DROP DATABASE'    = '(?i)\bDROP\s+DATABASE\b'
-    'TRUNCATE TABLE'   = '(?i)\bTRUNCATE\s+TABLE\b'
-    'chmod 777'        = '\bchmod\s+777\b'
-    'mkfs'             = '\bmkfs\b'
-    'dd if='           = '\bdd\s+if='
-    '> /dev/sd'        = '>\s*/dev/[sh]d[a-z]'
-}
-
-foreach ($entry in $blockPatterns.GetEnumerator()) {
-    if ($command -match $entry.Value) {
-        $patternName = $entry.Key
-
-        # Block-Vorgang notieren (ohne Befehlstext)
-        Write-GuardEvent -EventName 'destructive_guard_block' -HookData $hookData -PatternName $patternName
-
-        Write-Output (ConvertTo-Json ([ordered]@{
-            decision = 'block'
-            reason   = "Destructive Command Guard: Potenziell destruktives Kommando erkannt ('$patternName'). Pruefe den Befehl sorgfaeltig. Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1"
-        }) -Compress)
-        exit 0
+# --- Uebrige Muster: je Segment, mit der Textpruefung als Netz (BashCommand.ps1) ---
+# Laesst sich die Zerlegung nicht laden oder scheitert sie, gilt die bisherige Textpruefung. Nie durchlassen.
+$patternName = try {
+    if (Test-DestructiveHint -Command $command) {
+        . (Join-Path $PSScriptRoot 'BashCommand.ps1')
+        Find-DestructiveShellCommand -Command $command -PowerShell:($hookData['tool_name'] -eq 'PowerShell')
     }
+} catch {
+    Find-DestructiveText -Text $command
+}
+
+if ($patternName) {
+    # Block-Vorgang notieren (ohne Befehlstext)
+    Write-GuardEvent -EventName 'destructive_guard_block' -HookData $hookData -PatternName $patternName
+
+    Write-Output (ConvertTo-Json ([ordered]@{
+        decision = 'block'
+        reason   = "Destructive Command Guard: Potenziell destruktives Kommando erkannt ('$patternName'). Pruefe den Befehl sorgfaeltig. Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1"
+    }) -Compress)
 }
 
 exit 0
