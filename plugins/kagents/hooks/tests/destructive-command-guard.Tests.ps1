@@ -122,6 +122,41 @@ Describe 'destructive-command-guard' {
             ($log -join '') | Should -Not -Match '"command"'
         }
     }
+    Context 'Pruefung je Segment (#277)' {
+        It 'laesst Aufraeumen unter einem Git-Bash-Pfad durch' {
+            Invoke-Guard 'rm -rf /c/Temp/arbeitsordner' | Should -BeNullOrEmpty
+        }
+        It 'laesst grep nach dem Muster durch' {
+            Invoke-Guard 'grep -rn "rm -rf /" logs' | Should -BeNullOrEmpty
+        }
+        It 'blockiert <Cmd>' -TestCases @(
+            @{ Cmd = 'rm -rf /*'; Name = 'rm -rf /' }
+            @{ Cmd = 'rm -rf /c/*'; Name = 'rm -rf /' }
+            @{ Cmd = 'rm -rf node_modules && rm -rf /'; Name = 'rm -rf /' }
+            @{ Cmd = 'git push --force-with-lease && git reset --hard'; Name = 'git reset --hard' }
+            @{ Cmd = 'echo "git reset --hard'; Name = 'git reset --hard' }
+        ) {
+            $result = Invoke-Guard $Cmd | ConvertFrom-Json
+            $result.decision | Should -Be 'block'
+            $result.reason | Should -Match ([regex]::Escape("'$Name'"))
+        }
+        It 'laesst im PowerShell-Werkzeug die Bash-Muster weiter gelten' {
+            (Invoke-Guard 'rm -rf node_modules; git push --force' 'PowerShell' | ConvertFrom-Json).decision | Should -Be 'block'
+        }
+        It 'prueft wie bisher, wenn die Zerlegung nicht geladen werden kann' {
+            $copy = Join-Path $env:CLAUDE_PLUGIN_ROOT 'ohne-zerlegung'
+            $null = New-Item -ItemType Directory -Path $copy -Force
+            foreach ($f in 'destructive-command-guard.ps1', 'HookHelpers.ps1') {
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' $f) -Destination $copy
+            }
+            $prev = $script:GuardPath
+            $script:GuardPath = Join-Path $copy 'destructive-command-guard.ps1'
+            try {
+                (Invoke-Guard 'rm -rf /c/Temp/x' | ConvertFrom-Json).decision | Should -Be 'block'
+                Invoke-Guard 'ls' | Should -BeNullOrEmpty
+            } finally { $script:GuardPath = $prev }
+        }
+    }
     Context 'Break-Glass' {
         It 'laesst rm -rf / durch wenn KAGENTS_DESTRUCTIVE_BYPASS=1' {
             $env:KAGENTS_DESTRUCTIVE_BYPASS = '1'

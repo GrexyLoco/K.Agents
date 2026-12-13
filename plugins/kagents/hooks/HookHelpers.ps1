@@ -223,6 +223,40 @@ function Get-ShellToolCommand {
     ''
 }
 
+function Find-DestructiveText {
+    <#
+    .SYNOPSIS
+        Textpruefung des destructive-command-guard ueber den ganzen Text: liefert den ersten Musternamen oder ''.
+    .DESCRIPTION
+        Bisheriger Stand, gilt als Rueckfall fuer nicht zerlegbare Befehle. Mit -WithoutRemove entfallen die vier
+        rm-Muster, weil Find-RootDelete (BashCommand.ps1) die Loeschziele genauer prueft.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][AllowEmptyString()][string]$Text, [switch]$WithoutRemove)
+
+    $patterns = [ordered]@{
+        'rm -rf /'         = 'rm\s+-rf\s+/'
+        'rm -rf ~'         = 'rm\s+-rf\s+~'
+        'rm -rf $HOME'     = 'rm\s+-rf\s+\$HOME'
+        'rm -rf *'         = 'rm\s+-rf\s+\*'
+        'git push --force' = 'git\s+push\s+(?:--force(?!-with-lease)|-f(?![\w-]))'
+        'git reset --hard' = 'git\s+reset\s+--hard'
+        'DROP TABLE'       = '(?i)\bDROP\s+TABLE\b'
+        'DROP DATABASE'    = '(?i)\bDROP\s+DATABASE\b'
+        'TRUNCATE TABLE'   = '(?i)\bTRUNCATE\s+TABLE\b'
+        'chmod 777'        = '\bchmod\s+777\b'
+        'mkfs'             = '\bmkfs\b'
+        'dd if='           = '\bdd\s+if='
+        '> /dev/sd'        = '>\s*/dev/[sh]d[a-z]'
+    }
+    foreach ($entry in $patterns.GetEnumerator()) {
+        if ($WithoutRemove -and $entry.Key.StartsWith('rm ')) { continue }
+        if ($Text -match $entry.Value) { return $entry.Key }
+    }
+    ''
+}
+
 function ConvertTo-PathCandidate {
     <#
     .SYNOPSIS
@@ -573,13 +607,51 @@ function Get-OptionName {
     $null
 }
 
+function Test-JoinPathBelowRoot {
+    <#
+    .SYNOPSIS
+        Prueft, ob ein Ausdruck (Join-Path <Basis> <Unterpfad>) mit konstantem Unterpfad ist, der sicher unter
+        der Basis liegt. Leer, '.', '*', '..' oder ein dynamischer Unterpfad liefern $false.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][System.Management.Automation.Language.Ast]$Ast)
+
+    if ($Ast -isnot [System.Management.Automation.Language.ParenExpressionAst]) { return $false }
+    $pipeline = $Ast.Pipeline -as [System.Management.Automation.Language.PipelineAst]
+    if (-not $pipeline -or $pipeline.PipelineElements.Count -ne 1) { return $false }
+    $call = $pipeline.PipelineElements[0] -as [System.Management.Automation.Language.CommandAst]
+    if (-not $call -or $call.GetCommandName() -ine 'Join-Path') { return $false }
+
+    $values = [System.Collections.Generic.List[object]]::new()
+    foreach ($el in ($call.CommandElements | Select-Object -Skip 1)) {
+        if ($el -is [System.Management.Automation.Language.CommandParameterAst]) {
+            # Nur die uebliche Reihenfolge -Path, -ChildPath auswerten
+            $expected = if ($values.Count -eq 0) { 'Path' } else { 'ChildPath' }
+            if ($el.Argument -or $el.ParameterName -ine $expected) { return $false }
+            continue
+        }
+        $values.Add($el)
+    }
+    if ($values.Count -lt 2) { return $false }
+    if ($values[0] -isnot [System.Management.Automation.Language.VariableExpressionAst] -and
+        $values[0] -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { return $false }
+    for ($i = 1; $i -lt $values.Count; $i++) {
+        if ($values[$i] -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { return $false }
+        $parts = @($values[$i].Value -split '[\\/]' | Where-Object { $_ -and $_ -ne '.' })
+        if ($parts -contains '..') { return $false }
+        if ($i -eq 1 -and ($parts.Count -eq 0 -or $parts[0] -notmatch '\w')) { return $false }
+    }
+    $true
+}
+
 function Hide-PowerShellDataText {
     <#
     .SYNOPSIS
         Ersetzt nachweislich reine Daten im Befehlstext durch Leerzeichen, damit die Textpruefung sie nicht sieht.
     .DESCRIPTION
-        Immer ausgeblendet: Kommentare und ein Ziel eines Loeschbefehls in Anfuehrungszeichen mit Leerraum,
-        das keine Wurzel ist.
+        Immer ausgeblendet: Kommentare, ein Ziel eines Loeschbefehls in Anfuehrungszeichen mit Leerraum,
+        das keine Wurzel ist, und ein Ziel (Join-Path <Basis> 'x') mit festem Unterpfad.
         Nur ausgeblendet, wenn der ganze Befehl nichts enthaelt, das Text ausfuehren kann (iex, pwsh, cmd,
         bash/sh, ssh, Start-Process, Invoke-Command, [scriptblock]::Create, eval, xargs, & $x, Skriptdateien):
         konstante Zeichenketten als Argumente von Write-Output/echo/Write-Host/Write-Information/Select-String/rg/grep,
@@ -634,6 +706,10 @@ function Hide-PowerShellDataText {
                 }
                 continue
             }
+            if ($isDelete -and (Test-JoinPathBelowRoot -Ast $el)) {
+                $always.Add(@($el.Extent.StartOffset, $el.Extent.EndOffset))
+                continue
+            }
             if (-not (Test-QuotedConstantString -Ast $el)) { continue }
             if ($isDelete) {
                 if ($el.Value -match '\s' -and -not (Test-RootPathText -Path (ConvertTo-PathCandidate $el.Value))) {
@@ -668,7 +744,7 @@ function Hide-PowerShellDataText {
     if (-not $executes) {
         # Textsuche ausserhalb der Datenzeichenketten und Kommentare
         $probe = & $blank $Command @($always, $data)
-        $executes = $probe -match '(?i)\b(?:iex|invoke-expression|invoke-command|icm|pwsh|powershell|cmd|bash|sh|zsh|wsl|ssh|start-process|saps|eval|xargs)\b|\[scriptblock\]::create|\.(?:ps1|sh|cmd|bat)\b'
+        $executes = $probe -match '(?i)\b(?:iex|invoke-expression|invoke-command|icm|pwsh|powershell|cmd|bash|sh|zsh|wsl|ssh|start-process|saps|eval|xargs)\b|\[(?:System\.Management\.Automation\.)?scriptblock\]::create|\.(?:ps1|sh|cmd|bat)\b'
     }
     if ($executes) { $data.Clear() }
     if ($always.Count -eq 0 -and $data.Count -eq 0) { return $Command }
@@ -744,6 +820,17 @@ function Test-PowerShellRootDeleteAst {
             }
         }
         $text = Hide-PowerShellDataText -Command $Command -Ast $ast -Tokens $tokens
+        if ($parseErrors.Count -eq 0) {
+            # Die Klammern eines Anweisungsblocks (try, finally, if, else ...) beenden einen Befehl wie ein
+            # Semikolon: ein Pfad im finally-Block gehoert nicht zum Loeschbefehl im try-Block.
+            $chars = $text.ToCharArray()
+            foreach ($block in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StatementBlockAst] }, $true)) {
+                foreach ($edge in $block.Extent.StartOffset, ($block.Extent.EndOffset - 1)) {
+                    if ($edge -ge 0 -and $chars[$edge] -in '{', '}') { $chars[$edge] = ';' }
+                }
+            }
+            $text = [string]::new($chars)
+        }
     } catch {
         $text = $Command
     }
