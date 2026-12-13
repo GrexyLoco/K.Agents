@@ -424,7 +424,7 @@ function Get-RootDeleteTarget {
     .DESCRIPTION
         Blockiert: /, Laufwerkswurzel (/c, /mnt/c, C:/), das Heimatverzeichnis, jeder Ordner der ersten Ebene
         unter / (/etc, /usr, /home, /tmp ...), Benutzerordner (/home/x, /Users/x, /c/Users/x), die persoenlichen
-        Ordner darin (Documents, .ssh ..., siehe PersonalFolderPattern), die zweite Ebene der Systemordner
+        Ordner darin (Documents, .ssh ..., siehe PersonalFolderPattern, und source/repos), die zweite Ebene der Systemordner
         (/etc/ssh, /usr/lib, /c/Windows/System32) sowie *, ./*, .* und das aktuelle Verzeichnis ($PWD, $(pwd)).
         Alles darunter ist erlaubt, z. B. /c/Temp/x, /tmp/x, ~/.cache/x, *.log. '.', '..' und ein Suchmuster am Ende
         werden aufgeloest. Ein unbekannter Name direkt unter der Wurzel, dem Laufwerk oder dem Heimatverzeichnis
@@ -455,6 +455,8 @@ function Get-RootDeleteTarget {
     foreach ($part in $rest.Split('/')) {
         if ($part -eq '' -or $part -eq '.') { continue }
         if ($part -ne '..') { $parts.Add($part); continue }
+        # $PWD/../x ist dasselbe wie ../x
+        if ($parts.Count -eq 0 -and $kind -eq 'current') { continue }
         if ($parts.Count -eq 0) { return $name }
         $parts.RemoveAt($parts.Count - 1)
     }
@@ -467,11 +469,13 @@ function Get-RootDeleteTarget {
     $unknown = $first -match '^(?:\$\w+|\$\{[^}]*\}|\$\(\))+$'
     if ($kind -eq 'home') {
         if ($parts.Count -eq 1 -and ($unknown -or $first -match $script:PersonalFolderPattern)) { return $name }
+        if (($parts -join '/') -eq 'source/repos') { return $name }
         return ''
     }
     # Leer wird aus /$X/y der Ordner /y
     if ($unknown -and $parts.Count -le 2) { return $name }
     if ($parts.Count -eq 3 -and $first -match '^(?:home|users)$' -and $parts[2] -match $script:PersonalFolderPattern) { return $name }
+    if (($parts -join '/') -match '^(?:home|users)/[^/]+/source/repos$') { return $name }
     if ($kind -eq 'drive') {
         if ($parts.Count -eq 1 -and $first -match '[*?\[{]') { return $name }
         if ($parts.Count -le 2 -and $first -match '^(?:users|windows|program(?: ?files.*)?|programdata|progra~\d)$') { return $name }
@@ -689,6 +693,15 @@ function Get-BashSegmentInfo {
         }
     }
     if ($name -ceq 'tee') { foreach ($argument in $arguments) { if (-not $argument.StartsWith('-')) { $files.Add($argument) } } }
+    if ($name -ceq 'sed' -and ($arguments -cmatch '^(?:-[a-zA-Z]*i|--in-place)')) {
+        # sed -i schreibt in seine Dateien. Ohne -e ist das erste Argument das Skript.
+        $hasScript = [bool]($arguments -cmatch '^(?:-[a-zA-Z]*e$|--expression)')
+        for ($i = 0; $i -lt $arguments.Count; $i++) {
+            if ($arguments[$i] -cmatch '^(?:-[a-zA-Z]*e|--expression)$') { $i++; continue }
+            if (-not $arguments[$i] -or $arguments[$i].StartsWith('-')) { continue }
+            if ($hasScript) { $files.Add($arguments[$i]) } else { $hasScript = $true }
+        }
+    }
     $writes = $false
     foreach ($file in $files) { if ($file -notmatch $script:HarmlessFilePattern) { $writes = $true } }
     $firstWord = if ($words.Count -gt 0) { $words[0].Value } else { '' }

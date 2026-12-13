@@ -12,6 +12,9 @@ $ErrorActionPreference = 'Stop'
     und Input-Vorschau.
 #>
 
+# Zwischenspeicher fuer Get-SecretPatternMap
+$script:SecretPatternMap = $null
+
 function Read-HookStdin {
     <#
     .SYNOPSIS
@@ -888,33 +891,145 @@ function Test-PowerShellRootDelete {
     Test-PowerShellRootDeleteAst -Command $Command
 }
 
+function Get-HexTokenPattern {
+    <#
+    .SYNOPSIS
+        Liefert das Muster fuer lange Hexfolgen (#278).
+    .DESCRIPTION
+        Hexfolgen ab 40 Zeichen gelten als Geheimnis. Genau 40 oder 64 Zeichen hat auch eine Commit-Nummer oder
+        eine SHA-256-Pruefsumme. Diese beiden Laengen zaehlen nur, wenn direkt davor einer dieser Bezuege steht:
+        - Zuweisung: token=, API_KEY=", $env:X_TOKEN = ', "token":", ?access_token=, X-Api-Key: , Authorization: Bearer
+        - Option: --token x, -Token x, '--token', 'x'
+        - Wort als Option: password x, setx GITHUB_TOKEN x (nicht in git log, grep, diff ...: dort ist es ein Suchwort)
+        - Anmeldung: https://user:x@host, curl -u user:x, bekannte Token-Vorsilben (DigitalOcean, SonarQube)
+        Woerter wie monkey, keyboard, author oder tokenizer sind keine Schluesselwoerter. key zaehlt immer, auch in
+        cache-key: der Name verraet nicht sicher, dass der Wert harmlos ist.
+        Alle Wiederholungen vor der Hexfolge sind begrenzt, damit die Laufzeit linear bleibt.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $hex = '[a-f0-9]'
+    $keyword = '(?:token(?!i[sz])|secret(?!ar)|passw(?:or)?d|passphrase|pwd|credential|bearer|auth(?!or(?!i[sz]))|' +
+        '(?<!mon|tur|don|hoc|joc|whis)key(?!board|word|note|stroke|frame|pad)|(?<![a-z])(?:pass|pat|creds?)(?![a-z]))'
+    # Anfuehrungszeichen (auch maskiert), Klammern und Leerraum zwischen Bezug und Wert
+    $open = '[\\"''`$@(\[{<+\s]{0,40}'
+    $separator = '(?:[\\"''`]{1,3}\s{0,3},|[\\"''`]{0,3}\s)' + $open
+
+    $assignment = "$keyword[\w.-]{0,60}[\\""'``\]}\s]{0,40}(?:[:+?!]?={1,3}>?|:[-+?]?|>|-[ic]?(?:eq|ne)\s)$open" +
+        "(?:(?:basic|digest|api-?key|key|token|bearer)\s{1,8}[\\""'``]{0,3})?"
+    # git push --force-with-lease=fix/auth:<sha> nennt einen Branch, kein Geheimnis
+    $assignment = "(?<!--force-with-lease=\S{0,100})$assignment"
+    $option = "(?<![\w./\\-])--?[\w.-]{0,60}$keyword[\w.-]{0,60}$separator"
+    $word = '(?<!\bgit\s(?:[^|;&\r\n]{0,60}\s)?(?:grep|log|diff|show|blame|branch|checkout|switch|merge-base|rev-list)\s[^|;&\r\n]{0,80})' +
+        "(?<![\w./\\`$-])[\w.]{0,60}(?:token|secret|passw(?:or)?d|pwd|bearer|credential|_key)s?\d{0,3}$separator"
+    $curlUser = '(?<![\w-])-(?:[a-z]{0,5}u|-user)[\s="'']{0,5}'
+    $prefix = '(?<![a-z0-9])(?:do[opr]_v1_|sq[apu]_)'
+
+    # Zuerst nur die billige Frage, ob hier 40 Hexzeichen stehen, dann der Bezug
+    "(?<!$hex)(?=$hex{40})(?:" +
+        "(?!(?:$hex{40}|$hex{64})(?!$hex))" +
+        "|(?<=(?:$assignment|$option|$word)(?:0x)?)" +
+        "|(?<=$prefix|$curlUser[^\s""':]{1,80}:)" +
+        "|(?<=$curlUser)(?=$hex{40,64}:)" +
+        "|(?<=://(?:[^\s/@:]{0,80}:)?)(?=$hex{40,64}(?::[^\s/@]{0,80})?@)" +
+    ")$hex{40,}"
+}
+
 function Get-SecretPatternMap {
     <#
     .SYNOPSIS
-        Liefert die Secret-Muster (Name -> Regex), die fuer alle Werkzeuge gelten.
+        Liefert die Secret-Muster (Name -> Regex). Wird je Prozess nur einmal gebaut.
     .DESCRIPTION
         Einzige Quelle fuer secret-scanner (Blockieren) und Hide-SecretText (Schwaerzen im Protokoll).
+        'Generic Hex Token' wendet der Scanner nur auf Shell-Werkzeuge an, die Schwaerzung immer.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param()
 
-    [ordered]@{
+    if ($script:SecretPatternMap) { return $script:SecretPatternMap }
+    $patterns = [ordered]@{
         'GitHub PAT'              = 'ghp_[A-Za-z0-9]{36}'
         'GitHub Fine-grained PAT' = 'github_pat_[A-Za-z0-9_]{82}'
         'AWS Access Key'          = 'AKIA[A-Z0-9]{16}'
-        'AWS Secret Key'          = '(?i)aws.{0,20}[''"][0-9a-zA-Z/+]{40}[''"]'
+        'AWS Secret Key'          = 'aws.{0,20}[''"][0-9a-zA-Z/+]{40}\\{0,3}[''"]'
         'OpenAI Key'              = 'sk-[A-Za-z0-9]{48}'
-        'Azure Connection String' = '(?i)(AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}'
+        'Azure Connection String' = '(AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}'
         'Private Key'             = '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
-        'JWT'                     = 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}'
+        # Nur beim ersten eyJ einer Zeichenfolge ansetzen: passt ein spaeteres, dann auch das erste. Sonst quadratisch.
+        'JWT'                     = '(?<!eyJ[A-Za-z0-9_-]*?)eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}'
+        'Generic Hex Token'       = Get-HexTokenPattern
     }
+    # Gross-/Kleinschreibung egal, wie bisher beim Operator -match des Scanners
+    $options = [System.Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
+    $script:SecretPatternMap = [ordered]@{}
+    foreach ($entry in $patterns.GetEnumerator()) { $script:SecretPatternMap[$entry.Key] = [regex]::new($entry.Value, $options) }
+    $script:SecretPatternMap
+}
+
+function Get-ToolInputText {
+    <#
+    .SYNOPSIS
+        Liefert alle Zeichenketten eines tool_input vor der JSON-Umwandlung, auch verschachtelt.
+    .DESCRIPTION
+        Ein Wert in einem Objekt kommt zusammen mit seinem Namen als "name":"wert", unmaskiert. So wird beides nur
+        einmal geprueft, und ein Name wie token zaehlt als Bezug. Ohne Rekursion, daher ohne Tiefengrenze.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()]$Value)
+
+    $pending = [System.Collections.Generic.Stack[object]]::new()
+    $pending.Push($Value)
+    while ($pending.Count -gt 0) {
+        $current = $pending.Pop()
+        if ($current -is [string]) { $current; continue }
+        if ($current -is [System.Collections.IDictionary]) {
+            foreach ($entry in $current.GetEnumerator()) {
+                if ($entry.Value -is [string]) { "`"$($entry.Key)`":`"$($entry.Value)`"" }
+                else { "`"$($entry.Key)`""; $pending.Push($entry.Value) }
+            }
+        } elseif ($current -is [System.Collections.IEnumerable]) {
+            foreach ($item in $current) { $pending.Push($item) }
+        }
+    }
+}
+
+function Find-SecretPattern {
+    <#
+    .SYNOPSIS
+        Sucht Secret-Muster in einem tool_input und liefert den ersten Musternamen oder ''. Nie den Treffer selbst.
+    .DESCRIPTION
+        Geprueft werden die Zeichenketten vor der JSON-Umwandlung (dort brechen Muster an maskierten
+        Anfuehrungszeichen) und zusaetzlich der JSON-Text: er verbindet benachbarte Eintraege und enthaelt Zahlen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][AllowEmptyString()][string]$ToolName, [AllowNull()]$ToolInput)
+
+    $json = ConvertTo-Json -InputObject $ToolInput -Compress -Depth 100 -WarningAction SilentlyContinue
+    $texts = @(Get-ToolInputText -Value $ToolInput)
+    $isShell = Test-IsShellTool -ToolName $ToolName
+    foreach ($entry in (Get-SecretPatternMap).GetEnumerator()) {
+        $regex = $entry.Value
+        if ($entry.Key -eq 'Generic Hex Token') {
+            if (-not $isShell) { continue }
+            # \f, \b und \u001b enden auf Hexzeichen und wuerden eine Commit-Nummer verlaengern
+            $json = $json -replace '\\(?:u[0-9a-fA-F]{4}|.)', ' '
+        }
+        # Operator statt Methode: Methodenargumente gehen unter Windows an AMSI, das ist bei grossen Texten teuer
+        foreach ($text in $texts) { if ($text -match $regex) { return $entry.Key } }
+        if ($json -match $regex) { return $entry.Key }
+    }
+    ''
 }
 
 function Hide-SecretText {
     <#
     .SYNOPSIS
-        Ersetzt Secret-Treffer (Get-SecretPatternMap plus lange Hex-Folgen) durch [REDACTED:<Name>].
+        Ersetzt Secret-Treffer (Get-SecretPatternMap) durch [REDACTED:<Name>].
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -925,10 +1040,8 @@ function Hide-SecretText {
     # Funktioniert mit echten Zeilenumbruechen und mit JSON-escaptem \n (Punkt trifft alles).
     $keyBlock = '-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?(?:-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\z)'
     $Text = [regex]::Replace($Text, $keyBlock, '[REDACTED:Private Key]', [System.Text.RegularExpressions.RegexOptions]::Singleline)
-    $map = Get-SecretPatternMap
-    $map['Generic Hex Token'] = '[a-fA-F0-9]{40,}'
-    foreach ($entry in $map.GetEnumerator()) {
-        $Text = [regex]::Replace($Text, $entry.Value, "[REDACTED:$($entry.Key)]")
+    foreach ($entry in (Get-SecretPatternMap).GetEnumerator()) {
+        $Text = $entry.Value.Replace($Text, "[REDACTED:$($entry.Key)]")
     }
     $Text
 }
@@ -937,7 +1050,7 @@ function ConvertTo-RedactedValue {
     <#
     .SYNOPSIS
         Liefert eine Kopie des Werts, in der alle Zeichenketten (auch verschachtelt in
-        Hashtables und Arrays) mit Hide-SecretText geschwaerzt sind. Das Original bleibt unveraendert.
+        Hashtables und Arrays, samt Schluesselnamen) mit Hide-SecretText geschwaerzt sind. Das Original bleibt unveraendert.
     #>
     [CmdletBinding()]
     [OutputType([object])]
@@ -948,7 +1061,14 @@ function ConvertTo-RedactedValue {
     if ($Depth -ge 10) { return '[DEPTH]' }
     if ($Value -is [System.Collections.IDictionary]) {
         $copy = [ordered]@{}
-        foreach ($key in $Value.Keys) { $copy[$key] = ConvertTo-RedactedValue -Value $Value[$key] -Depth ($Depth + 1) }
+        # GetEnumerator statt Keys: ein Eintrag namens Keys verdeckt die Eigenschaft
+        foreach ($entry in $Value.GetEnumerator()) {
+            $name = Hide-SecretText -Text "$($entry.Key)"
+            # Zwei geschwaerzte Namen koennen gleich sein
+            $unique = $name
+            for ($n = 2; $copy.Contains($unique); $n++) { $unique = "$name#$n" }
+            $copy[$unique] = ConvertTo-RedactedValue -Value $entry.Value -Depth ($Depth + 1)
+        }
         return $copy
     }
     if ($Value -is [System.Collections.IEnumerable]) {

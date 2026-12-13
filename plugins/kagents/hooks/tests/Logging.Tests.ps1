@@ -207,7 +207,7 @@ Describe 'Guard-Ereignisse' {
             (Get-ChildItem (Join-Path $script:Data 'logs') | Get-Content -Raw) | Should -Not -Match 'BBBB'
         }
         It 'blockiert lange Hex-Folgen auch im PowerShell-Werkzeug (#279)' {
-            $hex = 'ab' * 20
+            $hex = 'ab' * 21
             foreach ($tool in 'Bash', 'PowerShell') {
                 $r = Invoke-HookScript 'secret-scanner.ps1' @{ tool_name = $tool; session_id = 's8'; tool_input = @{ command = "echo $hex" } } $script:Env
                 ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
@@ -575,6 +575,24 @@ Hide-SecretText -Text (Get-Content $In -Raw)
         $raw | Should -Not -Match $body
         $entry = (Get-LogLines $script:Data) | Where-Object { $_.event -eq 'post_tool_use_failure' }
         $entry.error.Length | Should -BeLessOrEqual 203
+    }
+    It 'schwaerzt Hexfolgen nach derselben Regel wie der Scanner (#278)' {
+        $sha = 'a1' * 20
+        Invoke-Hide "git show $sha" | Should -Be "git show $sha"
+        Invoke-Hide "curl -H 'Authorization: Bearer $sha'" | Should -Be "curl -H 'Authorization: Bearer [REDACTED:Generic Hex Token]'"
+        Invoke-Hide "echo $($sha)a1" | Should -Be 'echo [REDACTED:Generic Hex Token]'
+    }
+    It 'schwaerzt Schluesselnamen, Werte unter einem Schluesselwort und Eintraege namens Keys: <Name>' -TestCases @(
+        @{ Name = 'Keys'; Build = { @{ Keys = $script:Secret; b = 'wert1' } } }
+        @{ Name = 'token'; Build = { @{ token = 'a1' * 20; b = 'wert1' } } }
+        @{ Name = 'zwei gleiche Namen nach der Schwaerzung'; Build = { [ordered]@{ $script:Secret = 'wert1'; $script:Secret.Replace('B', 'C') = 'wert2' } } }
+    ) {
+        Invoke-HookScript 'pre_tool_call.ps1' @{ tool_name = 'Bash'; session_id = 's1'; tool_input = (& $Build) } $script:Env | Out-Null
+        $raw = Get-ChildItem (Join-Path $script:Data 'logs') -Filter '*.jsonl' | Get-Content -Raw
+        $raw | Should -Not -Match 'BBBB|CCCC|a1a1'
+        $raw | Should -Match 'REDACTED'
+        $raw | Should -Match 'wert1'
+        if ($Name -like 'zwei*') { $raw | Should -Match 'wert2' }
     }
     It 'Format-InputPreview veraendert die Eingabedaten nicht' {
         $dir = New-TempDir

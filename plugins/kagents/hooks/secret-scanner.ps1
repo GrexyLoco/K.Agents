@@ -7,8 +7,10 @@ $ErrorActionPreference = 'Stop'
     K.Agents PreToolUse-Hook: Scannt tool_input aller Tools auf Secret-Patterns.
 
 .DESCRIPTION
-    Prueft bei jedem Tool-Aufruf den serialisierten tool_input auf bekannte Secret-Muster
-    und blockiert die Ausfuehrung, wenn ein Pattern passt.
+    Prueft bei jedem Tool-Aufruf alle Zeichenketten des tool_input (auch verschachtelt, samt Schluesselnamen)
+    und den serialisierten tool_input auf bekannte Secret-Muster und blockiert die Ausfuehrung, wenn ein
+    Pattern passt. Gross-/Kleinschreibung spielt keine Rolle. Die Muster stehen in HookHelpers.ps1
+    (Get-SecretPatternMap) und gelten auch fuer die Schwaerzung im Protokoll.
 
     Geprueft werden folgende Patterns (alle Tools):
 
@@ -17,15 +19,24 @@ $ErrorActionPreference = 'Stop'
       GitHub PAT              ghp_[A-Za-z0-9]{36}
       GitHub Fine-grained PAT github_pat_[A-Za-z0-9_]{82}
       AWS Access Key          AKIA[A-Z0-9]{16}
-      AWS Secret Key          (?i)aws.{0,20}[''"][0-9a-zA-Z/+]{40}['"]
+      AWS Secret Key          aws.{0,20}['"][0-9a-zA-Z/+]{40}['"]
       OpenAI Key              sk-[A-Za-z0-9]{48}
-      Azure Connection String (?i)(AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}
+      Azure Connection String (AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}
       Private Key             -----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----
       JWT                     eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}
 
     Zusaetzlich bei Bash- und PowerShell-Tool-Aufrufen:
 
-      Generic Hex Token       [a-fA-F0-9]{40,}
+      Generic Hex Token       [a-f0-9]{40,}
+
+    Genau 40 oder 64 Hexzeichen (Commit-Nummer, SHA-256) blockieren nur, wenn direkt davor ein Schluesselwort
+    (token, secret, key, password, passwd, pwd, auth, bearer, credential, pass, pat ...) als Zuweisung, Option oder
+    Header steht oder die Folge Teil einer Anmeldung ist (https://user:x@host, curl -u user:x). Beispiele:
+
+      erlaubt:    git show <sha>, gh api .../compare/<sha>...<sha>, image@sha256:<digest>
+      blockiert:  token=<hex>, --token <hex>, Authorization: Bearer <hex>, cache-key: <hex>
+
+    Nicht erkannt wird eine solche Folge ohne Bezug davor, z. B. echo <hex> | docker login --password-stdin.
 
     Break-Glass-Anleitung:
         Wenn der Scanner einen legitimen Wert faelschlicherweise blockiert, kann der
@@ -57,36 +68,14 @@ if ($env:KAGENTS_SECRET_BYPASS -eq '1') {
     exit 0
 }
 
-# --- Secret-Patterns ---
-$patterns = Get-SecretPatternMap
-
-# --- tool_input als JSON-String serialisieren (scannt alle Felder) ---
-$inputJson = $hookData['tool_input'] | ConvertTo-Json -Compress -Depth 10
-
-# --- Alle Patterns pruefen ---
-foreach ($entry in $patterns.GetEnumerator()) {
-    $patternName = $entry.Key
-    $regex       = $entry.Value
-    if ($inputJson -match $regex) {
-        Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName $patternName
-        Write-Output (ConvertTo-Json ([ordered]@{
-            decision = 'block'
-            reason   = "Secret Scanner: Pattern '$patternName' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
-        }) -Compress)
-        exit 0
-    }
-}
-
-# --- Generic Hex Token: nur bei Bash- und PowerShell-Tool-Aufrufen ---
-if (Test-IsShellTool -ToolName "$($hookData['tool_name'])") {
-    if ($inputJson -match '[a-fA-F0-9]{40,}') {
-        Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName 'Generic Hex Token'
-        Write-Output (ConvertTo-Json ([ordered]@{
-            decision = 'block'
-            reason   = "Secret Scanner: Pattern 'Generic Hex Token' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
-        }) -Compress)
-        exit 0
-    }
+# --- tool_input pruefen: Zeichenketten vor der JSON-Umwandlung und JSON-Text (HookHelpers.ps1) ---
+$patternName = Find-SecretPattern -ToolName "$($hookData['tool_name'])" -ToolInput $hookData['tool_input']
+if ($patternName) {
+    Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName $patternName
+    Write-Output (ConvertTo-Json ([ordered]@{
+        decision = 'block'
+        reason   = "Secret Scanner: Pattern '$patternName' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
+    }) -Compress)
 }
 
 # Kein Match → kein Output, exit 0
