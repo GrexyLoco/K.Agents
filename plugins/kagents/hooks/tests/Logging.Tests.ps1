@@ -67,6 +67,20 @@ Describe 'Manifest und hooks.json' {
         $h.hooks.SessionStart | Should -Not -BeNullOrEmpty
         ($h.hooks.SessionStart | ConvertTo-Json -Depth 10) | Should -Match 'session_start\.ps1'
     }
+    It 'hooks.json deckt Bash und PowerShell bei Waechtern und Protokoll-Hooks ab (#279)' {
+        $h = Get-Content (Join-Path $script:HooksDir 'hooks.json') -Raw | ConvertFrom-Json
+        $matcherOf = {
+            param($Entries, $Script)
+            @($Entries | Where-Object { ($_.hooks.command -join ' ') -match [regex]::Escape($Script) }).matcher
+        }
+        foreach ($s in 'destructive-command-guard.ps1', 'releaseflow-guardrail.ps1') {
+            (& $matcherOf $h.hooks.PreToolUse $s) | Should -Be 'Bash|PowerShell'
+        }
+        foreach ($m in (& $matcherOf $h.hooks.PreToolUse 'pre_tool_call.ps1'), (& $matcherOf $h.hooks.PostToolUse 'post_tool_call.ps1')) {
+            ($m -split '\|') | Should -Contain 'Bash'
+            ($m -split '\|') | Should -Contain 'PowerShell'
+        }
+    }
 }
 
 Describe 'Werkzeug-Protokoll (pre/post)' {
@@ -191,6 +205,15 @@ Describe 'Guard-Ereignisse' {
             $l[0].pattern_name | Should -Be 'GitHub PAT'
             $l[0].session_id | Should -Be 's8'
             (Get-ChildItem (Join-Path $script:Data 'logs') | Get-Content -Raw) | Should -Not -Match 'BBBB'
+        }
+        It 'blockiert lange Hex-Folgen auch im PowerShell-Werkzeug (#279)' {
+            $hex = 'ab' * 20
+            foreach ($tool in 'Bash', 'PowerShell') {
+                $r = Invoke-HookScript 'secret-scanner.ps1' @{ tool_name = $tool; session_id = 's8'; tool_input = @{ command = "echo $hex" } } $script:Env
+                ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
+            }
+            $r = Invoke-HookScript 'secret-scanner.ps1' @{ tool_name = 'Write'; session_id = 's8'; tool_input = @{ content = $hex } } $script:Env
+            $r.Output | Should -BeNullOrEmpty
         }
         It 'notiert Bypass' {
             $e = $script:Env + @{ KAGENTS_SECRET_BYPASS = '1' }

@@ -23,7 +23,7 @@ $ErrorActionPreference = 'Stop'
       Private Key             -----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----
       JWT                     eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}
 
-    Zusaetzlich bei Bash-Tool-Aufrufen:
+    Zusaetzlich bei Bash- und PowerShell-Tool-Aufrufen:
 
       Generic Hex Token       [a-fA-F0-9]{40,}
 
@@ -77,8 +77,8 @@ foreach ($entry in $patterns.GetEnumerator()) {
     }
 }
 
-# --- Generic Hex Token: nur bei Bash-Tool-Aufrufen ---
-if ($hookData['tool_name'] -eq 'Bash') {
+# --- Generic Hex Token: nur bei Bash- und PowerShell-Tool-Aufrufen ---
+if (Test-IsShellTool -ToolName "$($hookData['tool_name'])") {
     if ($inputJson -match '[a-fA-F0-9]{40,}') {
         Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName 'Generic Hex Token'
         Write-Output (ConvertTo-Json ([ordered]@{

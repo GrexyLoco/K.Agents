@@ -91,6 +91,39 @@ Describe 'releaseflow-guardrail' {
                 Should -BeNullOrEmpty
         }
     }
+    Context 'PowerShell-Werkzeug verhaelt sich wie Bash (#279)' {
+        It 'blockiert gh pr create --base master von Feature-Branch' {
+            $result = Invoke-Guard 'gh pr create --base master --title "Test"' $script:FeatureRepo 'PowerShell' | ConvertFrom-Json
+            $result.decision | Should -Be 'block'
+            $result.reason   | Should -Match 'ReleaseFlow-Guardrail'
+        }
+        It 'blockiert gh pr create ohne --base von Feature-Branch (wie Bash)' {
+            $bash = Invoke-Guard 'gh pr create --title "Test"' $script:FeatureRepo 'Bash' | ConvertFrom-Json
+            $ps   = Invoke-Guard 'gh pr create --title "Test"' $script:FeatureRepo 'PowerShell' | ConvertFrom-Json
+            $bash.decision | Should -Be 'block'
+            $ps.decision   | Should -Be 'block'
+            $ps.reason     | Should -Be $bash.reason
+        }
+        It 'laesst gh pr create --base master von release/v* durch' {
+            Invoke-Guard 'gh pr create --base master --title "Stable"' $script:ReleaseRepo 'PowerShell' |
+                Should -BeNullOrEmpty
+        }
+        It 'laesst gh pr create --base dev/v1.0.0 durch' {
+            Invoke-Guard 'gh pr create --base dev/v1.0.0 --title "Feature"' $script:FeatureRepo 'PowerShell' |
+                Should -BeNullOrEmpty
+        }
+        It 'laesst gh pr create in Nicht-RF-Repo durch' {
+            Invoke-Guard 'gh pr create --title "Test"' $script:NonRFRepo 'PowerShell' | Should -BeNullOrEmpty
+        }
+        It 'laesst git status durch' {
+            Invoke-Guard 'git status' $script:FeatureRepo 'PowerShell' | Should -BeNullOrEmpty
+        }
+        It 'notiert den Block mit Werkzeugname PowerShell' {
+            Invoke-Guard 'gh pr create --base master' $script:FeatureRepo 'PowerShell' | Out-Null
+            $log = (Get-ChildItem (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs') -Filter '*.jsonl' | Get-Content -Raw) -join ''
+            $log | Should -Match '"event":"releaseflow_guardrail_block","tool_name":"PowerShell"'
+        }
+    }
     Context 'Normale Bash-Kommandos nicht betroffen' {
         It 'laesst git status durch' {
             Invoke-Guard 'git status' $script:FeatureRepo | Should -BeNullOrEmpty

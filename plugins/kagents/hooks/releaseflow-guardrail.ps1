@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
     K.Agents PreToolUse-Guardrail: Schuetzt den ReleaseFlow-Prozess vor direkten master/main-Merges.
 
 .DESCRIPTION
-    Prueft bei 'gh pr create' und 'gh pr merge' Bash-Kommandos, ob der ReleaseFlow-Branching-
+    Prueft bei 'gh pr create' und 'gh pr merge' Bash- und PowerShell-Kommandos, ob der ReleaseFlow-Branching-
     Prozess eingehalten wird. Blockiert direkte master/main-Merges, wenn der Head-Branch kein
     'release/v*' Branch ist.
 
@@ -46,16 +46,8 @@ $hookData = Read-HookStdin
 # Konstanten
 $UnknownBaseBranch   = 'master/main (unbekannt)'
 
-# Nur Bash-Tool-Aufrufe pruefen
-if ($hookData['tool_name'] -ne 'Bash') { exit 0 }
-
-$toolInput = $hookData['tool_input']
-$command = if ($toolInput -is [hashtable] -and $toolInput.ContainsKey('command')) {
-    $toolInput['command']
-} elseif ($toolInput -is [string]) {
-    $toolInput
-} else { '' }
-
+# Nur Bash- und PowerShell-Tool-Aufrufe pruefen, Befehl aus beiden Werkzeugen lesen
+$command = Get-ShellToolCommand -HookData $hookData
 if (-not $command) { exit 0 }
 
 # Nur relevante Kommandos pruefen

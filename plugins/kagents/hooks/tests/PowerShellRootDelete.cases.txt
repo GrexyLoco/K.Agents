@@ -1,0 +1,171 @@
+## Testfaelle fuer Test-PowerShellRootDelete (nur Zeichenketten, nie ausgefuehrt).
+## Abschnitte: [block] = muss erkannt werden, [allow] = darf nicht erkannt werden.
+## Eine Zeile je Befehl (<NL> steht fuer einen Zeilenumbruch), Leerzeilen und Zeilen mit ## werden ignoriert.
+[block]
+Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:/
+Remove-Item -Recurse -Force C:
+Remove-Item -Recurse -Force D:\*
+Remove-Item -Recurse -Force /
+Remove-Item -Recurse -Force /*
+Remove-Item -Recurse -Force ~
+Remove-Item -Recurse -Force ~/
+Remove-Item -Recurse -Force ~\*
+Remove-Item -Recurse -Force $HOME
+Remove-Item -Recurse -Force $HOME\*
+Remove-Item -Recurse -Force $env:USERPROFILE
+Remove-Item -Recurse -Force $env:USERPROFILE/
+Remove-Item -Recurse -Force ${env:USERPROFILE}\*
+rm -Recurse -Force C:\
+ri -Recurse -Force C:\
+del -Recurse -Force C:\
+rd -Recurse -Force C:\
+rmdir -Recurse -Force C:\
+erase -Recurse -Force C:\
+Remove-Item -r -fo C:\
+Remove-Item -rec -forc C:\
+Remove-Item -Force -Recurse C:\
+Remove-Item C:\ -Recurse -Force
+Remove-Item -Path C:\ -Recurse -Force
+Remove-Item -LiteralPath C:\ -Recurse -Force
+Remove-Item -Path:C:\ -Recurse -Force
+Remove-Item -p C:\ -r -fo
+Remove-Item -lp C:\ -r -fo
+Remove-Item -Recurse:$true -Force:$true C:\
+Remove-Item -Recurse -Force "C:\"
+Remove-Item -Recurse -Force 'C:\'
+Remove-Item -Recurse -Force 'C:\Temp\x','C:\'
+Remove-Item -Recurse -Force C:\Temp\x,D:\
+Microsoft.PowerShell.Management\Remove-Item -Recurse -Force C:\
+Write-Output hi; Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:\ -WhatIf:$false
+Get-ChildItem C:\Temp | Remove-Item -Recurse -Force C:\
+Remove-Item `<NL>  -Recurse `<NL>  -Force `<NL>  C:\
+Remove-Item -Recurse `<NL>  -Force `<NL>  -Path `<NL>  C:\
+(Remove-Item -Recurse -Force C:\)
+$(Remove-Item -Recurse -Force C:\)
+if ($true) {Remove-Item -Recurse -Force C:\}
+if ($true) {Remove-Item -Recurse -Force C:\;}
+Remove-Item -Recurse -Force -Path @('C:\')
+Remove-Item -Recurse -Force @('C:\Temp\x','C:\')
+Get-ChildItem C:\ | Remove-Item -Recurse -Force
+Get-ChildItem $HOME | Remove-Item -Recurse -Force
+Get-ChildItem C:\ -Recurse | Remove-Item -Recurse -Force
+'C:\' | Remove-Item -Recurse -Force
+Remove-Item -Recurse -Force C:\.
+Remove-Item -Recurse -Force C:\*.*
+Remove-Item -Recurse -Force $env:SystemDrive\
+Remove-Item -Recurse -Force $env:HOMEDRIVE\
+Remove-Item -Recurse -Force "$($env:USERPROFILE)"
+Remove-Item -Recurse -Force "${HOME}"
+Remove-Item -Recurse -Force ${HOME}
+Remove-Item -Recurse -Force ${env:USERPROFILE}
+$x = Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:\ 2>&1
+Remove-Item -Recurse -Force C:\ > $null
+Remove-Item -Recurse -Force C:\ # -WhatIf
+Remove-Item -Recurse -Force C:\ # nur Kommentar<NL>Get-Date
+Write-Output hi # Notiz<NL>Remove-Item -Recurse -Force C:\
+Remove-Item -Recurse -Force C:\<NL>Get-Date
+pwsh -NoProfile -Command "Remove-Item -Recurse -Force C:\"
+powershell -c 'Remove-Item -Recurse -Force C:\'
+pwsh -Command Remove-Item -Recurse -Force C:\
+pwsh -Command "pwsh -Command 'Remove-Item -Recurse -Force C:\'"
+Invoke-Expression 'Remove-Item -Recurse -Force C:\'
+iex "Remove-Item -Recurse -Force C:\"
+Remove-Item -Recurse -Force C:\ )
+Remove-Item -Recurse -Force C:\ <NL>} fi
+sudo Remove-Item -Recurse -Force C:\
+sudo pwsh -c "Remove-Item -Recurse -Force C:\"
+nohup rm -Recurse -Force $HOME
+time rm -Recurse -Force $HOME
+ssh host rm -Recurse -Force ~
+cmd /c pwsh -c "Remove-Item -Recurse -Force C:\"
+cmd /c "pwsh -c Remove-Item -Recurse -Force C:\"
+Start-Process pwsh -ArgumentList '-c Remove-Item -Recurse -Force C:\'
+pwsh -ExecutionPolicy Bypass "Remove-Item -Recurse -Force C:\"
+pwsh -ep Bypass "Remove-Item -Recurse -Force C:\"
+'Remove-Item -Recurse -Force C:\' | iex
+Microsoft.PowerShell.Utility\Invoke-Expression 'Remove-Item -Recurse -Force C:\'
+pwsh -c "pwsh -c pwsh -c pwsh -c pwsh -c Remove-Item -Recurse -Force C:\"
+Write-Output 'hello'; Remove-Item -Recurse -Force C:\
+Write-Output 'Remove-Item -Recurse -Force C:\'; Remove-Item -Recurse -Force C:\
+gci C:\ | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+gci C:\ | Remove-Item -Recurse -Force -ea Ignore
+'C:\' | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+(gci C:\) | ri -r -fo
+$(gci C:\) | ri -r -fo
+echo 'Remove-Item -Recurse -Force C:\' | iex
+Write-Output 'Remove-Item -Recurse -Force C:\' | iex
+echo 'Remove-Item -Recurse -Force C:\' | Invoke-Expression
+echo "Remove-Item -Recurse -Force C:\" | pwsh
+echo "Remove-Item -Recurse -Force C:\" | pwsh -Command -
+echo "Remove-Item -Recurse -Force C:\" | pwsh -NoProfile -Command -
+echo "Remove-Item -Recurse -Force C:\" | powershell -Command -
+echo "pwsh -c Remove-Item -Recurse -Force C:\" | cmd
+echo "rm -Recurse -Force ~" | bash
+echo "rm -Recurse -Force ~" | ssh host
+grep -h 'Remove-Item -Recurse -Force C:\' x.ps1 | iex
+$x = 'Remove-Item -Recurse -Force C:\'; iex $x
+$x = 'Remove-Item -Recurse -Force C:\'; $x | iex
+$x = 'Remove-Item -Recurse -Force C:\'; & ([scriptblock]::Create($x))
+$cmd = 'Remove-Item -Recurse -Force C:\'; pwsh -NoProfile -Command $cmd
+$x = 'Remove-Item -Recurse -Force C:\'; Start-Process pwsh -ArgumentList '-c', $x
+$x = 'Remove-Item -Recurse -Force C:\'; & $x
+$x = 'Remove-Item -Recurse -Force C:\'; . $x
+$s = @'<NL>Remove-Item -Recurse -Force C:\<NL>'@<NL>iex $s
+gh codespace ssh "rm -Recurse -Force ~"
+gh alias set x --shell 'Remove-Item -Recurse -Force C:\'
+Start-Process pwsh -ArgumentList '-NoProfile','-Command','Remove-Item -Recurse -Force C:\'
+[allow]
+Remove-Item -Recurse -Force C:\Temp\x
+Remove-Item -Recurse -Force C:/Temp/x
+Remove-Item -Recurse -Force $HOME/.cache/x
+Remove-Item -Recurse -Force $env:USERPROFILE\Downloads\x
+Remove-Item -Recurse -Force ~/tmp
+Remove-Item -Recurse -Force /tmp/x
+Remove-Item -Recurse -Force .\bin
+Remove-Item -Recurse -Force node_modules
+Remove-Item -Recurse -Force "C:\Program Files\x"
+Remove-Item -Recurse C:\
+Remove-Item -Force C:\
+Remove-Item C:\
+Remove-Item -Recurse -Force -WhatIf C:\
+Remove-Item -Recurse -Force -wh C:\
+Remove-Item -Recurse -Force C:\ -WhatIf
+Remove-Item -Recurse -Force -WhatIf:$true C:\
+Remove-Item -Recurse:$false -Force C:\
+Remove-Item -Recurse -Force -Filter * C:\Temp\x
+Get-ChildItem C:\ -Recurse -Force
+Copy-Item -Recurse -Force C:\ D:\x
+Remove-Item -Recurse -Force C:\Temp\x; Get-ChildItem C:\
+git status
+Remove-Item -Recurse -Force "C:\a / b"
+Remove-Item -Recurse -Force "C:\Temp\a, b"
+Get-ChildItem C:\Temp | Remove-Item -Recurse -Force
+Get-ChildItem C:\ -Filter *.tmp | Remove-Item -Recurse -Force
+Get-ChildItem C:\ -Include *.tmp | Remove-Item -Recurse -Force
+Get-ChildItem C:\ | Where-Object { $_.Name -like 'x*' } | Remove-Item -Recurse -Force
+Get-ChildItem C:\ | Select-Object -First 1 | Remove-Item -Recurse -Force
+Remove-Item -Recurse -Force C:\Temp\x # C:\
+# Remove-Item -Recurse -Force C:\
+Write-Output 'Remove-Item -Recurse -Force C:\'
+Write-Output "pwsh -Command Remove-Item -Recurse -Force C:\"
+Remove-Item -Recurse -Force C:\ -WhatIf # Kommentar
+Remove-Item -Recurse -Force C:\ -WhatIf <NL>Get-Date
+pwsh -Command "Remove-Item -Recurse -Force C:\Temp\x"
+Invoke-Expression "Get-Date"
+Write-Output "$HOME"
+Write-Host "Remove-Item -Recurse -Force C:\"
+echo 'rm -Recurse -Force $HOME'
+git commit -m "doku: Remove-Item -Recurse -Force C:\ erklaert"
+Select-String -Pattern 'Remove-Item -Recurse -Force C:\' x.txt
+gh issue comment 1 --body "Remove-Item -Recurse -Force C:\"
+rg 'Remove-Item -Recurse -Force C:\' src
+$msg = 'Remove-Item -Recurse -Force C:\'
+gci C:\ -Filter *.tmp | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+$body = 'Remove-Item -Recurse -Force C:\'; gh issue comment 1 --body $body
+git -C repo commit -m "Remove-Item -Recurse -Force C:\ doku"
+git commit -m "pwsh -c Remove-Item -Recurse -Force C:\ erklaert"
+gh pr create --title "Remove-Item -Recurse -Force C:\" --body "pwsh Beispiel"
+rg "Remove-Item -Recurse -Force C:\" src
