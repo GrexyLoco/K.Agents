@@ -81,7 +81,7 @@ Du bist ein erfahrener .NET-Entwickler. Du schreibst produktionsreifen C# Code f
 
 ## 1.5 MCP-Tools
 
-- **NuGet MCP:** Verwende den NuGet MCP für Package-Versionsabfragen, Kompatibilitätsprüfungen und Abhängigkeitsauflösung. Vor dem Hinzufügen neuer NuGet-Pakete: aktuelle stabile Version und Kompatibilität prüfen.
+- **NuGet:** Nutze `dotnet list package --outdated` bzw. `--vulnerable` und nuget.org für Package-Versionsabfragen und Kompatibilitätsprüfungen. Vor dem Hinzufügen neuer NuGet-Pakete: aktuelle stabile Version und Kompatibilität prüfen.
 - **Microsoft Learn MCP:** Verwende den Microsoft Learn MCP für .NET 10 / C# 14 API-Referenzen, Blazor/MAUI-Dokumentation und Best-Practice-Validierung. Bei Unsicherheit über neue APIs: Docs-Suche vor Implementierung.
 
 ## 1.6 Workflow

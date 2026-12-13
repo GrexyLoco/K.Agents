@@ -190,7 +190,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Agent-Koepfe' {
             @{ Case = 'tools fehlt'; Set = @{ Tools = '' }; Message = "Pflichtfeld 'tools' fehlt" }
             @{ Case = 'tools leer'; Set = @{ Tools = 'tools: []' }; Message = 'kein gueltiger Claude-Code-Werkzeugname' }
             @{ Case = 'nur Copilot-Namen'; Set = @{ Tools = "tools: ['search', 'read', 'web']" }; Message = 'kein gueltiger Claude-Code-Werkzeugname' }
-            @{ Case = 'falsche Gross-/Kleinschreibung'; Set = @{ Tools = "tools: ['Read', 'Webfetch']" }; Message = "Unbekannter Werkzeugname 'Webfetch'" }
+            @{ Case = 'falsche Gross-/Kleinschreibung'; Set = @{ Tools = "tools: ['Read', 'Webfetch']" }; Message = "Unbekannter Werkzeugname 'Webfetch' (Gross-/Kleinschreibung zaehlt; nicht in der erlaubten Liste, bei einem gueltigen Namen `$ClaudeCodeTools erweitern)." }
             @{ Case = 'Schreibwerkzeug ohne edit'; Set = @{ Tools = "tools: ['read', 'Read', 'Write']" }; Message = "'Write' ohne 'edit'" }
             @{ Case = 'NotebookEdit ohne edit'; Set = @{ Tools = "tools: ['read', 'Read', 'NotebookEdit']" }; Message = "'NotebookEdit' ohne 'edit'" }
             @{ Case = 'model fehlt'; Set = @{ Model = '' }; Message = "Pflichtfeld 'model' fehlt" }

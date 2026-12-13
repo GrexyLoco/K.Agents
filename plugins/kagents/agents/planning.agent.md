@@ -272,7 +272,7 @@ Die Erstellung läuft über die GitHub CLI (`gh`) in der Shell (Bash bzw. PowerS
 
 **Reihenfolge:**
 1. Labels prüfen/anlegen: `gh label list`, fehlende mit `gh label create <name> --description "..." --color <hex>`
-2. Milestone anlegen (mit Deadline): `gh api repos/{owner}/{repo}/milestones -f title="vX.Y.Z" -f due_on="YYYY-MM-DDT00:00:00Z"`. Existiert er schon, nimm den vorhandenen.
+2. Milestone anlegen (mit Deadline): `gh api "repos/{owner}/{repo}/milestones" -f title="vX.Y.Z" -f due_on="YYYY-MM-DDT00:00:00Z"` (Endpunkt immer in Anführungszeichen: PowerShell liest `{…}` sonst als Skriptblock). Existiert er schon, nimm den vorhandenen.
 3. Epic-Issues anlegen (mit Milestone + Label `epic`)
 4. Story-Issues anlegen (mit Milestone und Bereichs-Labels), danach dem Epic zuordnen
 5. Abhängigkeiten setzen
@@ -284,9 +284,32 @@ Die Erstellung läuft über die GitHub CLI (`gh`) in der Shell (Bash bzw. PowerS
 gh issue create --title "<Titel>" --body-file "<Pfad zur Datei>" --milestone "vX.Y.Z" --label epic
 ```
 
+Schreibe die Datei so, dass die Shell den Inhalt nicht verändert (einfach quotierter Here-String bzw. quotiertes Heredoc, kein `-Encoding utf8` mit BOM):
+
+```powershell
+$body = Join-Path ([IO.Path]::GetTempPath()) 'issue-epic-1.md'
+@'
+Text mit $Zeichen, Umlauten und `Backticks`
+'@ | Set-Content -LiteralPath $body -Encoding utf8NoBOM
+```
+
+```bash
+body="$(mktemp)"
+cat > "$body" <<'EOF'
+Text mit $Zeichen, Umlauten und `Backticks`
+EOF
+```
+
 Lösche die Textdateien danach wieder, und zwar nur die, die du selbst angelegt hast.
 
-**Beziehungen:** Sub-Issues und Abhängigkeiten legst du über `gh api` nur an, soweit die GitHub-REST-Dokumentation den Endpunkt beschreibt (Sub-Issues: `repos/{owner}/{repo}/issues/{issue_number}/sub_issues`, Abhängigkeiten: `.../dependencies/blocked_by`). Beide erwarten die numerische Issue-ID (`gh api repos/{owner}/{repo}/issues/<nr> --jq .id`), nicht die Issue-Nummer. Schlägt ein Aufruf fehl oder ist der Endpunkt im Repository nicht verfügbar, schreibe die Verknüpfung als Link im Issue-Text (`Teil von #12`, `Blockiert von #13`) und nenne das in der Zusammenfassung.
+**Beziehungen:** Sub-Issues und Abhängigkeiten legst du über `gh api` nur an, soweit die GitHub-REST-Dokumentation den Endpunkt beschreibt ). Beide erwarten die numerische Issue-ID (`gh api "repos/{owner}/{repo}/issues/<nr>" --jq .id`), nicht die Issue-Nummer, und `-F` (Zahl), nicht `-f` (Text):
+
+```text
+gh api "repos/{owner}/{repo}/issues/<epic-nr>/sub_issues" -F sub_issue_id=<id des Story-Issues>
+gh api "repos/{owner}/{repo}/issues/<nr>/dependencies/blocked_by" -F issue_id=<id des blockierenden Issues>
+```
+
+Schlägt ein Aufruf fehl oder ist der Endpunkt im Repository nicht verfügbar, schreibe die Verknüpfung als Link im Issue-Text (`Teil von #12`, `Blockiert von #13`) und nenne das in der Zusammenfassung.
 
 **Typ-Labels:**
 - `epic` – Kennzeichnet ein Epic-Issue (Parent)

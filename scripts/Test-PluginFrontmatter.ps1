@@ -155,7 +155,7 @@ function Test-AgentTool {
     foreach ($name in $names) {
         $isMcp = $name -clike 'mcp__*' -or $name.Contains('/')
         if (-not $isMcp -and ($script:ClaudeCodeTools + $script:CopilotToolAliases) -cnotcontains $name) {
-            "Unbekannter Werkzeugname '$name' (Gross-/Kleinschreibung zaehlt; nicht in der erlaubten Liste, bei einem gueltigen Namen $ClaudeCodeTools erweitern)."
+            "Unbekannter Werkzeugname '$name' (Gross-/Kleinschreibung zaehlt; nicht in der erlaubten Liste, bei einem gueltigen Namen `$ClaudeCodeTools erweitern)."
         }
         if ($script:ClaudeCodeWriteTools -ccontains $name -and $names -cnotcontains 'edit') {
             "Schreibwerkzeug '$name' ohne 'edit': Agents ohne 'edit' duerfen keine Dateien schreiben."

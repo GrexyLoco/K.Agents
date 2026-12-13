@@ -332,7 +332,7 @@ Der Befehl `claude mcp add --transport http github https://api.githubcopilot.com
 }
 ```
 
-Quelle: [VS Code — MCP-Server](https://code.visualstudio.com/docs/copilot/customization/mcp-servers).
+Quelle: [VS Code — MCP-Server](https://code.visualstudio.com/docs/copilot/customization/mcp-servers) und [MCP-Konfiguration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration). Dort steht auch: Server mit `inputs` werden nicht an Copilot-Harness-Sitzungen weitergereicht.
 
 > **Update von einer älteren Version:** Bis 1.21 brachte das Plugin den GitHub-Server selbst mit. Nach dem Update verschwindet er. Wer ihn braucht, ergänzt ihn wie oben.
 
