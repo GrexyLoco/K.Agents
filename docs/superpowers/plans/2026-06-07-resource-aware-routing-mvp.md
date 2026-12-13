@@ -56,7 +56,7 @@
 
 **Neue Test-Dateien (`tests/K.Switchboard.Tests/Resources/`):** je Komponente (siehe Tasks).
 
-**Eval/Docs:** `plugins/kagents/agents/*/evals/run-evals.ps1` (erweitern), `k.switchboard.net/docs/eval-measurement.md` (neu), `resource-aware-routing.md` (neu), `configuration.md` + `troubleshooting.md` (erweitern).
+**Eval/Docs:** `plugins/kagents/evals/*/run-evals.ps1` (erweitern), `k.switchboard.net/docs/eval-measurement.md` (neu), `resource-aware-routing.md` (neu), `configuration.md` + `troubleshooting.md` (erweitern).
 
 ---
 
@@ -1650,7 +1650,7 @@ Commit `feat(switchboard): ResourceGate in endpoint + DI + default-config` (Bull
 ## Task 9: Eval-Measurement (Mess-Erweiterung + 1 realer Lauf + Doku)
 
 **Files:**
-- Modify: `plugins/kagents/agents/commit-messenger/evals/run-evals.ps1` (und `code-reviewer/evals/run-evals.ps1`)
+- Modify: `plugins/kagents/evals/commit-messenger/run-evals.ps1` (und `code-reviewer/run-evals.ps1`)
 - Create: `k.switchboard.net/docs/eval-measurement.md`
 - Modify: Default-Config `HardwareClasses[*].models` (reale Klasse mit gemessenem `peakRamMb`)
 
@@ -1674,7 +1674,7 @@ Ergänze zusätzlich einen Abruf von Ollama `/api/ps` direkt nach dem Call, um d
 
 - [ ] **Step 2: Run one real measurement pass**
 
-Run (aus `plugins/kagents/agents/commit-messenger/evals/`): `./run-evals.ps1 -Models 'llama3.2:3b'` und `'qwen2.5-coder:7b'`.
+Run (aus `plugins/kagents/evals/commit-messenger/`): `./run-evals.ps1 -Models 'llama3.2:3b'` und `'qwen2.5-coder:7b'`.
 Erfasse die realen `peakRamMb`-Werte für die hiesige HW-Klasse (`cpu-low`, 15,4 GB CPU-only). Notiere die Werte.
 
 - [ ] **Step 3: Create eval-measurement.md**
