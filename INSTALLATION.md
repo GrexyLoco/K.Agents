@@ -275,7 +275,7 @@ Der `commit-msg` Hook wird als nativer git Hook installiert — er läuft bei JE
 **Bestehende Nutzer** (Upgrade von einer früheren Version): Der `conventional-commit-guard` PreToolUse-Hook wurde entfernt. Falls er noch in `~/.claude/settings.json` registriert ist, muss der Eintrag manuell gelöscht werden:
 1. `~/.claude/settings.json` öffnen
 2. Den Block mit `conventional-commit-guard.ps1` aus `hooks.PreToolUse` entfernen
-3. Alternativ: `Install-Hooks.ps1 -Uninstall` + `Install-Hooks.ps1` ausführen (registriert alle aktuellen Hooks neu)
+3. Alternativ: `Install-Hooks.ps1 -Uninstall` + `Install-Hooks.ps1` ausführen (registriert alle aktuellen Hooks neu). `-Uninstall` (gleiche Logik wie `Uninstall-Hooks.ps1`; nur dieses hat `-WhatIf` zur Vorschau) entfernt nur K.Agents-Hooks; fremde Hooks und übrige Einstellungen bleiben erhalten, der `hooks`-Block verschwindet nur, wenn er danach leer ist. Einträge, die sich nicht eindeutig K.Agents zuordnen lassen, bleiben bestehen und werden in der Ausgabe genannt.
 
 > **Wichtig:** Hooks werden von **Visual Studio 2026** nicht unterstützt (kein Plugin-System für Hooks).
 

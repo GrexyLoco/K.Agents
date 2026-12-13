@@ -30,10 +30,16 @@
     - project: Aendert .claude/settings.json im aktuellen Repo
 
 .PARAMETER Uninstall
-    Entfernt die K.Agents Hooks aus der Zielkonfiguration.
+    Entfernt ausschliesslich die K.Agents Hooks aus der Zielkonfiguration. Fremde
+    Hooks, Matcher und uebrige Einstellungen bleiben erhalten; der hooks-Block
+    verschwindet nur, wenn er danach leer ist. Eintraege mit einem eigenen
+    Skriptnamen oder kagents-Pfad, die sich nicht eindeutig K.Agents zuordnen
+    lassen, bleiben erhalten und werden in der Ausgabe genannt (auch bei der
+    Installation). Gleiche Logik wie Uninstall-Hooks.ps1 (nur dort gibt es -WhatIf).
 
 .PARAMETER Force
-    Ueberschreibt bestehende Hook-Eintraege ohne Rueckfrage.
+    Ersetzt bestehende K.Agents-Hook-Eintraege ohne Rueckfrage (keine Duplikate);
+    fremde Hooks bleiben unveraendert.
 
 .EXAMPLE
     .\Install-Hooks.ps1
@@ -83,15 +89,8 @@ $preToolScript    = Join-Path $hooksDir 'pre_tool_call.ps1'
 $guardrailScript  = Join-Path $hooksDir 'releaseflow-guardrail.ps1'
 $postToolScript   = Join-Path $hooksDir 'post_tool_call.ps1'
 
-function Get-ClaudeSettingsPath {
-    [CmdletBinding()]
-    param([string]$Scope)
-    if ($Scope -eq 'user') {
-        $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-        return Join-Path $userHome '.claude' 'settings.json'
-    }
-    return Join-Path (Get-Location) '.claude' 'settings.json'
-}
+# Gemeinsame Logik (Settings-Pfad, Hook-Erkennung, Uninstall, atomares Schreiben)
+. (Join-Path $PSScriptRoot 'HookSettings.ps1')
 
 function New-ClaudeHookEntry {
     [CmdletBinding()]
@@ -109,123 +108,48 @@ function New-ClaudeHookEntry {
     }
 }
 
-function Test-IsLegacyHookEntry {
-    <#
-    .SYNOPSIS
-        Prueft ob ein Hook-Eintrag das veraltete Muster verwendet.
-    .DESCRIPTION
-        Erkennt Legacy-Eintraege die mit powershell.exe (5.1) ausgefuehrt werden:
-        - Eintrag hat eine 'shell'-Property (neues Format hat keine)
-        - command nutzt '& "' (PS-Invoke-Syntax statt direktem pwsh-Aufruf)
-    #>
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param([Parameter(Mandatory)][hashtable]$HookEntry)
-    if ($HookEntry.ContainsKey('shell')) { return $true }
-    if ($HookEntry.ContainsKey('command') -and $HookEntry['command'] -match '^\s*&\s+"') { return $true }
-    return $false
-}
-
-function Remove-LegacyHookEntries {
-    <#
-    .SYNOPSIS
-        Entfernt veraltete K.Agents Hook-Eintraege aus dem hooks-Block.
-    .DESCRIPTION
-        Durchsucht alle Hook-Typen (PreToolUse, PostToolUse) nach Eintraegen
-        mit dem Legacy-Muster und entfernt diese. Fremde Hooks (kein kagents-Bezug)
-        bleiben unveraendert.
-        Gibt $true zurueck wenn mindestens ein Legacy-Eintrag entfernt wurde.
-    #>
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param([Parameter(Mandatory)][hashtable]$Settings)
-
-    if (-not $Settings.ContainsKey('hooks')) { return $false }
-
-    $removed = $false
-    foreach ($hookType in @('PreToolUse', 'PostToolUse')) {
-        if (-not $Settings['hooks'].ContainsKey($hookType)) { continue }
-        $matchers = $Settings['hooks'][$hookType]
-        $updatedMatchers = [System.Collections.Generic.List[object]]::new()
-        foreach ($matcher in $matchers) {
-            if (-not $matcher.ContainsKey('hooks')) {
-                $updatedMatchers.Add($matcher)
-                continue
-            }
-            $filteredHooks = [System.Collections.Generic.List[object]]::new()
-            foreach ($hook in $matcher['hooks']) {
-                $isKAgentsHook = $hook.ContainsKey('command') -and
-                    $hook['command'] -match 'kagents|pre_tool_call|post_tool_call|releaseflow-guardrail'
-                if ($isKAgentsHook -and (Test-IsLegacyHookEntry -HookEntry $hook)) {
-                    $removed = $true
-                } else {
-                    $filteredHooks.Add($hook)
-                }
-            }
-            # Matcher beibehalten wenn noch Hooks verbleiben; leere Matcher weglassen
-            if ($filteredHooks.Count -gt 0) {
-                $matcher['hooks'] = $filteredHooks.ToArray()
-                $updatedMatchers.Add($matcher)
-            }
-        }
-        $Settings['hooks'][$hookType] = $updatedMatchers.ToArray()
-    }
-    return $removed
-}
-
 function Install-ClaudeHooks {
     [CmdletBinding()]
     param([string]$Scope, [switch]$Uninstall, [switch]$Force)
 
-    $settingsPath = Get-ClaudeSettingsPath -Scope $Scope
-    $settings = if (Test-Path $settingsPath) {
-        Get-Content $settingsPath -Raw | ConvertFrom-Json -AsHashtable
-    } else { @{} }
-
+    # Uninstall: gemeinsame Logik mit Uninstall-Hooks.ps1 (entfernt nur K.Agents-Hooks)
     if ($Uninstall) {
-        if ($settings.ContainsKey('hooks')) {
-            $settings.Remove('hooks')
-            $settingsDir = Split-Path $settingsPath -Parent
-            if (-not (Test-Path $settingsDir)) {
-                New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
-            }
-            $settings | ConvertTo-Json -Depth 10 | Set-Content $settingsPath -Encoding utf8
-            Write-Output "K.Agents Hooks entfernt aus: $settingsPath"
-        } else {
-            Write-Output "Keine Hooks gefunden in: $settingsPath"
-        }
+        Invoke-KAgentsHookUninstall -Scope $Scope -HooksDir $hooksDir
         return
     }
 
+    $settingsPath = Get-ClaudeSettingsPath -Scope $Scope
+    # Strikt lesen (kein stilles Verwerfen von Kommentaren u. a.); Format und Reihenfolge bleiben erhalten
+    if (Test-Path -LiteralPath $settingsPath) {
+        $root = Read-ClaudeSettingsNode -Path $settingsPath
+    } else {
+        $root = [System.Text.Json.Nodes.JsonObject]::new()
+    }
+    Assert-HooksNodeType -Root $root -Path $settingsPath
+
     # Legacy-Migration: veraltete Eintraege (shell: powershell / & "...") automatisch ersetzen
-    $legacyMigrated = Remove-LegacyHookEntries -Settings $settings
+    $legacy = Remove-KAgentsHookNode -Root $root -HooksDir $hooksDir -LegacyOnly
+    Write-KAgentsUncertainHint -Uncertain $legacy.Uncertain
+    $legacyMigrated = $legacy.Removed.Count -gt 0
     if ($legacyMigrated) {
         Write-Warning "Veraltete K.Agents Hook-Eintraege (powershell.exe/& `"-Muster) wurden migriert."
         Write-Warning "Schreibe neue Eintraege mit pwsh -NoProfile -File..."
     }
 
-    if (-not $legacyMigrated -and $settings.ContainsKey('hooks') -and -not $Force) {
-        $existingHooks = $settings['hooks']
-        $hasKAgentsHook = $false
-        foreach ($hookType in @('PreToolUse', 'PostToolUse')) {
-            if ($existingHooks.ContainsKey($hookType)) {
-                foreach ($matcher in $existingHooks[$hookType]) {
-                    if ($matcher.ContainsKey('hooks')) {
-                        foreach ($hook in $matcher['hooks']) {
-                            if ($hook.ContainsKey('command') -and $hook['command'] -match 'kagents') { $hasKAgentsHook = $true }
-                        }
-                    }
-                }
-            }
-        }
-        if ($hasKAgentsHook) {
+    if (-not $legacyMigrated -and -not $Force) {
+        $probe = Remove-KAgentsHookNode -Root $root -HooksDir $hooksDir -DryRun
+        if (@($probe.RemovedEvents | Where-Object { $_ -in @('PreToolUse', 'PostToolUse') }).Count -gt 0) {
             Write-Warning "K.Agents Hooks bereits vorhanden in: $settingsPath"
             Write-Warning 'Nutze -Force zum Ueberschreiben oder -Uninstall zum Entfernen.'
             return
         }
     }
+    if ($Force -or $legacyMigrated) {
+        # Vorhandene eigene Eintraege ersetzen statt verdoppeln (auch nach Legacy-Migration); fremde bleiben
+        [void](Remove-KAgentsHookNode -Root $root -HooksDir $hooksDir)
+    }
 
-    $hooksConfig = @{
+    $hooksConfig = [ordered]@{
         PreToolUse = @(
             @{ matcher = 'Bash|PowerShell'; hooks = @( New-ClaudeHookEntry -ScriptPath $guardrailScript ) }
             @{ matcher = '';     hooks = @( New-ClaudeHookEntry -ScriptPath $preToolScript   ) }
@@ -235,26 +159,25 @@ function Install-ClaudeHooks {
         )
     }
 
-    # Hooks mergen: bestehende Nicht-K.Agents-Eintraege beibehalten, kagents-Eintraege anfuegen
-    if (-not $settings.ContainsKey('hooks')) { $settings['hooks'] = @{} }
+    # Hooks mergen: bestehende Eintraege beibehalten, kagents-Eintraege anfuegen
+    if (-not $root.ContainsKey('hooks')) { $root['hooks'] = [System.Text.Json.Nodes.JsonObject]::new() }
+    $hooksNode = $root['hooks']
     foreach ($hookType in $hooksConfig.Keys) {
-        $merged = [System.Collections.Generic.List[object]]::new()
-        if ($settings['hooks'].ContainsKey($hookType)) {
-            foreach ($entry in @($settings['hooks'][$hookType])) {
-                $merged.Add($entry)
+        if ($hooksNode.ContainsKey($hookType)) {
+            $arr = $hooksNode[$hookType]
+            if ($arr -isnot [System.Text.Json.Nodes.JsonArray]) {
+                throw "Settings-Datei: 'hooks.$hookType' muss ein Array sein, nichts geaendert: $settingsPath"
             }
+        } else {
+            $arr = [System.Text.Json.Nodes.JsonArray]::new()
+            $hooksNode[$hookType] = $arr
         }
         foreach ($entry in @($hooksConfig[$hookType])) {
-            $merged.Add($entry)
+            $arr.Add([System.Text.Json.Nodes.JsonNode]::Parse((ConvertTo-Json -InputObject $entry -Depth 10 -Compress)))
         }
-        $settings['hooks'][$hookType] = $merged.ToArray()
     }
 
-    $settingsDir = Split-Path $settingsPath -Parent
-    if (-not (Test-Path $settingsDir)) {
-        New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
-    }
-    $settings | ConvertTo-Json -Depth 10 | Set-Content $settingsPath -Encoding utf8
+    Write-ClaudeSettingsText -Path $settingsPath -Text ($root.ToJsonString((Get-JsonOption)))
 
     Write-Output "K.Agents Hooks installiert ($Scope): $settingsPath"
     Write-Output ''

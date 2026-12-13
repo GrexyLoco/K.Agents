@@ -297,10 +297,10 @@ Remove-Item Env:RELEASEFLOW_BYPASS
 
 ### 1.10.5 Guardrail deaktivieren
 
-Der Guardrail ist Teil der K.Agents Hooks. Er kann per Uninstall-Script deaktiviert werden:
+Der Guardrail ist Teil der K.Agents Hooks. Er kann per Uninstall-Script deaktiviert werden. `Uninstall-Hooks.ps1` und `Install-Hooks.ps1 -Uninstall` verwenden dieselbe Logik und entfernen nur K.Agents-Hooks (eigene Hook-Skripte aus einem Ordner `…/kagents/hooks` bzw. `…/kagents/<Version>/hooks` (auch `k-agents`/`k_agents`) oder dem Hooks-Ordner der Installation); fremde Hooks und Einstellungen bleiben erhalten, nicht eindeutig zuordenbare Einträge werden behalten und genannt. `-WhatIf` zeigt vorab, was entfernt würde (nur bei `Uninstall-Hooks.ps1`):
 
 ```powershell
-& (Join-Path $PSScriptRoot 'scripts' 'Uninstall-Hooks.ps1')
+& (Join-Path $PSScriptRoot 'tools' 'Uninstall-Hooks.ps1')
 ```
 
 ## 1.11 Lizenz
