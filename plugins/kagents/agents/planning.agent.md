@@ -302,7 +302,7 @@ EOF
 
 Lösche die Textdateien danach wieder, und zwar nur die, die du selbst angelegt hast.
 
-**Beziehungen:** Sub-Issues und Abhängigkeiten legst du über `gh api` nur an, soweit die GitHub-REST-Dokumentation den Endpunkt beschreibt ). Beide erwarten die numerische Issue-ID (`gh api "repos/{owner}/{repo}/issues/<nr>" --jq .id`), nicht die Issue-Nummer, und `-F` (Zahl), nicht `-f` (Text):
+**Beziehungen:** Sub-Issues und Abhängigkeiten legst du über `gh api` nur an, soweit die GitHub-REST-Dokumentation den Endpunkt beschreibt (Sub-Issues und Abhängigkeiten). Beide erwarten die numerische Issue-ID (`gh api "repos/{owner}/{repo}/issues/<nr>" --jq .id`), nicht die Issue-Nummer, und `-F` (Zahl), nicht `-f` (Text):
 
 ```text
 gh api "repos/{owner}/{repo}/issues/<epic-nr>/sub_issues" -F sub_issue_id=<id des Story-Issues>

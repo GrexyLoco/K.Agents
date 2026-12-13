@@ -230,7 +230,7 @@ Neben Agents und Skills liefert das Plugin auch **Hooks** und **MCP-Server** aut
 
 ### 1.6.1 Hooks (Guards & Audit-Trail)
 
-Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf) und **Lifecycle-Hooks** (Logging nach jedem Tool-Aufruf).
+Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf) und **Lifecycle-Hooks** (Aufräumen beim Sitzungsstart, Logging nach Shell- und Schreib-Aufrufen; das Protokoll jedes Aufrufs ist standardmäßig aus).
 
 #### Guards (PreToolUse)
 
@@ -238,15 +238,16 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 |-------|---------|-------|-------------|
 | `secret-scanner.ps1` | — (alle Tools) | Secrets/Tokens im Tool-Input (API-Keys, GitHub-Token der Präfixe `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` auch im langen App-Token-Format, Passwörter, Zertifikate; in den Shell-Werkzeugen zusätzlich Hexfolgen ab 40 Zeichen. Genau 40 oder 64 Zeichen sind erlaubt, wenn sie erkennbar eine Commit-Nummer oder Prüfsumme sind: in `git`- und `gh`-Befehlen, hinter `sha=`, `ref=`, `sha256:` u. ä., in Pfaden wie `owner/repo@…` und `/commit/…`, bei `sha256sum` und `Get-FileHash`. `token=…`, `--token …`, `Authorization: Bearer …` und `https://user:…@host` blockieren immer) | `KAGENTS_SECRET_BYPASS=1` |
 | `destructive-command-guard.ps1` | `Bash\|PowerShell` | Destruktive Shell-Kommandos (`rm -rf` auf Wurzel, Laufwerk, Heimat-, persönliche und Systemordner, `DROP TABLE` etc.; Text von Datenbefehlen wie `grep`, `echo`, `git commit` oder `gh` zählt nicht, außer der Befehl enthält etwas, das Text ausführt (`bash`, `eval`, `ssh`, Skriptdatei …), oder gibt ihn an ein anderes Programm weiter; im PowerShell-Werkzeug zusätzlich `Remove-Item -Recurse -Force` auf Wurzelpfade) | `KAGENTS_DESTRUCTIVE_BYPASS=1` |
-| `releaseflow-guardrail.ps1` | `Bash\|PowerShell` | Direkte `gh pr create/merge` auf master ohne ReleaseFlow-Pfad | `RELEASEFLOW_BYPASS=1` |
+| `releaseflow-guardrail.ps1` | `Bash\|PowerShell` | Direkte `gh pr create/merge` auf master ohne ReleaseFlow-Pfad; `git push` auf `feature/*` und `fix/*` ohne aktiven Release-Train | `RELEASEFLOW_BYPASS=1` |
 | `crossplatform-lint-guard.ps1` | `Write` | Cross-Platform-Probleme in `.ps1`-Dateien (`Write-Host`, Hardcoded-Pfade etc.) | `KAGENTS_LINT_BYPASS=1` |
-| `pre_tool_call.ps1` | — (alle Tools) | Kein Block — Logging + Session-Wechsel-Erkennung (Session Summary) | — |
+| `pre_tool_call.ps1` | `Bash\|PowerShell\|Write\|Edit\|NotebookEdit` | Kein Block — Logging + Session-Wechsel-Erkennung (Session Summary) | — |
 
-#### Lifecycle-Hook (PostToolUse)
+#### Lifecycle-Hooks
 
-| Hook | Event | Funktion |
-|------|-------|----------|
-| `post_tool_call.ps1` | `PostToolUse` | Loggt Erfolg- (`post_tool_use`) und Fehler-Events (`post_tool_use_failure`); VS-Code-kompatibel |
+| Hook | Event (Matcher) | Funktion |
+|------|-----------------|----------|
+| `session_start.ps1` | `SessionStart` | Löscht Protokolle, die älter als `log_retention_days` sind (ohne `CLAUDE_PLUGIN_DATA` passiert nichts) |
+| `post_tool_call.ps1` | `PostToolUse` (`Bash\|PowerShell\|Write\|Edit\|NotebookEdit`) | Loggt Erfolg- (`post_tool_use`) und Fehler-Events (`post_tool_use_failure`); VS-Code-kompatibel |
 
 **Break-Glass:** Bypass-Variable in der Shell setzen und den Agenten neu starten. Der Bypass wird ins Log geschrieben.
 
@@ -258,7 +259,7 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 Die Hooks sind in `plugins/kagents/hooks/hooks.json` (Claude Code Format) definiert. Die Datei verwendet `${CLAUDE_PLUGIN_ROOT}` Token-Syntax und OS-spezifische Command-Overrides.
 
 **VS Code:** Hooks werden automatisch beim Plugin-Start aktiviert — keine manuelle Konfiguration nötig.
-**Claude Code:** Hooks einmalig via `Install-Hooks.ps1` registrieren (User- oder Project-Scope).
+**Claude Code:** Mit installiertem Plugin kommen die Hooks automatisch über `hooks.json`; `Install-Hooks.ps1` ist nur für die Nutzung **ohne** das Plugin gedacht (sonst laufen die Hooks doppelt).
 
 #### Git Hook (commit-msg)
 
@@ -275,7 +276,7 @@ Der `commit-msg` Hook wird als nativer git Hook installiert — er läuft bei JE
 **Bestehende Nutzer** (Upgrade von einer früheren Version): Der `conventional-commit-guard` PreToolUse-Hook wurde entfernt. Falls er noch in `~/.claude/settings.json` registriert ist, muss der Eintrag manuell gelöscht werden:
 1. `~/.claude/settings.json` öffnen
 2. Den Block mit `conventional-commit-guard.ps1` aus `hooks.PreToolUse` entfernen
-3. Alternativ: `Install-Hooks.ps1 -Uninstall` + `Install-Hooks.ps1` ausführen (registriert alle aktuellen Hooks neu). `-Uninstall` (gleiche Logik wie `Uninstall-Hooks.ps1`; nur dieses hat `-WhatIf` zur Vorschau) entfernt nur K.Agents-Hooks; fremde Hooks und übrige Einstellungen bleiben erhalten, der `hooks`-Block verschwindet nur, wenn er danach leer ist. Einträge, die sich nicht eindeutig K.Agents zuordnen lassen, bleiben bestehen und werden in der Ausgabe genannt.
+3. Alternativ: `Install-Hooks.ps1 -Uninstall` + `Install-Hooks.ps1` ausführen (registriert neu: den ReleaseFlow-Guardrail und die beiden Logging-Hooks `pre_tool_call`/`post_tool_call`; `secret-scanner` und `destructive-command-guard` registriert das Skript nicht, sie gibt es nur über das Plugin; die Logging-Hooks bleiben ohne `CLAUDE_PLUGIN_DATA` stumm). `-Uninstall` (gleiche Logik wie `Uninstall-Hooks.ps1`; nur dieses hat `-WhatIf` zur Vorschau) entfernt nur K.Agents-Hooks; fremde Hooks und übrige Einstellungen bleiben erhalten, der `hooks`-Block verschwindet nur, wenn er danach leer ist. Einträge, die sich nicht eindeutig K.Agents zuordnen lassen, bleiben bestehen und werden in der Ausgabe genannt.
 
 > **Wichtig:** Hooks werden von **Visual Studio 2026** nicht unterstützt (kein Plugin-System für Hooks).
 

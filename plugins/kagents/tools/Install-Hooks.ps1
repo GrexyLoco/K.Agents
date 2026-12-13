@@ -5,8 +5,12 @@
     Registriert K.Agents Hooks fuer Claude Code und/oder VS Code Copilot.
 
 .DESCRIPTION
-    Installiert die K.Agents Hook-Scripts (PreToolUse, PostToolUse) in
-    die jeweils passende Konfiguration:
+    Fuer die Nutzung OHNE installiertes Plugin (mit Plugin kommen die Hooks ueber
+    hooks.json; zusaetzlich registriert laufen sie doppelt). Registriert den
+    ReleaseFlow-Guardrail (PreToolUse, Bash|PowerShell) und die beiden Logging-Hooks
+    pre_tool_call/post_tool_call. secret-scanner, destructive-command-guard und
+    crossplatform-lint-guard registriert das Skript nicht. Die Logging-Hooks bleiben
+    ohne CLAUDE_PLUGIN_DATA stumm. Ziele:
 
     - Target ClaudeCode: traegt die Hooks in die Claude Code settings.json
       ein (User- oder Project-Scope).

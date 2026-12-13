@@ -243,7 +243,7 @@ Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' '*.jsonl') |
 Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14, höchstens 365) gelöscht. Manuell (mit gesetztem `CLAUDE_PLUGIN_DATA`, siehe oben):
 
 ```powershell
-& (Join-Path $env:CLAUDE_PLUGIN_ROOT 'tools' 'cleanup-logs.ps1') -RetentionDays 14
+& '<Plugin-Ordner>/tools/cleanup-logs.ps1' -RetentionDays 14
 ```
 
 ## 1.10 ReleaseFlow-Guardrail
@@ -259,6 +259,7 @@ Branching-Prozess umgehen wuerden.
 | `gh pr create --base master` | Head-Branch muss `release/v*` sein | Nur Stable-PRs |
 | `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen (nur in Repos ohne `auto-pr.yml`, auf Befehl des Users) |
 | `gh pr merge` | Head-Branch muss `release/v*` sein | Nur von release-Branches |
+| `git push` auf `feature/*` oder `fix/*` | Es muss ein aktiver Release-Train existieren | Nur mit aktivem Train |
 
 > **Hinweis:** In ReleaseFlow-Repos legt `auto-pr.yml` den PR fuer `feature/*` und `fix/*` beim Push an
 > (Retry: `gh workflow run auto-pr.yml --ref <branch>`). `gh pr create` ist nur die Ausnahme fuer Repos
@@ -275,7 +276,7 @@ feature/* oder fix/*  →  dev/vX.Y.Z  →  release/vX.Y.Z  →  master
 Der Guardrail ist nur aktiv in Repos, die ReleaseFlow verwenden. Erkennungs-Marker:
 
 - `.releaseflow` Datei im Repo-Root
-- `releaseflow.json` Datei im Repo-Root
+- `releaseflow.json` Datei im Repo-Root oder `.github/releaseflow.json`
 - `action.yml` mit `K.Actions.ReleaseFlow`-Referenz
 - `.github/workflows/*.yml` mit `K.Actions.ReleaseFlow`-Referenz
 
