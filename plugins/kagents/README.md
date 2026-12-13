@@ -240,7 +240,7 @@ Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' '*.jsonl') |
 
 ### 1.9.4 Log-Rotation
 
-Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14, höchstens 365) gelöscht. Manuell (mit gesetztem `CLAUDE_PLUGIN_DATA`, siehe oben):
+Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14, höchstens 365) gelöscht. Manuell (mit gesetztem `CLAUDE_PLUGIN_DATA`, siehe oben; `<Plugin-Ordner>` ist der Installationsordner des Plugins unter `~/.claude/plugins/cache/`):
 
 ```powershell
 & '<Plugin-Ordner>/tools/cleanup-logs.ps1' -RetentionDays 14

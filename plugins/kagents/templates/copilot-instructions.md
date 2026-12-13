@@ -15,7 +15,7 @@ Dieses Projekt nutzt das **K.Agents Plugin** mit:
 | Agents (16) | Automatisch via Plugin | Automatisch via Plugin | `Install-KAgentsVS.ps1` |
 | Skills (49) | Automatisch via Plugin | Automatisch via Plugin | `Install-KAgentsVS.ps1` |
 | MCP-Server (Microsoft Learn) | Automatisch via Plugin | Automatisch via Plugin | Nicht verfuegbar |
-| Hooks/Logging | Automatisch via Plugin (Protokoll optional) | Nicht verfuegbar | Nicht verfuegbar |
+| Hooks/Logging | Automatisch via Plugin (Protokoll optional) | Guards via Plugin, kein Protokoll | Nicht verfuegbar |
 | Instructions | `Setup-Instructions.ps1` | `Setup-Instructions.ps1` | `Install-KAgentsVS.ps1` |
 
 ### 1.1.2 Agent-Routing
