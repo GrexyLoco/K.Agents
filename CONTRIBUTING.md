@@ -5,15 +5,33 @@
 1. Erstelle `plugins/kagents/agents/[name].agent.md`
 2. YAML-Frontmatter mit `name`, `description`, `tools`, `model`, optional `handoffs`
 3. Agent-Body in Markdown: Rolle, Kernkompetenzen, Workflow, Regeln
-4. Aktualisiere `plugins/kagents/.github/plugin.json`
-5. Aktualisiere `README.md` (Agents-Tabelle)
+4. Aktualisiere `plugins/kagents/.github/plugin/plugin.json` (agents-Array)
+5. Ergänze die Routing-Tabelle in `plugins/kagents/agents/orchestrator.agent.md` (Dateiname und `kagents:<name>`)
+6. Aktualisiere `README.md` (Agents-Tabelle)
+7. Prüfe den Kopf: `./scripts/Test-PluginFrontmatter.ps1 -PluginRoot plugins/kagents` (läuft auch im Quality Gate)
+
+Unter `plugins/kagents/agents/` liegen nur Agent-Dateien: Claude Code lädt dort jede `*.md`, auch aus Unterordnern. Evals gehören nach `plugins/kagents/evals/[name]/`.
+
+### 1.1.1 `tools` und `model`
+
+Copilot und Claude Code lesen dieselbe Datei. `tools` nennt deshalb zuerst die Copilot-Namen, dann die passenden Claude-Code-Namen in exakter Schreibweise:
+
+```yaml
+tools: ['search', 'read', 'web', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']
+model: opus
+```
+
+- Zuordnung der Namen: [INSTALLATION.md](INSTALLATION.md#188-tool-namen-und-modelle)
+- Ohne `edit` kein `Edit`, `Write` oder `NotebookEdit`
+- `model` ist genau ein Wert: `opus`, `sonnet`, `haiku`, `fable`, `inherit` oder eine volle Kennung wie `claude-opus-5-5`. Ein Anzeigename (`Claude Opus 4.6`) verhindert in Claude Code den Start, eine Liste wird ignoriert
+- Keine lokalen Modellnamen (`local-…`)
 
 ## 1.2 Neuen Skill hinzufügen
 
 1. Erstelle Ordner `plugins/kagents/skills/[skill-name]/`
 2. Erstelle `SKILL.md` mit YAML-Frontmatter (`name`, `description`)
 3. Body: Anleitungen, Code-Beispiele, Best Practices
-4. Aktualisiere `plugins/kagents/.github/plugin.json` (skills-Array)
+4. Aktualisiere `plugins/kagents/.github/plugin/plugin.json` (skills-Array)
 5. Aktualisiere `README.md` (Skills-Tabelle)
 
 ## 1.3 OSS-Skill adaptieren
@@ -51,7 +69,7 @@ chore(plugin): plugin.json um neuen Skill ergänzt
 - [ ] Quell-Attribution bei OSS-adaptierten Skills
 
 ### 1.4.4 Qualitätskriterien für Agents
-- [ ] YAML-Frontmatter: `name`, `description`, `tools`, `model`
+- [ ] YAML-Frontmatter: `name`, `description`, `tools` (Copilot- und Claude-Code-Namen), `model` (ein Claude-Code-Wert)
 - [ ] `description` beschreibt den Trigger (wann wird dieser Agent genutzt?)
 - [ ] Handoffs definiert (wenn sinnvoll)
 - [ ] Workflow-Schritte beschrieben

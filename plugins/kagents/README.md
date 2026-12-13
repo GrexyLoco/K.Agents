@@ -21,6 +21,7 @@ Kuratierte Sammlung von Custom Agents und Skills für VS Code Copilot, Visual St
 | Planning Agent | Feature-Planung → GitHub Issues/Milestones | Opus |
 | App Architect | .NET/Blazor/MAUI Architektur, Modular Monolith | Opus |
 | Automation Architect | CI/CD, Workflows, Release-Strategie | Opus |
+| .NET Architect | .NET-Technologieauswahl, Refactoring-Pläne | Opus |
 
 ### 1.2.3 Implementierung
 
@@ -46,6 +47,13 @@ Kuratierte Sammlung von Custom Agents und Skills für VS Code Copilot, Visual St
 |-------|-------------|-------|
 | Documentation | README, Changelog, API-Docs | Sonnet |
 | Git Forensics | Blame, Bisect, Conventional Commits | Sonnet |
+| Commit Messenger | Commit-Nachrichten formulieren und prüfen | Sonnet |
+
+### 1.2.6 Werkzeuge und Modelle
+
+Dieselben Agent-Dateien gelten für Copilot und Claude Code. Das Feld `tools` nennt deshalb beide Schreibweisen, `model` genau einen Claude-Code-Wert (`opus`, `sonnet`, `haiku`). Agents ohne `edit` haben kein Datei-Schreibwerkzeug. Zuordnung: [INSTALLATION.md](../../INSTALLATION.md#188-tool-namen-und-modelle).
+
+In Claude Code heißen die Agents `kagents:<Name>`, z. B. `kagents:.NET Developer`.
 
 ## 1.3 Skills (49)
 

@@ -184,7 +184,7 @@ RAM (nach OS/IDE); der `ramBuffer` deckt nur noch (a) KV-Cache-Wachstum über di
 
 ## 6. Eval-Measurement (Hybrid)
 
-- `plugins/kagents/agents/*/evals/run-evals.ps1` um **RAM-Sampling + Latenz** erweitern:
+- `plugins/kagents/evals/*/run-evals.ps1` um **RAM-Sampling + Latenz** erweitern:
   Ollama `/api/ps` + RAM-Snapshot um den Inferenz-Call (Peak über kurzes Sampling-Fenster).
 - **1 realer Lauf** auf dieser Maschine → echte `peakRamMb`/`validatedOn`/`latencyP50Ms` für die hiesige
   HW-Klasse. Übrige Klassen mit dokumentierten konservativen Defaults (Dateigröße × Faktor), klar als

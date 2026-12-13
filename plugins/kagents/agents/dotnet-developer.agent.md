@@ -10,8 +10,8 @@ skills:
   - blazor-patterns
   - maui-patterns
   - minimal-api-patterns
-tools: ['search', 'read', 'edit', 'execute', 'web']
-model: Claude Sonnet 4.6
+tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']
+model: sonnet
 handoffs:
   - label: Tests schreiben (TUnit)
     agent: tunit-tester

@@ -397,7 +397,7 @@ Copy-Item -Path ~/K.Agents/plugins/kagents/agents/* -Destination "$env:USERPROFI
 Copy-Item -Path ~/K.Agents/plugins/kagents/skills/* -Destination "$env:USERPROFILE\.github\skills\" -Recurse -Force
 ```
 
-> **⚠️ Manuelle Kopie übernimmt kein Tool-Mapping.** Die Agent-Dateien enthalten VS Code Tool Sets (`search`, `read`, `edit`), die in VS 2026 nicht funktionieren. Nutze bevorzugt die Scripts (`Install-KAgentsVS.ps1`, `Update-KAgentsVS.ps1`), die das Mapping automatisch durchführen.
+> **⚠️ Manuelle Kopie passt den Agent-Kopf nicht an.** Die Dateien enthalten dann auch die Claude-Code-Namen in `tools` und `model`. Nutze bevorzugt die Scripts (`Install-KAgentsVS.ps1`, `Update-KAgentsVS.ps1`), die beides entfernen ([Details](#188-tool-namen-und-modelle)).
 
 ### 1.8.4 Update
 
@@ -462,20 +462,24 @@ Entfernt **nur** die Agents und Skills, die aus K.Agents stammen. Eigene Custom 
 > **⚠️ Pro IDE nur eine Agent-Quelle verwenden:**
 > In VS Code/Copilot und Claude Code sollte jeweils nur **eine** Quelle aktiv sein (Plugin **oder** manuelle Datei-Kopie), um Doppelanzeigen/Shadowing zu vermeiden.
 
-> **⚠️ Tool-Namen:** VS Code verwendet **Tool Sets** (`search`, `read`, `edit`, `execute`, `web`), VS 2026 verwendet **einzelne Tool-Namen** (`get_file`, `code_search`, `replace_string_in_file`, …). Die Install- und Update-Skripte (`Install-KAgentsVS.ps1`, `Update-KAgentsVS.ps1`) transformieren die Tool-Namen automatisch beim Kopieren. Prüfe über das **Tools-Icon** im Copilot Chat, welche Tools verfügbar sind.
->
-> **Mapping-Übersicht:**
->
-> | VS Code Tool Set | VS 2026 Tools |
-> |---|---|
-> | `search` | `code_search`, `file_search`, `find_symbol`, `get_symbols_by_name` |
-> | `read` | `get_file`, `get_errors`, `get_output_window_logs` |
-> | `edit` | `create_file`, `replace_string_in_file`, `multi_replace_string_in_file`, `remove_file` |
-> | `execute` | `run_command_in_terminal`, `run_build`, `run_tests`, `get_tests` |
-> | `web` | `get_web_pages` |
->
-> Zusätzlich werden `get_projects_in_solution` und `get_files_in_project` automatisch hinzugefügt.
-> `githubRepo` wird entfernt — in VS 2026 wird GitHub als MCP Server konfiguriert.
+### 1.8.8 Tool-Namen und Modelle
+
+Alle Programme nutzen dieselben Agent-Dateien. Das Feld `tools` nennt deshalb die Copilot-Namen und die Claude-Code-Namen nebeneinander. Jedes Programm nimmt die Namen, die es kennt.
+
+| Copilot ([Aliase](https://docs.github.com/en/copilot/reference/custom-agents-configuration#tool-aliases)) | Claude Code ([Werkzeuge](https://code.claude.com/docs/en/tools-reference)) |
+|---|---|
+| `search` | `Grep`, `Glob` |
+| `read` | `Read` |
+| `edit` | `Edit`, `Write` |
+| `execute` | `Bash`, `PowerShell` |
+| `web` | `WebFetch`, `WebSearch` |
+| `agent` (nur Orchestrator) | `Agent`, dazu `Read`, `Grep`, `Glob` |
+
+Agents ohne `edit` haben kein Datei-Schreibwerkzeug. Mit `execute` können sie trotzdem Befehle ausführen.
+
+Das Feld `model` enthält genau einen Claude-Code-Wert: `opus`, `sonnet` oder `haiku`. Kennt VS Code den Namen nicht, läuft der Agent mit dem im Chat gewählten Modell.
+
+**Visual Studio 2026:** `Install-KAgentsVS.ps1` und `Update-KAgentsVS.ps1` entfernen beim Kopieren die Claude-Code-Namen und das Feld `model`. Es bleiben die Copilot-Aliase, und es gilt das Modell aus dem Model Picker. Tool-Namen unterscheiden sich je Copilot-Programm ([Microsoft Learn](https://learn.microsoft.com/en-us/visualstudio/ide/copilot-specialized-agents?view=visualstudio#specify-tools)): Prüfe über das **Tools-Icon** im Copilot Chat, welche Tools aktiv sind.
 
 ---
 

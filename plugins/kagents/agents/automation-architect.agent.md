@@ -6,8 +6,8 @@ skills:
   - github-actions-patterns
   - releaseflow-domain
   - conventional-commits
-tools: ['search', 'read', 'web']
-model: Claude Opus 4.6
+tools: ['search', 'read', 'web', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']
+model: opus
 handoffs:
   - label: PowerShell implementieren
     agent: powershell-engineer
