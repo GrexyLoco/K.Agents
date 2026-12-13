@@ -1063,7 +1063,9 @@ function Get-SecretPatternMap {
 
     if ($script:SecretPatternMap) { return $script:SecretPatternMap }
     $patterns = [ordered]@{
-        'GitHub PAT'              = 'ghp_[A-Za-z0-9]{36}'
+        # Praefixe ghp_ gho_ ghu_ ghr_: 36 Zeichen, Rest wird mitgeschwaerzt. ghs_ (App-Token): ab 36 Zeichen ohne Obergrenze,
+        # im neuen Format mit _ - . im Rumpf. Linke Wortgrenze: myghs_... ist ein Bezeichner. Ein Lookbehind, daher linear.
+        'GitHub Token'            = '(?<![A-Za-z0-9_])(?:ghs_[A-Za-z0-9_.-]{36,}|gh[pour]_[A-Za-z0-9]{36}[A-Za-z0-9_.-]*)'
         'GitHub Fine-grained PAT' = 'github_pat_[A-Za-z0-9_]{82}'
         'AWS Access Key'          = 'AKIA[A-Z0-9]{16}'
         # Zweiter Teil: aws_secret_access_key = x, auch ohne Anfuehrungszeichen, nur mit diesem Namen davor

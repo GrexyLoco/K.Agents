@@ -202,7 +202,7 @@ Describe 'Guard-Ereignisse' {
             ($r.Output | ConvertFrom-Json).decision | Should -Be 'block'
             $l = Get-LogLines $script:Data
             $l[0].event | Should -Be 'secret_scanner_block'
-            $l[0].pattern_name | Should -Be 'GitHub PAT'
+            $l[0].pattern_name | Should -Be 'GitHub Token'
             $l[0].session_id | Should -Be 's8'
             (Get-ChildItem (Join-Path $script:Data 'logs') | Get-Content -Raw) | Should -Not -Match 'BBBB'
         }
