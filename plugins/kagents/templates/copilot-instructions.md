@@ -5,7 +5,7 @@
 Dieses Projekt nutzt das **K.Agents Plugin** mit:
 - 16 Agenten (15 spezialisierte + 1 Orchestrator)
 - 49 Skills (Domain-spezifisches Wissen)
-- 2 MCP-Server (Microsoft Learn, GitHub)
+- 1 MCP-Server (Microsoft Learn); GitHub ueber die `gh`-CLI
 - Logging-Hooks fuer Audit-Trail
 
 ### 1.1.1 Plattform-Kompatibilitaet
@@ -14,7 +14,7 @@ Dieses Projekt nutzt das **K.Agents Plugin** mit:
 |---|---|---|---|
 | Agents (16) | Automatisch via Plugin | Automatisch via Plugin | `Install-KAgentsVS.ps1` |
 | Skills (49) | Automatisch via Plugin | Automatisch via Plugin | `Install-KAgentsVS.ps1` |
-| MCP-Server (2) | Automatisch via Plugin | Automatisch via Plugin | Nicht verfuegbar |
+| MCP-Server (Microsoft Learn) | Automatisch via Plugin | Automatisch via Plugin | Nicht verfuegbar |
 | Hooks/Logging | Automatisch via Plugin | Automatisch via Plugin | Nicht verfuegbar |
 | Instructions | `Setup-Instructions.ps1` | `Setup-Instructions.ps1` | `Install-KAgentsVS.ps1` |
 

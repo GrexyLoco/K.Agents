@@ -16,14 +16,9 @@
     Entfernt werden die Claude-Code-Namen in 'tools' und das Feld 'model', weil VS 2026
     beide nicht kennt (siehe Kommentare unten).
 
-    Beide IDEs (VS Code + VS 2026) nutzen dieselben MCP Server:
-      - GitHub MCP     (Issues, PRs, Repos, Advisory Database)
-      - NuGet MCP      (Package-Versionen, Kompatibilitaet, CVEs)
-      - Microsoft Learn MCP (Docs-Suche, API-Referenzen, Code-Beispiele)
-
-    MCP-Tools werden automatisch entdeckt und muessen NICHT in der
-    tools:-Zeile aufgefuehrt werden. Seit der Umstellung auf MCP-basiertes
-    GitHub werden keine VS Code-spezifischen Tools mehr verwendet.
+    MCP-Tools (z. B. Microsoft Learn) werden automatisch entdeckt und muessen NICHT
+    in der tools:-Zeile aufgefuehrt werden. GitHub laeuft ueber die gh-CLI, nicht
+    ueber einen MCP-Server (#284).
 
     Referenz: https://docs.github.com/en/copilot/reference/custom-agents-configuration#tools
 #>
@@ -36,7 +31,8 @@ Set-StrictMode -Version Latest
 # Referenz: https://docs.github.com/en/copilot/reference/custom-agents-configuration#tools
 #
 # Die Agent-Dateien nennen zusaetzlich die Claude-Code-Namen (#287). Fuer VS 2026 ist
-# nicht dokumentiert, was mit unbekannten Namen geschieht; deshalb fallen sie hier weg.
+# nicht dokumentiert, was mit unbekannten Namen geschieht (erwartet: ignoriert, aber
+# ungeprueft); deshalb fallen sie hier weg.
 # Vergleich immer mit Gross-/Kleinschreibung: 'Read' faellt weg, 'read' bleibt.
 $script:VS2026DropTools = @(
     'Agent', 'Bash', 'Edit', 'Glob', 'Grep', 'PowerShell', 'Read', 'WebFetch', 'WebSearch', 'Write'
@@ -63,7 +59,8 @@ function ConvertTo-VS2026AgentContent {
     # 'model' nennt Claude-Code-Werte (opus, sonnet, haiku). VS 2026 verlangt ein dort
     # verfuegbares Modell; ohne das Feld gilt die Auswahl im Model Picker.
     # Nur im Kopf suchen: keine Zeile vor dem Treffer darf das schliessende '---' sein.
-    $Content = $Content -replace '\A(---\r?\n(?:(?!---).*\n)*?)model:.*\n', '$1'
+    # Bei einer Modellliste ('model:' mit '- name'-Folgezeilen) fallen die Folgezeilen mit weg.
+    $Content = $Content -replace '\A(---\r?\n(?:(?!---).*\n)*?)model:.*\n(?:[ \t]*-[ \t][^\n]*\n)*', '$1'
 
     if ($Content -notmatch '(?m)^tools:\s*\[(.+)\]') {
         return $Content

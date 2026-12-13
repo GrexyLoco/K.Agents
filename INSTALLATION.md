@@ -283,16 +283,58 @@ Der `commit-msg` Hook wird als nativer git Hook installiert — er läuft bei JE
 
 ### 1.6.2 MCP-Server
 
-Das Plugin liefert zwei MCP-Server mit, die automatisch gestartet werden:
+Das Plugin liefert einen MCP-Server mit, der automatisch gestartet wird:
 
 | Server | Funktion |
 |--------|----------|
 | **Microsoft Learn** | Docs-Suche, API-Referenzen, Code-Beispiele (`microsoft_docs_search`, `microsoft_docs_fetch`, `microsoft_code_sample_search`) |
-| **GitHub** | Issues, PRs, Repos, Code-Suche, Advisory Database |
 
-Die Server sind in `.mcp.json` definiert und werden vom Plugin-System automatisch registriert.
+Er ist in `.mcp.json` definiert und wird vom Plugin-System automatisch registriert.
 
-**GitHub-Authentifizierung:** Verwendet `gh auth token` (GitHub CLI). Voraussetzung: `gh auth login` wurde einmalig ausgeführt.
+**GitHub:** Einen GitHub-MCP-Server liefert das Plugin nicht mit. Die Agents und Skills arbeiten mit der GitHub CLI (`gh`); Voraussetzung ist, dass `gh auth login` einmalig ausgeführt wurde. Wer den GitHub-MCP zusätzlich möchte, richtet ihn selbst ein (siehe unten).
+
+#### GitHub-MCP selbst ergänzen (optional)
+
+Das Token gehört in eine Umgebungsvariable, nie im Klartext in eine Konfigurationsdatei und nie in den Befehl. Lege dafür einen Personal Access Token an und setze ihn als `GITHUB_PERSONAL_ACCESS_TOKEN`.
+
+**Claude Code:** Trage den Server in die `.mcp.json` des Projekts ein. Claude Code ersetzt `${GITHUB_PERSONAL_ACCESS_TOKEN}` beim Start durch den Wert der Umgebungsvariable:
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Der Befehl `claude mcp add --transport http github https://api.githubcopilot.com/mcp/ --header "Authorization: Bearer <token>"` funktioniert ebenfalls, speichert den Token aber im Klartext in `~/.claude.json` und legt ihn in die Shell-History. Nutze ihn deshalb nur, wenn du das in Kauf nimmst. Quelle: [Claude Code — MCP](https://code.claude.com/docs/en/mcp).
+
+**VS Code:** `Ctrl+Shift+P` → `MCP: Add Server` → HTTP, oder die Datei `.vscode/mcp.json` anlegen. Der Token wird beim ersten Start abgefragt und im geschützten Speicher von VS Code abgelegt, nicht in der Datei:
+
+```json
+{
+  "inputs": [
+    { "type": "promptString", "id": "github-pat", "description": "GitHub Personal Access Token", "password": true }
+  ],
+  "servers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer ${input:github-pat}" }
+    }
+  }
+}
+```
+
+Quelle: [VS Code — MCP-Server](https://code.visualstudio.com/docs/copilot/customization/mcp-servers).
+
+> **Update von einer älteren Version:** Bis 1.21 brachte das Plugin den GitHub-Server selbst mit. Nach dem Update verschwindet er. Wer ihn braucht, ergänzt ihn wie oben.
 
 > **Wichtig:** MCP-Server werden von **Visual Studio 2026** nicht unterstützt.
 
@@ -443,7 +485,7 @@ Entfernt **nur** die Agents und Skills, die aus K.Agents stammen. Eigene Custom 
 4. Alternativ: `@dotnet-developer Erstelle eine Blazor-Komponente` eingeben
 5. Über das **Tools-Icon** im Chat die verfügbaren Tool-Namen prüfen
 
-> **Hinweis:** Hooks und MCP-Server werden in Visual Studio 2026 **nicht** unterstützt. Diese Features stehen nur über das Plugin-System in VS Code und Claude Code zur Verfügung. Das bedeutet: kein automatisches Logging und keine MCP-Tools (Microsoft Learn, GitHub) in VS 2026.
+> **Hinweis:** Hooks und MCP-Server werden in Visual Studio 2026 **nicht** unterstützt. Diese Features stehen nur über das Plugin-System in VS Code und Claude Code zur Verfügung. Das bedeutet: kein automatisches Logging und keine MCP-Tools (Microsoft Learn) in VS 2026.
 
 > **Quelle:** [Use built-in and custom agents](https://learn.microsoft.com/en-us/visualstudio/ide/copilot-specialized-agents?view=visualstudio#access-custom-agents) — *"In the Copilot Chat window, select the agent picker dropdown to see available agents."*
 
@@ -477,7 +519,7 @@ Alle Programme nutzen dieselben Agent-Dateien. Das Feld `tools` nennt deshalb di
 
 Agents ohne `edit` haben kein Datei-Schreibwerkzeug. Mit `execute` können sie trotzdem Befehle ausführen.
 
-Das Feld `model` enthält genau einen Claude-Code-Wert: `opus`, `sonnet` oder `haiku`. Kennt VS Code den Namen nicht, läuft der Agent mit dem im Chat gewählten Modell.
+Das Feld `model` enthält genau einen Claude-Code-Wert: `opus`, `sonnet` oder `haiku`. Kennt VS Code den Namen nicht, läuft der Agent erwartungsgemäß mit dem im Chat gewählten Modell (nicht geprüft).
 
 **Visual Studio 2026:** `Install-KAgentsVS.ps1` und `Update-KAgentsVS.ps1` entfernen beim Kopieren die Claude-Code-Namen und das Feld `model`. Es bleiben die Copilot-Aliase, und es gilt das Modell aus dem Model Picker. Tool-Namen unterscheiden sich je Copilot-Programm ([Microsoft Learn](https://learn.microsoft.com/en-us/visualstudio/ide/copilot-specialized-agents?view=visualstudio#specify-tools)): Prüfe über das **Tools-Icon** im Copilot Chat, welche Tools aktiv sind.
 

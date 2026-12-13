@@ -48,12 +48,14 @@ Import-Module powershell-yaml
 
 # Werkzeuge, die Claude Code einem Subagent geben kann. Schreibweise exakt.
 # Nicht enthalten sind Namen, die ein Subagent nie bekommt (z. B. AskUserQuestion).
+# Meldet die Pruefung einen gueltigen Namen als unbekannt, diese Liste erweitern.
 # Referenz: https://code.claude.com/docs/en/sub-agents#available-tools
 $script:ClaudeCodeTools = @(
     'Agent', 'Artifact', 'Bash', 'Edit', 'EnterWorktree', 'ExitWorktree', 'Glob', 'Grep',
-    'ListPlugins', 'ListSkills', 'LSP', 'Monitor', 'NotebookEdit', 'PowerShell', 'Read', 'REPL',
-    'SearchPlugins', 'SearchSkills', 'SendMessage', 'Skill', 'TaskStop', 'TodoWrite', 'ToolSearch',
-    'WebFetch', 'WebSearch', 'Write'
+    'ListMcpResourcesTool', 'ListPlugins', 'ListSkills', 'LSP', 'Monitor', 'NotebookEdit',
+    'PowerShell', 'Read', 'REPL', 'SearchPlugins', 'SearchSkills', 'SendMessage', 'Skill',
+    'SubagentHandback', 'TaskCreate', 'TaskStop', 'TodoWrite', 'ToolSearch', 'WebFetch',
+    'WebSearch', 'Write'
 )
 $script:ClaudeCodeWriteTools = @('Edit', 'Write', 'NotebookEdit')
 
@@ -153,7 +155,7 @@ function Test-AgentTool {
     foreach ($name in $names) {
         $isMcp = $name -clike 'mcp__*' -or $name.Contains('/')
         if (-not $isMcp -and ($script:ClaudeCodeTools + $script:CopilotToolAliases) -cnotcontains $name) {
-            "Unbekannter Werkzeugname '$name' (Gross-/Kleinschreibung zaehlt)."
+            "Unbekannter Werkzeugname '$name' (Gross-/Kleinschreibung zaehlt; nicht in der erlaubten Liste, bei einem gueltigen Namen $ClaudeCodeTools erweitern)."
         }
         if ($script:ClaudeCodeWriteTools -ccontains $name -and $names -cnotcontains 'edit') {
             "Schreibwerkzeug '$name' ohne 'edit': Agents ohne 'edit' duerfen keine Dateien schreiben."

@@ -32,7 +32,7 @@ Wähle direkt einen spezialisierten Agenten, wenn der Aufgabentyp klar ist:
 | Aufgabe | Agent |
 |---------|-------|
 | Beliebige Aufgabe (automatisches Routing) | `orchestrator` |
-| Feature planen, Issues erstellen | `planning` |
+| Feature planen, Issues erstellen (über `gh`, nach Freigabe) | `planning` |
 | .NET/Blazor/MAUI Architektur entscheiden | `app-architect` |
 | .NET-Technologie auswählen, Refactoring planen | `dotnet-architect` |
 | CI/CD-Pipelines, Release-Strategie entwerfen | `automation-architect` |

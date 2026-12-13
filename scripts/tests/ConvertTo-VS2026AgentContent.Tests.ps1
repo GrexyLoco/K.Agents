@@ -23,6 +23,12 @@ Describe 'ConvertTo-VS2026AgentContent' {
         ConvertTo-VS2026AgentContent -Content $content | Should -BeExactly $expected
     }
 
+    It 'entfernt bei einer Modellliste auch die Folgezeilen' {
+        $content = "---`nname: X`nmodel:`n  - local-coder`n  - sonnet`ntools: ['read', 'Read']`n---`n- Liste im Text`n"
+        ConvertTo-VS2026AgentContent -Content $content |
+            Should -BeExactly "---`nname: X`ntools: ['read']`n---`n- Liste im Text`n"
+    }
+
     It 'laesst eine Modellzeile im Text stehen, wenn der Kopf keine hat' {
         $content = "---`nname: X`n---`nmodel: im Text`n"
         ConvertTo-VS2026AgentContent -Content $content | Should -BeExactly $content

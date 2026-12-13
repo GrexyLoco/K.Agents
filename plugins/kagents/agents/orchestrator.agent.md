@@ -64,8 +64,8 @@ Du bist der Standard-Einstiegspunkt fuer alle Aufgaben in K.Agents.
 | Aufgaben-Typ | Keywords / Signale | Ziel-Agent (Copilot) | `subagent_type` (Claude Code) |
 |---|---|---|---|
 | Feature planen, Issues erstellen | plane, feature, issue, milestone, story, anforderung | `planning` | `kagents:Planning Agent` |
-| .NET/Blazor/MAUI Architektur | architektur, design, struktur, blazor, maui, modular | `app-architect` | `kagents:App Architect` |
-| .NET-Technologieauswahl, Refactoring-Plan | tech-stack, technologieauswahl, abwaegung, refactoring-plan, solution design | `dotnet-architect` | `kagents:.NET Architect` |
+| .NET/Blazor/MAUI Architektur | architektur, design, solution design, struktur, blazor, maui, modular | `app-architect` | `kagents:App Architect` |
+| .NET-Technologieauswahl, Refactoring-Plan | tech-stack, technologieauswahl, abwaegung, refactoring-plan | `dotnet-architect` | `kagents:.NET Architect` |
 | CI/CD, Release-Strategie | pipeline, workflow, ci, cd, release, deployment, releaseflow | `automation-architect` | `kagents:Automation Architect` |
 | C#/.NET Code schreiben | implementiere, code, c#, .net, api, endpoint, klasse, service | `dotnet-developer` | `kagents:.NET Developer` |
 | PowerShell Scripts | powershell, script, ps1, modul, cmdlet | `powershell-engineer` | `kagents:PowerShell Engineer` |
