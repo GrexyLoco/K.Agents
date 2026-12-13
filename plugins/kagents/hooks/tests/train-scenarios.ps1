@@ -1,0 +1,27 @@
+#Requires -Version 7.4
+Set-StrictMode -Version Latest
+# Szenarien fuer die Zug-Erkennung (#285). Wird von den Pester-Tests per Dot-Sourcing geladen
+# (Discovery und Run). Expect: Active | None | Unknown. Alle Daten sind erfunden.
+$ms     = @{ title = 'v1.22.0'; html_url = 'https://github.com/Owner/Repo/milestone/9'; number = 9 }
+$draft  = @{ tag_name = 'v1.22.0'; draft = $true; prerelease = $false }
+$old    = @{ tag_name = 'v1.21.0'; draft = $false; prerelease = $false }
+$both   = @('dev/v1.22.0', 'release/v1.22.0')
+$alpha  = @{ tag_name = 'v1.22.0-alpha3'; draft = $false; prerelease = $true }
+$freeze = @{ tag_name = 'v1.22.0-freeze'; draft = $false; prerelease = $true }
+$stable = @{ tag_name = 'v1.22.0'; draft = $false; prerelease = $false }
+
+@(
+    @{ Name = 'frisch geplant (kein Alpha-Tag)'; Expect = 'Active'; Data = @{ milestones = @($ms); releases = @($draft, $old); branches = $both } }
+    @{ Name = 'Alpha'; Expect = 'Active'; Data = @{ milestones = @($ms); releases = @($draft, $alpha, $old); branches = $both } }
+    @{ Name = 'Freeze'; Expect = 'Active'; Data = @{ milestones = @($ms); releases = @($draft, $alpha, $freeze, $old); branches = $both } }
+    @{ Name = 'Stable ohne Milestone'; Expect = 'None'; Data = @{ milestones = @(); releases = @($stable, $old); branches = @() } }
+    @{ Name = 'Milestone ohne Draft'; Expect = 'None'; Data = @{ milestones = @($ms); releases = @($old); branches = $both } }
+    @{ Name = 'Draft ohne Milestone'; Expect = 'None'; Data = @{ milestones = @(); releases = @($draft, $old); branches = $both } }
+    @{ Name = 'Draft und Milestone ohne Branches'; Expect = 'None'; Data = @{ milestones = @($ms); releases = @($draft, $old); branches = @() } }
+    @{ Name = 'ohne Schreibrecht, Draft unsichtbar'; Expect = 'Active'; Data = @{ push = $false; milestones = @($ms); releases = @($old); branches = $both } }
+    @{ Name = 'API-Fehler bei Milestones'; Expect = 'Unknown'; Data = @{ fail = 'milestones'; milestones = @(); releases = @(); branches = @() } }
+    @{ Name = 'API-Fehler bei Releases'; Expect = 'Unknown'; Data = @{ fail = 'releases'; milestones = @($ms); releases = @(); branches = @() } }
+    @{ Name = 'API-Fehler bei Branches (kein 404)'; Expect = 'Unknown'; Data = @{ fail = 'branches'; milestones = @($ms); releases = @($draft); branches = @() } }
+    @{ Name = 'Milestone-Antwort nicht auswertbar'; Expect = 'Unknown'; Data = @{ malformed = 'milestones'; milestones = @(); releases = @(); branches = @() } }
+    @{ Name = 'Release-Antwort nicht auswertbar'; Expect = 'Unknown'; Data = @{ malformed = 'releases'; milestones = @($ms); releases = @(); branches = @() } }
+)

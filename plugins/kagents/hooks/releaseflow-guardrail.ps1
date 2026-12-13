@@ -133,22 +133,28 @@ if ($isGitPush -and $currentBranch -match '^(feature|fix)/') {
     } catch { '' }
 
     if ($repoSlug) {
-        $draftCount = try {
-            $result = & gh api "repos/$repoSlug/releases" `
-                --jq '[.[] | select(.draft == true and (.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$")))] | length' `
-                2>$null
-            if ($LASTEXITCODE -eq 0 -and $result) { [int]($result.ToString().Trim()) } else { -1 }
-        } catch { -1 }
+        # Eine Regel fuer "laeuft ein Train?": Get-ActiveReleaseTrain in Get-ReleaseTrain.ps1.
+        # Aufruf als eigenes Skript (kein Dot-Sourcing): kein Einfluss auf Variablen, StrictMode
+        # oder Fehlerverhalten dieses Hooks; die Ausgabe wird abgefangen, stdout bleibt dem Block-JSON.
+        # Fehlt das Skript, wirft es oder ist die Antwort unklar: unbekannt, nicht blockieren.
+        $trainTool = Join-Path $PSScriptRoot '..' 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1'
+        $trainState = try {
+            $answer = & $trainTool -Repo $repoSlug -ActiveOnly 2>$null 3>$null 4>$null 5>$null 6>$null
+            @($answer) | Where-Object { $_ -is [pscustomobject] -and $_.PSObject.Properties['State'] } |
+                Select-Object -Last 1
+        } catch { $null }
 
-        if ($draftCount -eq 0) {
+        if ($trainState -and $trainState.State -eq 'None') {
             Write-GuardrailBlock -Check 'Check 0: git push ohne Train' -Reason @"
 ⛔ ReleaseFlow-Guardrail: Kein aktiver Train — Push blockiert
 
 Branch '$currentBranch' kann nicht gepusht werden, da kein aktiver ReleaseFlow-Train existiert.
+Ein Train läuft, wenn ein offener Milestone vX.Y.Z, ein Draft-Release vX.Y.Z sowie die Branches
+dev/vX.Y.Z und release/vX.Y.Z vorhanden sind. Hier fehlt davon etwas ($($trainState.Reason))
 Ohne Train schlägt auto-pr.yml mit "Kein aktiver Draft Release Intent gefunden" fehl.
 
 Lösung:
-  1. plan-release.yml dispatchen:
+  1. plan-release.yml dispatchen (legt Draft, Milestone und Branches gemeinsam an):
        gh workflow run plan-release.yml --repo $repoSlug -f target_version=X.Y.Z
   2. Warten bis Draft-Release erstellt ist (ca. 30s)
   3. Dann erneut pushen

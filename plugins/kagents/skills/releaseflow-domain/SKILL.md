@@ -47,7 +47,7 @@ fix/*     ──→ dev/vX.Y.Z     fix/* ──→ release/vX.Y.Z
 ### 1.4.1 Phase-Detection durch `auto-pr.yml`
 
 `auto-pr.yml` wählt den Target-Branch basierend auf:
-- **Draft-Intent** (`gh api releases` → Draft mit `vX.Y.Z` Tag)
+- **Draft-Intent** (`gh api releases` → Draft mit `vX.Y.Z` Tag; Teil der Train-Regel, siehe 1.18.2)
 - **`release/vX.Y.Z`-Branch existiert?** → Phase=beta, sonst Phase=alpha
 - **Branch-Typ + Phase-Mapping:**
   - `feature/*` → immer `dev/vX.Y.Z` (auch in Beta)
@@ -244,8 +244,10 @@ Allowlist konfigurierbar in `.github/releaseflow.json`:
 # Aktive Releases / Phase bestimmen
 gh release list --repo OWNER/REPO --limit 10
 
-# Draft-Intent (aktiver Train) ermitteln
-gh api repos/OWNER/REPO/releases --jq '.[] | select(.draft==true) | .tag_name'
+# Aktiven Train ermitteln: eine Regel für Guardrail und Get-ReleaseTrain.ps1
+# (offener Milestone vX.Y.Z + Draft-Release vX.Y.Z + dev/- und release/-Branch).
+# Draft-Releases sehen nur Nutzer mit Schreibrecht; ohne sie entscheiden Milestone und Branches.
+# Plugin-Skript tools/releaseflow/Get-ReleaseTrain.ps1 (Parameter -Repo OWNER/REPO, optional -ActiveOnly)
 
 # Freeze-Status prüfen (Tag vorhanden?)
 gh api repos/OWNER/REPO/git/refs/tags --jq '.[].ref' | grep freeze

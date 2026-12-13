@@ -81,7 +81,7 @@ Ausführbare PowerShell-Scripts für KI-Agenten zur deterministischen ReleaseFlo
 
 | Tool | Beschreibung |
 |------|-------------|
-| `releaseflow/Get-ReleaseTrain` | Train-Status, Phase, erlaubte Branches, Milestone, blockierende Issues |
+| `releaseflow/Get-ReleaseTrain` | Train-Status, Phase, erlaubte Branches, Milestone, blockierende Issues; enthält die eine Zug-Regel (Milestone + Draft + dev/release-Branch), die auch der Push-Guardrail nutzt |
 | `releaseflow/Invoke-ReleaseConflictFix` | ReleaseFlow-spezifischer Merge-Konflikt-Workflow |
 
 ## 1.5 Skill-Mechanismus
