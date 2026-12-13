@@ -29,7 +29,10 @@
       keine der beiden Merge-Seiten schon hatte,
     - Binaer- oder modify/delete-Konflikte ohne Entscheidung offen sind (dann 'git add' oder
       'git rm'),
+    - bereits committete Aenderungen gegenueber origin/<release> neue Konfliktmarker enthalten,
     - -CreatePr gesetzt ist und gh fehlt.
+    Alle git-Aufrufe laufen vom Repo-Root aus (auch beim Start in einem Unterordner). Ein von git
+    gemeldeter Pfad, der fehlt und nicht als geloescht gilt, ist ein Fehler.
     Gestaged werden nur verfolgte Aenderungen und Konflikt-Dateien ('git add -u'), nie 'git add -A';
     unversionierte Dateien werden gewarnt und nicht mitcommittet. Laeuft kein Merge mehr, aber der
     Commit liegt schon vor (Wiederholung nach Push-Fehler, oder -Complete und danach -CreatePr),
@@ -78,31 +81,69 @@ $ErrorActionPreference = 'Stop'
 
 # ─── Hilfsfunktionen ────────────────────────────────────────────────────────
 
-function Invoke-Git {
+# Wurzel des Repos: alle git-Aufrufe laufen von dort (Pfade sind sonst relativ zum Unterordner)
+$script:GitRoot = ''
+
+function Split-NativeOutput {
+    # Trennt stdout und stderr eines mit 2>&1 aufgerufenen Befehls: Pfadlisten, status und
+    # git show duerfen nie Warnungen von stderr enthalten.
     [CmdletBinding()]
-    param([string[]]$Args)
+    param([object[]]$All)
+    $stdout = @($All | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+    $stderr = @($All | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+    return [pscustomobject]@{ Out = $stdout; Err = $stderr }
+}
+
+function Invoke-GitRaw {
+    # Fuehrt git im Repo-Root aus und liefert ExitCode, Out (stdout) und Err (stderr) getrennt.
+    [CmdletBinding()]
+    param([string[]]$GitArgs)
+
+    $prefix = if ($script:GitRoot) { @('-C', $script:GitRoot) } else { @() }
     # git liefert Pfade in UTF-8; unter Windows sonst falsch dekodiert (Umlaute)
     $previous = [Console]::OutputEncoding
     try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { Write-Verbose 'Konsolen-Encoding nicht setzbar' }
     try {
-        $output = git @Args 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            throw "git $($Args -join ' ') failed (exit $LASTEXITCODE):`n$output"
-        }
-        return $output
+        $all = @(git @prefix @GitArgs 2>&1)
+        $exit = $LASTEXITCODE
     } finally {
         try { [Console]::OutputEncoding = $previous } catch { Write-Verbose 'Konsolen-Encoding nicht rueckstellbar' }
     }
+    $split = Split-NativeOutput -All $all
+    return [pscustomobject]@{ ExitCode = $exit; Out = $split.Out; Err = $split.Err }
+}
+
+function Invoke-Git {
+    [CmdletBinding()]
+    param([string[]]$Args)
+    $result = Invoke-GitRaw -GitArgs $Args
+    if ($result.ExitCode -ne 0) {
+        throw "git $($Args -join ' ') failed (exit $($result.ExitCode)):`n$(($result.Err + $result.Out) -join "`n")"
+    }
+    return $result.Out
+}
+
+function Initialize-GitRoot {
+    [CmdletBinding()]
+    param()
+    $script:GitRoot = ''
+    $result = Invoke-GitRaw -GitArgs @('rev-parse', '--show-toplevel')
+    if ($result.ExitCode -ne 0 -or $result.Out.Count -eq 0) {
+        throw "Kein git-Repository im aktuellen Ordner: $($result.Err -join ' ')"
+    }
+    $script:GitRoot = $result.Out[0]
 }
 
 function Invoke-Gh {
     [CmdletBinding()]
     param([string[]]$Args)
-    $output = gh @Args 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "gh $($Args -join ' ') failed (exit $LASTEXITCODE):`n$output"
+    $all = @(gh @Args 2>&1)
+    $exit = $LASTEXITCODE
+    $split = Split-NativeOutput -All $all
+    if ($exit -ne 0) {
+        throw "gh $($Args -join ' ') failed (exit ${exit}):`n$(($split.Err + $split.Out) -join "`n")"
     }
-    return $output
+    return $split.Out
 }
 
 function Test-GhAvailable {
@@ -118,7 +159,7 @@ function Get-GitPathList {
     [OutputType([string[]])]
     param([string[]]$GitArgs)
 
-    $raw = (Invoke-Git (@('-c', 'core.quotepath=false') + $GitArgs + '-z') | ForEach-Object { "$_" }) -join "`n"
+    $raw = (Invoke-Git (@('-c', 'core.quotepath=false') + $GitArgs + '-z')) -join "`n"
     return [string[]]@($raw -split "`0" | Where-Object { $_ -ne '' })
 }
 
@@ -126,8 +167,7 @@ function Test-GitRevision {
     [CmdletBinding()]
     [OutputType([bool])]
     param([string]$Ref)
-    git rev-parse -q --verify $Ref 2>&1 | Out-Null
-    return ($LASTEXITCODE -eq 0)
+    return ((Invoke-GitRaw -GitArgs @('rev-parse', '-q', '--verify', $Ref)).ExitCode -eq 0)
 }
 
 # ─── Phase 1: Prepare ───────────────────────────────────────────────────────
@@ -139,6 +179,7 @@ function Invoke-Prepare {
         [string]$SourceBranch
     )
 
+    Initialize-GitRoot
     Write-Information "=== Phase 1: Konflikt-Fix vorbereiten ===" -InformationAction Continue
     Write-Information "Release-Branch : ${ReleaseBranch}" -InformationAction Continue
     Write-Information "Source-Branch  : ${SourceBranch}" -InformationAction Continue
@@ -157,9 +198,10 @@ function Invoke-Prepare {
 
     # 3. Merge vorbereiten (kein Commit, kein Fast-Forward)
     Write-Information "Merge vorbereiten: origin/${SourceBranch} → ${fixBranch}..." -InformationAction Continue
-    $mergeOutput = git merge "origin/${SourceBranch}" --no-commit --no-ff 2>&1
+    $merge = Invoke-GitRaw -GitArgs @('merge', "origin/${SourceBranch}", '--no-commit', '--no-ff')
+    $mergeOutput = $merge.Err + $merge.Out
     # Merge kann mit exit 1 enden wenn Konflikte vorhanden sind — das ist erwartet
-    $mergeExitCode = $LASTEXITCODE
+    $mergeExitCode = $merge.ExitCode
 
     # 4. Konflikt-Dateien auflisten
     $conflictFiles = @(Get-GitPathList @('diff', '--name-only', '--diff-filter=U'))
@@ -170,7 +212,7 @@ function Invoke-Prepare {
         }
         Write-Information "Keine Konflikte gefunden — Merge war sauber." -InformationAction Continue
         Write-Information "Abbrechen des Merge-Commits..." -InformationAction Continue
-        git merge --abort 2>&1 | Out-Null
+        Invoke-GitRaw -GitArgs @('merge', '--abort') | Out-Null
         Write-Warning "Merge ohne Konflikte — Invoke-ReleaseConflictFix ist hier nicht erforderlich. Der Branch '${fixBranch}' bleibt ausgecheckt (zurueck: git checkout '${previousBranch}')."
         return
     }
@@ -217,40 +259,73 @@ function Get-RevMarkerLine {
     [CmdletBinding()]
     [OutputType([string[]])]
     param([string]$Rev, [string]$Path)
-    $content = git show "${Rev}:${Path}" 2>$null
-    if ($LASTEXITCODE -ne 0) { return [string[]]@() }
-    return Get-MarkerLine -Line @($content)
+    $result = Invoke-GitRaw -GitArgs @('show', "${Rev}:${Path}")
+    if ($result.ExitCode -ne 0) { return [string[]]@() }
+    return Get-MarkerLine -Line $result.Out
 }
 
-function Get-FileConflictMarker {
-    # Marker, die in der Arbeitskopie stehen, aber in keiner der beiden Seiten (HEAD, MERGE_HEAD)
+function Get-NewMarkerLine {
+    # Marker-Zeilen, die in den bekannten Revisionen (den beiden Merge-Seiten) nicht vorkommen
     [CmdletBinding()]
     [OutputType([string[]])]
-    param([string]$Path, [string]$TopLevel)
+    param([string[]]$Lines, [string]$Path, [string[]]$KnownRevs)
 
-    $full = Join-Path $TopLevel $Path
-    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { return [string[]]@() }   # geloescht
-    try {
-        $lines = [IO.File]::ReadAllLines($full)
-    } catch {
-        throw "Datei '${Path}' ist nicht lesbar, Konfliktmarker nicht pruefbar: $($_.Exception.Message)"
-    }
-    $found = @(Get-MarkerLine -Line $lines)
-    if ($found.Count -eq 0) { return $found }
-    $known = @(Get-RevMarkerLine -Rev 'HEAD' -Path $Path) + @(Get-RevMarkerLine -Rev 'MERGE_HEAD' -Path $Path)
+    $found = @(Get-MarkerLine -Line $Lines)
+    if ($found.Count -eq 0) { return [string[]]@() }
+    $known = @(foreach ($rev in $KnownRevs) { Get-RevMarkerLine -Rev $rev -Path $Path })
     return [string[]]@($found | Where-Object { $known -notcontains $_ })
 }
 
+function Read-WorktreeLine {
+    # Zeilen einer Datei der Arbeitskopie. $null nur, wenn git sie selbst als geloescht meldet
+    # (oder sie ein Ordner/Submodul ist); jeder andere fehlende Pfad ist ein Fehler.
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([string]$Path, [string[]]$DeletedPaths)
+
+    $full = Join-Path $script:GitRoot $Path
+    if (Test-Path -LiteralPath $full -PathType Container) { return $null }
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+        if ($DeletedPaths -contains $Path) { return $null }
+        throw "Pfad '${Path}' wird von git als geaendert gemeldet, fehlt aber in der Arbeitskopie und gilt nicht als geloescht: Konfliktmarker nicht pruefbar."
+    }
+    try {
+        $lines = [IO.File]::ReadAllLines($full)
+        return , $lines
+    } catch {
+        throw "Datei '${Path}' ist nicht lesbar, Konfliktmarker nicht pruefbar: $($_.Exception.Message)"
+    }
+}
+
 function Get-FileWithConflictMarker {
-    # Alle Dateien, die der Merge oder die Loesung gegenueber HEAD geaendert hat (gestaged oder nicht)
+    # Dateien, die der Merge oder die Loesung gegenueber HEAD geaendert hat (gestaged oder nicht)
+    # und die neue Konfliktmarker enthalten.
     [CmdletBinding()]
     [OutputType([string[]])]
     param()
 
-    $topLevel = (Invoke-Git @('rev-parse', '--show-toplevel') | Select-Object -First 1)
-    $paths = @(Get-GitPathList @('diff', '--name-only', 'HEAD'))
+    $deleted = @(Get-GitPathList @('diff', '--name-only', '--diff-filter=D', 'HEAD')) +
+        @(Get-GitPathList @('diff', '--name-only', '--diff-filter=U'))
+    $hits = foreach ($path in @(Get-GitPathList @('diff', '--name-only', 'HEAD'))) {
+        $lines = Read-WorktreeLine -Path $path -DeletedPaths $deleted
+        if ($null -eq $lines) { continue }
+        if (@(Get-NewMarkerLine -Lines $lines -Path $path -KnownRevs @('HEAD', 'MERGE_HEAD')).Count -gt 0) { $path }
+    }
+    return [string[]]@($hits)
+}
+
+function Get-CommittedFileWithMarker {
+    # Bereits committete Aenderungen gegenueber origin/<release>: neue Marker, die weder der
+    # Release-Branch noch die Quelle schon hatten
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([string]$ReleaseBranch, [string]$SourceBranch)
+
+    $known = @("origin/${ReleaseBranch}", "origin/${SourceBranch}")
+    $paths = @(Get-GitPathList @('diff', '--name-only', '--diff-filter=d', "origin/${ReleaseBranch}", 'HEAD'))
     $hits = foreach ($path in $paths) {
-        if (@(Get-FileConflictMarker -Path $path -TopLevel $topLevel).Count -gt 0) { $path }
+        $content = Invoke-Git @('show', "HEAD:${path}")
+        if (@(Get-NewMarkerLine -Lines $content -Path $path -KnownRevs $known).Count -gt 0) { $path }
     }
     return [string[]]@($hits)
 }
@@ -262,7 +337,6 @@ function Get-UndecidedConflict {
     [OutputType([string[]])]
     param()
 
-    $topLevel = (Invoke-Git @('rev-parse', '--show-toplevel') | Select-Object -First 1)
     $stages = @{}
     foreach ($entry in @(Get-GitPathList @('ls-files', '-u'))) {
         if ($entry -match '^\d+ \w+ (\d)\t(.+)$') {
@@ -271,7 +345,7 @@ function Get-UndecidedConflict {
         }
     }
     $undecided = foreach ($path in $stages.Keys) {
-        $full = Join-Path $topLevel $path
+        $full = Join-Path $script:GitRoot $path
         if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }   # von Hand geloescht = Entscheidung
         $sides = $stages[$path]
         $isBinary = [IO.File]::ReadAllBytes($full) -contains 0
@@ -285,7 +359,7 @@ function Assert-ConflictFixState {
     # Liefert 'Merge' (Merge laeuft, committen) oder 'Committed' (nur noch pushen).
     [CmdletBinding()]
     [OutputType([string])]
-    param([string]$ReleaseBranch, [string]$Branch)
+    param([string]$ReleaseBranch, [string]$SourceBranch, [string]$Branch)
 
     if ($Branch -notlike 'fix/*') {
         throw "Abbruch: aktueller Branch '${Branch}' ist kein fix/-Branch. Es wurde nichts committet oder gepusht. Zuerst -Prepare ausfuehren bzw. auf den fix/conflict-*-Branch wechseln."
@@ -310,6 +384,10 @@ function Assert-ConflictFixState {
     $ahead = [int](Invoke-Git @('rev-list', '--count', "origin/${ReleaseBranch}..HEAD") | Select-Object -First 1)
     if ($ahead -eq 0) {
         throw "Abbruch: kein Merge in Arbeit und der Branch '${Branch}' hat keine Commits ueber origin/${ReleaseBranch} hinaus. Zuerst -Prepare ausfuehren und die Konflikte loesen."
+    }
+    $committed = @(Get-CommittedFileWithMarker -ReleaseBranch $ReleaseBranch -SourceBranch $SourceBranch)
+    if ($committed.Count -gt 0) {
+        throw "Abbruch: die Commits ueber origin/${ReleaseBranch} enthalten Konfliktmarker. Es wurde nichts gepusht. Dateien:`n  $($committed -join "`n  ")"
     }
     return 'Committed'
 }
@@ -404,6 +482,7 @@ function Invoke-Complete {
         [switch]$CreatePr
     )
 
+    Initialize-GitRoot
     Write-Information "=== Phase 2: Konflikt-Fix abschliessen ===" -InformationAction Continue
     Write-Information '' -InformationAction Continue
 
@@ -412,7 +491,7 @@ function Invoke-Complete {
         throw "Abbruch: -CreatePr braucht die GitHub CLI 'gh', sie ist nicht im PATH. Es wurde nichts committet oder gepusht."
     }
     $branch = (Invoke-Git @('rev-parse', '--abbrev-ref', 'HEAD') | Select-Object -First 1)
-    $state = Assert-ConflictFixState -ReleaseBranch $ReleaseBranch -Branch $branch
+    $state = Assert-ConflictFixState -ReleaseBranch $ReleaseBranch -SourceBranch $SourceBranch -Branch $branch
 
     # 1. Commit (entfaellt, wenn er schon vorliegt, z.B. bei Wiederholung nach Push-Fehler)
     if ($state -eq 'Merge') {
