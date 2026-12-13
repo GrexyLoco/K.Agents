@@ -35,14 +35,17 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Install-Module Pester -Force -Scope CurrentUser -SkipPublisherCheck -MinimumVersion 5.6 -MaximumVersion 5.99
+          # Wird von scripts/tests/Test-PluginFrontmatter.Tests.ps1 benoetigt
+          Install-Module powershell-yaml -Force -Scope CurrentUser -SkipPublisherCheck -MinimumVersion 0.4.0 -MaximumVersion 0.4.99
           $env:CLAUDE_PLUGIN_ROOT = (Join-Path ([System.IO.Path]::GetTempPath()) 'kagents-ci')
           $result = Invoke-Pester `
             -Path plugins/kagents, scripts/tests `
             -PassThru `
             -Output Detailed
 
-          if ($result.FailedCount -gt 0) {
-            Write-Output "::error::$($result.FailedCount) Pester Unit-Test(s) fehlgeschlagen."
+          # Nicht ladbare Testdateien zaehlen in FailedContainersCount, nicht in FailedCount
+          if ($result.Result -ne 'Passed') {
+            Write-Output "::error::Pester nicht erfolgreich (Result=$($result.Result), FailedCount=$($result.FailedCount), FailedContainersCount=$($result.FailedContainersCount), FailedBlocksCount=$($result.FailedBlocksCount))."
             exit 1
           }
           Write-Output "Pester: $($result.PassedCount) Tests bestanden, $($result.FailedCount) fehlgeschlagen."
@@ -144,7 +147,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Install-Module powershell-yaml -Force -Scope CurrentUser
+          Install-Module powershell-yaml -Force -Scope CurrentUser -SkipPublisherCheck -MinimumVersion 0.4.0 -MaximumVersion 0.4.99
           ./scripts/Test-PluginFrontmatter.ps1 -PluginRoot plugins/kagents
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

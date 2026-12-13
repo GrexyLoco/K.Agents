@@ -10,6 +10,9 @@ BeforeAll {
     # USERPROFILE auf Temp-Verzeichnis umleiten (wird nach jedem Test wiederhergestellt)
     $script:OriginalUserProfile = $env:USERPROFILE
     $env:USERPROFILE = $script:TmpHome
+    # HOME ebenfalls umleiten: unter Linux faellt Install-Hooks.ps1 sonst auf das echte Home zurueck
+    $script:OriginalHome = $env:HOME
+    $env:HOME = $script:TmpHome
 
     # Dot-Source mit VSCode-Target: Funktionen werden in Scope gebracht, settings.json bleibt unangetastet
     . $script:ScriptPath -Target VSCode 2>&1 | Out-Null
@@ -39,6 +42,7 @@ BeforeAll {
 
 AfterAll {
     $env:USERPROFILE = $script:OriginalUserProfile
+    $env:HOME = $script:OriginalHome
     Remove-Item $script:TmpHome -Recurse -Force -ErrorAction SilentlyContinue
 }
 

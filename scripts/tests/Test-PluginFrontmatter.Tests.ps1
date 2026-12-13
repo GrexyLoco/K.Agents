@@ -54,6 +54,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'broken-yaml'
+            $r.Output | Should -Match "Ungueltiges YAML"
         }
 
         It 'schlaegt fehl, wenn der Kopf fehlt' {
@@ -61,6 +62,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'no-head'
+            $r.Output | Should -Match "Kein YAML-Kopf"
         }
 
         It 'schlaegt fehl, wenn der Kopf nicht geschlossen ist' {
@@ -68,6 +70,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'unclosed'
+            $r.Output | Should -Match "nicht geschlossen"
         }
 
         It 'schlaegt fehl, wenn name fehlt' {
@@ -75,6 +78,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'no-name'
+            $r.Output | Should -Match "Pflichtfeld 'name' fehlt"
         }
 
         It 'schlaegt fehl, wenn description leer ist' {
@@ -82,6 +86,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'empty-desc'
+            $r.Output | Should -Match "Pflichtfeld 'description' ist leer"
         }
 
         It 'schlaegt fehl, wenn description null ist' {
@@ -89,6 +94,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'null-desc'
+            $r.Output | Should -Match "Pflichtfeld 'description' ist leer"
         }
 
         It 'meldet alle fehlerhaften Dateien, nicht nur die erste' {
@@ -100,6 +106,15 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r.Output | Should -Match 'bad-two'
         }
 
+        It 'schlaegt fehl, wenn ein Skill-Ordner keine SKILL.md hat' {
+            New-TestSkill -Root $script:Root -Name 'fine' -Content "---`nname: fine`ndescription: `"ok`"`n---`n"
+            New-Item -ItemType Directory -Path (Join-Path $script:Root 'skills' 'no-file') -Force | Out-Null
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'no-file'
+            $r.Output | Should -Match 'SKILL.md fehlt'
+        }
+
         It 'schlaegt fehl, wenn kein Skill gefunden wird' {
             New-Item -ItemType Directory -Path (Join-Path $script:Root 'skills') -Force | Out-Null
             (Invoke-FrontmatterCheck -PluginRoot $script:Root).ExitCode | Should -Be 1
@@ -107,9 +122,12 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
     }
 
     Context 'Echte Skills' {
-        It 'alle 49 Skills haben einen gueltigen Kopf mit name und description' {
+        It 'alle Skills haben einen gueltigen Kopf mit name und description' {
+            $expected = @(Get-ChildItem -LiteralPath (Join-Path $script:RealPlugin 'skills') -Directory).Count
+            $expected | Should -BeGreaterThan 0
             $r = Invoke-FrontmatterCheck -PluginRoot $script:RealPlugin
-            $r.Output | Should -Match '49 Skill'
+            $r.Output | Should -Match "^$expected Skill-Koepfe geprueft"
+            $r.Output | Should -Not -Match '::error'
             $r.ExitCode | Should -Be 0
         }
 
