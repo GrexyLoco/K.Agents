@@ -16,6 +16,10 @@ Ein Train ist aktiv, wenn offener Milestone `vX.Y.Z`, Draft-Release `vX.Y.Z` sow
 `dev/vX.Y.Z` und `release/vX.Y.Z` vorhanden sind. Ein frisch geplanter Train ohne Alpha-Tag zählt
 als aktiv (Phase `Alpha`); ein Stable-Release ohne offenen Milestone nicht. Das Feld `TrainState`
 nennt das Ergebnis: `Active`, `None` oder `Unknown` (API-, Anmelde- oder Netzwerkfehler).
+Die Felder folgen `TrainState`: bei `None` sind `PushAllowed` = `NO`, `AllowedBranches` = `none` und
+`AllowedTarget` leer (Phase `Stable` oder `None`, auch bei einem verwaisten Alpha-Tag); bei `Unknown`
+sind `PushAllowed` = `UNKNOWN`, `AllowedBranches` = `unknown`, `Phase` = `Unknown`. Bei `UNKNOWN` war GitHub
+nicht erreichbar: später erneut abfragen, nicht blind pushen.
 Draft-Releases sehen nur Nutzer mit Schreibrecht: ohne sie ist `DraftVisible` = `False`, und der
 Train wird aus Milestone und Branches erkannt. Der Push-Guardrail nutzt dieselbe Regel.
 
@@ -28,6 +32,7 @@ Interpretiere den Output:
 | `Freeze` | Feature-Freeze | nur `fix/*` → `release/vX.Y.Z` | Nur Bugfixes |
 | `Beta` | Beta-Phase | nur `fix/*` → `release/vX.Y.Z` | Nur Bugfixes |
 | `Stable` | Kein aktiver Train | — | Neues `plan-release` starten |
+| `Unknown` | GitHub nicht erreichbar (`PushAllowed` = `UNKNOWN`) | — | Erneut abfragen, nicht blind pushen |
 
 **BlockingIssues vorhanden?** → Freeze noch nicht möglich (alle Issues brauchen Label `phase:in-alpha`).
 

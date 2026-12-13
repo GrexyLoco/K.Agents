@@ -321,6 +321,12 @@ Describe 'Invoke-GetReleaseTrain' {
                     return '[]'
                 }
 
+                # Schreibrecht des Nutzers (kein Draft sichtbar: wird dann abgefragt)
+                if ($joined -match '^api repos/Owner/Repo( --jq .*)?$') {
+                    $script:LASTEXITCODE = 0
+                    return 'true'
+                }
+
                 # Fallback
                 $script:LASTEXITCODE = 0
                 return '[]'

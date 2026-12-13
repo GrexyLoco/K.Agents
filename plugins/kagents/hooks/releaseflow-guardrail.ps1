@@ -156,7 +156,7 @@ Ohne Train schlägt auto-pr.yml mit "Kein aktiver Draft Release Intent gefunden"
 Lösung:
   1. plan-release.yml dispatchen (legt Draft, Milestone und Branches gemeinsam an):
        gh workflow run plan-release.yml --repo $repoSlug -f target_version=X.Y.Z
-  2. Warten bis Draft-Release erstellt ist (ca. 30s)
+  2. Warten, bis der plan-release-Workflow fertig durchgelaufen ist (gh run list --workflow plan-release.yml)
   3. Dann erneut pushen
 
 Break-Glass (falls beabsichtigt):

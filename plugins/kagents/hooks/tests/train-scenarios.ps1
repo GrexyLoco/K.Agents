@@ -9,6 +9,7 @@ $both   = @('dev/v1.22.0', 'release/v1.22.0')
 $alpha  = @{ tag_name = 'v1.22.0-alpha3'; draft = $false; prerelease = $true }
 $freeze = @{ tag_name = 'v1.22.0-freeze'; draft = $false; prerelease = $true }
 $stable = @{ tag_name = 'v1.22.0'; draft = $false; prerelease = $false }
+$beta   = @{ tag_name = 'v1.22.0-beta1'; draft = $false; prerelease = $true }
 
 @(
     @{ Name = 'frisch geplant (kein Alpha-Tag)'; Expect = 'Active'; Data = @{ milestones = @($ms); releases = @($draft, $old); branches = $both } }
@@ -24,4 +25,11 @@ $stable = @{ tag_name = 'v1.22.0'; draft = $false; prerelease = $false }
     @{ Name = 'API-Fehler bei Branches (kein 404)'; Expect = 'Unknown'; Data = @{ fail = 'branches'; milestones = @($ms); releases = @($draft); branches = @() } }
     @{ Name = 'Milestone-Antwort nicht auswertbar'; Expect = 'Unknown'; Data = @{ malformed = 'milestones'; milestones = @(); releases = @(); branches = @() } }
     @{ Name = 'Release-Antwort nicht auswertbar'; Expect = 'Unknown'; Data = @{ malformed = 'releases'; milestones = @($ms); releases = @(); branches = @() } }
+    @{ Name = 'verlassen: Alpha-Tag, Milestone geschlossen'; Expect = 'None'; Data = @{ milestones = @(); releases = @($draft, $alpha, $old); branches = $both } }
+    @{ Name = 'verlassen: Alpha-Tag, Draft fehlt'; Expect = 'None'; Data = @{ milestones = @($ms); releases = @($alpha, $old); branches = $both } }
+    @{ Name = 'verlassen: Alpha-Tag, Branches fehlen'; Expect = 'None'; Data = @{ milestones = @($ms); releases = @($draft, $alpha, $old); branches = @() } }
+    @{ Name = 'nur dev/ vorhanden'; Expect = 'None'; Data = @{ milestones = @($ms); releases = @($draft, $alpha, $old); branches = @('dev/v1.22.0') } }
+    @{ Name = 'nur release/ vorhanden'; Expect = 'None'; Data = @{ milestones = @($ms); releases = @($draft, $alpha, $old); branches = @('release/v1.22.0') } }
+    @{ Name = 'Beta (Freeze- und Beta-Tag)'; Expect = 'Active'; Data = @{ milestones = @($ms); releases = @($draft, $beta, $freeze, $alpha, $old); branches = $both } }
+    @{ Name = 'Milestone-Fehler bei vorhandenem Stable-Release'; Expect = 'Unknown'; Data = @{ fail = 'milestones'; milestones = @(); releases = @($stable, $old); branches = @() } }
 )

@@ -87,7 +87,7 @@ BeforeAll {
 
     # Get-ReleaseTrain.ps1 als eigenstaendiges Skript (volle Ausgabe), letzte Zeile = JSON
     function script:Get-TrainAnswer {
-        $cmd = '$r = & $env:KAGENTS_TRAIN_TOOL -Repo "Owner/Repo" 6>$null; $r | Select-Object Phase, Version, TrainState, DraftVisible | ConvertTo-Json -Compress'
+        $cmd = '$r = & $env:KAGENTS_TRAIN_TOOL -Repo "Owner/Repo" 6>$null; $r | Select-Object Phase, Version, TrainState, DraftVisible, PushAllowed, AllowedBranches, AllowedTarget, DevBranch, ReleaseBranch | ConvertTo-Json -Compress'
         $env:KAGENTS_TRAIN_TOOL = $script:TrainTool
         try { $out = pwsh -NoProfile -NonInteractive -Command $cmd 2>$null } finally { Remove-Item Env:KAGENTS_TRAIN_TOOL -ErrorAction SilentlyContinue }
         (@($out)[-1]) | ConvertFrom-Json
@@ -103,14 +103,10 @@ AfterAll {
 Describe 'Check 0: git push und Zug-Erkennung (#285)' {
 
     Context 'Guardrail-Entscheidung' {
-        It '<Tool>, Szenario <Name>: Block nur wenn kein Zug laeuft' -ForEach @(
-            foreach ($t in 'Bash', 'PowerShell') {
-                foreach ($s in (. (Join-Path $PSScriptRoot 'train-scenarios.ps1'))) { $s + @{ Tool = $t } }
-            }
-        ) {
-            $tool = $Tool
+        # Bash laeuft in 'Konsistenz' ueber alle Szenarien; hier PowerShell (haelt die Laufzeit kurz)
+        It 'PowerShell, Szenario <Name>: Block nur wenn kein Zug laeuft' -ForEach (. (Join-Path $PSScriptRoot 'train-scenarios.ps1')) {
             $blocked = Use-FakeGh $Data {
-                Test-Blocked (Invoke-Guard 'git push -u origin feature/x' $tool)
+                Test-Blocked (Invoke-Guard 'git push -u origin feature/x' 'PowerShell')
             }
             $blocked | Should -Be ($Expect -eq 'None')
         }
@@ -186,8 +182,32 @@ Describe 'Check 0: git push und Zug-Erkennung (#285)' {
                     Train   = Get-TrainAnswer
                 }
             }
-            $answers.Train.TrainState | Should -Be $expect
-            $answers.Blocked | Should -Be ($answers.Train.TrainState -eq 'None')
+            $t = $answers.Train
+            $t | Should -Not -BeNullOrEmpty -Because 'Get-ReleaseTrain.ps1 darf nie werfen'
+            $t.TrainState | Should -Be $expect
+            # Guardrail blockiert genau dann, wenn kein Zug laeuft
+            $answers.Blocked | Should -Be ($t.TrainState -eq 'None')
+            switch ($t.TrainState) {
+                'None' {
+                    # Blockiert <=> PushAllowed NO; None nie mit YES, Ziel oder Phase Alpha
+                    $t.PushAllowed | Should -Be 'NO'
+                    $t.AllowedBranches | Should -Be 'none'
+                    $t.AllowedTarget | Should -BeNullOrEmpty
+                    $t.Phase | Should -BeIn @('None', 'Stable')
+                }
+                'Unknown' {
+                    $answers.Blocked | Should -BeFalse
+                    $t.PushAllowed | Should -Be 'UNKNOWN'
+                    $t.AllowedBranches | Should -Be 'unknown'
+                    $t.AllowedTarget | Should -BeNullOrEmpty
+                    $t.Phase | Should -Be 'Unknown'
+                }
+                'Active' {
+                    $answers.Blocked | Should -BeFalse
+                    $t.PushAllowed | Should -BeIn @('YES', 'NO')
+                    $t.AllowedTarget | Should -Not -BeNullOrEmpty
+                }
+            }
         }
         It 'ohne Schreibrecht: DraftVisible ist false, Zug aus Milestone und Branches erkannt' {
             $answer = Use-FakeGh $script:Scenarios[7].Data { Get-TrainAnswer }
