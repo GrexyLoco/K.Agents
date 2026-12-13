@@ -101,6 +101,18 @@ Describe 'destructive-command-guard' {
         It 'prueft Remove-Item im Bash-Werkzeug nicht (nur Bash-Muster dort)' {
             Invoke-Guard 'Remove-Item -Recurse -Force C:\' 'Bash' | Should -BeNullOrEmpty
         }
+        It 'blockiert den Reset auch hinter 20000 geschachtelten Klammern (Parser-Grenze)' {
+            $deep = '(' * 20000
+            $result = Invoke-Guard ('git reset --hard ; ' + $deep) 'PowerShell' | ConvertFrom-Json
+            $result.decision | Should -Be 'block'
+            $result.reason | Should -Match 'git reset --hard'
+        }
+        It 'blockiert Remove-Item auf die Wurzel hinter 20000 geschachtelten Klammern' {
+            $deep = '(' * 20000
+            $result = Invoke-Guard ('Remove-Item -Recurse -Force ' + 'C:' + [char]92 + ' ; ' + $deep) 'PowerShell' | ConvertFrom-Json
+            $result.decision | Should -Be 'block'
+            $result.reason | Should -Match 'Remove-Item'
+        }
         It 'notiert den Block mit Werkzeugname PowerShell, ohne Befehlstext' {
             $r = Invoke-Guard 'git reset --hard' 'PowerShell'
             $r | Should -Not -BeNullOrEmpty

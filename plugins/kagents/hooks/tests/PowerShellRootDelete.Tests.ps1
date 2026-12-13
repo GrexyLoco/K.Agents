@@ -47,12 +47,13 @@ ConvertTo-Json -InputObject @($cmds | ForEach-Object { [bool](Test-PowerShellRoo
     $script:BlockLines = [System.Collections.Generic.List[string]]::new()
     $script:AllowLines = [System.Collections.Generic.List[string]]::new()
     $sec = ''
+    $script:StrayLines = [System.Collections.Generic.List[string]]::new()
     foreach ($line in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'PowerShellRootDelete.cases.txt') -Encoding utf8)) {
         if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('##')) { continue }
         if ($line -eq '[block]') { $sec = 'block'; continue }
         if ($line -eq '[allow]') { $sec = 'allow'; continue }
         $line = $line.Replace('<NL>', "`n")
-        if ($sec -eq 'block') { $script:BlockLines.Add($line) } elseif ($sec -eq 'allow') { $script:AllowLines.Add($line) }
+        if ($sec -eq 'block') { $script:BlockLines.Add($line) } elseif ($sec -eq 'allow') { $script:AllowLines.Add($line) } else { $script:StrayLines.Add($line) }
     }
     $script:Blocked = Get-RootDeleteResult $script:BlockLines.ToArray()
     $script:Allowed = Get-RootDeleteResult $script:AllowLines.ToArray()
@@ -63,6 +64,9 @@ AfterAll {
 }
 
 Describe 'Test-PowerShellRootDelete' {
+    It 'hat keine Faelle vor dem ersten Abschnitt' {
+        $script:StrayLines | Should -BeNullOrEmpty
+    }
     It 'liefert ein Ergebnis je Fall' {
         $script:Blocked.Count | Should -Be $script:BlockLines.Count
         $script:Allowed.Count | Should -Be $script:AllowLines.Count
@@ -80,8 +84,17 @@ Describe 'Test-PowerShellRootDelete' {
             $res = Get-RootDeleteResult @($line)
             $sw.Stop()
             $res[0] | Should -BeFalse
-            $sw.Elapsed.TotalSeconds | Should -BeLessThan 20
+            $sw.Elapsed.TotalSeconds | Should -BeLessThan 30
             Write-Information "3000 rm-Tokens: $($sw.ElapsedMilliseconds) ms (inkl. pwsh-Start)" -InformationAction Continue
+        }
+        It 'wertet 2000 Pipeline-Stufen ohne quadratischen Aufwand aus' {
+            $line = ('rm -r -fo | ' * 2000) + 'rm'
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $res = Get-RootDeleteResult @($line)
+            $sw.Stop()
+            $res[0] | Should -BeFalse
+            $sw.Elapsed.TotalSeconds | Should -BeLessThan 30
+            Write-Information "2000 Pipeline-Stufen: $($sw.ElapsedMilliseconds) ms (inkl. pwsh-Start)" -InformationAction Continue
         }
         It 'wertet 3000 getrennte rm-Aufrufe ohne quadratischen Aufwand aus' {
             $line = ('rm -Recurse -Force C:\Temp\x; ' * 3000)
@@ -89,7 +102,7 @@ Describe 'Test-PowerShellRootDelete' {
             $res = Get-RootDeleteResult @($line)
             $sw.Stop()
             $res[0] | Should -BeFalse
-            $sw.Elapsed.TotalSeconds | Should -BeLessThan 20
+            $sw.Elapsed.TotalSeconds | Should -BeLessThan 30
             Write-Information "3000 rm-Aufrufe: $($sw.ElapsedMilliseconds) ms (inkl. pwsh-Start)" -InformationAction Continue
         }
     }

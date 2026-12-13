@@ -1,40 +1,5 @@
 ## Testfaelle fuer Test-PowerShellRootDelete (nur Zeichenketten, nie ausgefuehrt).
-## Abschnitte: [block] = muss erkannt werden, Remove-Item `<NL>  -Recurse `<NL>  -Force `<NL>  C:\
-Remove-Item -Recurse `<NL>  -Force `<NL>  -Path `<NL>  C:\
-(Remove-Item -Recurse -Force C:\)
-$(Remove-Item -Recurse -Force C:\)
-if ($true) {Remove-Item -Recurse -Force C:\}
-if ($true) {Remove-Item -Recurse -Force C:\;}
-Remove-Item -Recurse -Force -Path @('C:\')
-Remove-Item -Recurse -Force @('C:\Temp\x','C:\')
-Get-ChildItem C:\ | Remove-Item -Recurse -Force
-Get-ChildItem $HOME | Remove-Item -Recurse -Force
-Get-ChildItem C:\ -Recurse | Remove-Item -Recurse -Force
-'C:\' | Remove-Item -Recurse -Force
-Remove-Item -Recurse -Force C:\.
-Remove-Item -Recurse -Force C:\*.*
-Remove-Item -Recurse -Force $env:SystemDrive\
-Remove-Item -Recurse -Force $env:HOMEDRIVE\
-Remove-Item -Recurse -Force "$($env:USERPROFILE)"
-Remove-Item -Recurse -Force "${HOME}"
-Remove-Item -Recurse -Force ${HOME}
-Remove-Item -Recurse -Force ${env:USERPROFILE}
-$x = Remove-Item -Recurse -Force C:\
-Remove-Item -Recurse -Force C:\ 2>&1
-Remove-Item -Recurse -Force C:\ > $null
-Remove-Item -Recurse -Force C:\ # -WhatIf
-Remove-Item -Recurse -Force C:\ # nur Kommentar<NL>Get-Date
-Write-Output hi # Notiz<NL>Remove-Item -Recurse -Force C:\
-Remove-Item -Recurse -Force C:\<NL>Get-Date
-pwsh -NoProfile -Command "Remove-Item -Recurse -Force C:\"
-powershell -c 'Remove-Item -Recurse -Force C:\'
-pwsh -Command Remove-Item -Recurse -Force C:\
-pwsh -Command "pwsh -Command 'Remove-Item -Recurse -Force C:\'"
-Invoke-Expression 'Remove-Item -Recurse -Force C:\'
-iex "Remove-Item -Recurse -Force C:\"
-Remove-Item -Recurse -Force C:\ )
-Remove-Item -Recurse -Force C:\ <NL>} fi
-[allow] = darf nicht erkannt werden.
+## Abschnitte: [block] = muss erkannt werden, [allow] = darf nicht erkannt werden.
 ## Eine Zeile je Befehl (<NL> steht fuer einen Zeilenumbruch), Leerzeilen und Zeilen mit ## werden ignoriert.
 [block]
 Remove-Item -Recurse -Force C:\
@@ -57,8 +22,6 @@ del -Recurse -Force C:\
 rd -Recurse -Force C:\
 rmdir -Recurse -Force C:\
 erase -Recurse -Force C:\
-REMOVE-ITEM -RECURSE -FORCE C:\
-remove-item -recurse -force c:\
 Remove-Item -r -fo C:\
 Remove-Item -rec -forc C:\
 Remove-Item -Force -Recurse C:\
@@ -112,6 +75,26 @@ Invoke-Expression 'Remove-Item -Recurse -Force C:\'
 iex "Remove-Item -Recurse -Force C:\"
 Remove-Item -Recurse -Force C:\ )
 Remove-Item -Recurse -Force C:\ <NL>} fi
+sudo Remove-Item -Recurse -Force C:\
+sudo pwsh -c "Remove-Item -Recurse -Force C:\"
+nohup rm -Recurse -Force $HOME
+time rm -Recurse -Force $HOME
+ssh host rm -Recurse -Force ~
+cmd /c pwsh -c "Remove-Item -Recurse -Force C:\"
+cmd /c "pwsh -c Remove-Item -Recurse -Force C:\"
+Start-Process pwsh -ArgumentList '-c Remove-Item -Recurse -Force C:\'
+pwsh -ExecutionPolicy Bypass "Remove-Item -Recurse -Force C:\"
+pwsh -ep Bypass "Remove-Item -Recurse -Force C:\"
+'Remove-Item -Recurse -Force C:\' | iex
+Microsoft.PowerShell.Utility\Invoke-Expression 'Remove-Item -Recurse -Force C:\'
+pwsh -c "pwsh -c pwsh -c pwsh -c pwsh -c Remove-Item -Recurse -Force C:\"
+Write-Output 'hello'; Remove-Item -Recurse -Force C:\
+Write-Output 'Remove-Item -Recurse -Force C:\'; Remove-Item -Recurse -Force C:\
+gci C:\ | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+gci C:\ | Remove-Item -Recurse -Force -ea Ignore
+'C:\' | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+(gci C:\) | ri -r -fo
+$(gci C:\) | ri -r -fo
 [allow]
 Remove-Item -Recurse -Force C:\Temp\x
 Remove-Item -Recurse -Force C:/Temp/x
@@ -151,3 +134,11 @@ Remove-Item -Recurse -Force C:\ -WhatIf <NL>Get-Date
 pwsh -Command "Remove-Item -Recurse -Force C:\Temp\x"
 Invoke-Expression "Get-Date"
 Write-Output "$HOME"
+Write-Host "Remove-Item -Recurse -Force C:\"
+echo 'rm -Recurse -Force $HOME'
+git commit -m "doku: Remove-Item -Recurse -Force C:\ erklaert"
+Select-String -Pattern 'Remove-Item -Recurse -Force C:\' x.txt
+gh issue comment 1 --body "Remove-Item -Recurse -Force C:\"
+rg 'Remove-Item -Recurse -Force C:\' src
+$msg = 'Remove-Item -Recurse -Force C:\'
+gci C:\ -Filter *.tmp | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue

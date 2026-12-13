@@ -293,6 +293,25 @@ function Test-RootPathText {
     $Path.Trim() -match '^(?:[\\/]|[A-Za-z]:|~|\$home|\$env:home|\$env:userprofile|\$env:systemdrive|\$env:homedrive)(?:[\\/]|\.(?=[\\/]|$))*(?:\*(?:\.\*)?)?$'
 }
 
+function Test-ValueCommonParameter {
+    <#
+    .SYNOPSIS
+        Prueft, ob ein Parametername (klein geschrieben) ein gemeinsamer Parameter mit Wert ist
+        (-ErrorAction/-ea, -WarningAction/-wa, -InformationAction/-infa, -ErrorVariable/-ev ...).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Name)
+
+    if ($Name -in 'ea', 'wa', 'infa', 'ev', 'wv', 'iv', 'ov', 'ob', 'pv') { return $true }
+    if ($Name.Length -lt 2) { return $false }
+    foreach ($full in 'erroraction', 'warningaction', 'informationaction', 'progressaction', 'errorvariable',
+        'warningvariable', 'informationvariable', 'outvariable', 'outbuffer', 'pipelinevariable') {
+        if ($full.StartsWith($Name)) { return $true }
+    }
+    $false
+}
+
 function Get-PowerShellCommandTarget {
     <#
     .SYNOPSIS
@@ -327,6 +346,8 @@ function Get-PowerShellCommandTarget {
                 $j++
                 $targets.AddRange([string[]]@(Get-PowerShellPathString -Ast $elements[$j]))
             }
+        } elseif (Test-ValueCommonParameter -Name $name) {
+            if (-not $arg -and $j + 1 -lt $elements.Count -and $elements[$j + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]) { $j++ }
         } else {
             $isValue = $false
             foreach ($vp in $valueParams) { if ($vp.StartsWith($name)) { $isValue = $true } }
@@ -385,9 +406,17 @@ function Get-NestedPowerShellText {
             try { return [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($b64)) } catch { return $null }
         }
     }
-    # Ohne Schalter: erstes positionales Element ist der Befehlstext
+    # Ohne -Command: erstes positionales Element (nach Parametern mit Wert) ist der Befehlstext
+    $valueSwitches = 'executionpolicy', 'ep', 'workingdirectory', 'wd', 'inputformat', 'outputformat', 'windowstyle', 'settingsfile', 'configurationname', 'custompipename'
     for ($j = 1; $j -lt $elements.Count; $j++) {
-        if ($elements[$j] -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+        if ($elements[$j] -is [System.Management.Automation.Language.CommandParameterAst]) {
+            $pn = $elements[$j].ParameterName.ToLowerInvariant()
+            $takesValue = $false
+            foreach ($vs in $valueSwitches) { if ($vs -eq $pn -or ($pn.Length -ge 2 -and $vs.StartsWith($pn))) { $takesValue = $true } }
+            if ($takesValue -and -not $elements[$j].Argument) { $j++ }
+            continue
+        }
+        if ($true) {
             $parts = [System.Collections.Generic.List[string]]::new()
             for ($k = $j; $k -lt $elements.Count; $k++) { $parts.Add((& $textOf $elements[$k])) }
             return ($parts -join ' ')
@@ -454,65 +483,197 @@ function Test-PowerShellRootDeleteText {
     $false
 }
 
+function Test-ProducesRootListing {
+    <#
+    .SYNOPSIS
+        Prueft, ob eine Pipeline-Stufe ungefilterten Wurzelinhalt liefert: eine Wurzel-Zeichenkette oder
+        Get-ChildItem/Get-Item auf eine Wurzel ohne -Filter/-Include/-Exclude, auch in (...), $(...), @(...).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][System.Management.Automation.Language.Ast]$Ast, [int]$Depth = 0)
+
+    if ($null -eq $Ast -or $Depth -gt 6) { return $false }
+    $listPattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:get-childitem|gci|ls|dir|get-item|gi))$'
+    if ($Ast -is [System.Management.Automation.Language.CommandAst]) {
+        if ("$($Ast.GetCommandName())" -notmatch $listPattern) { return $false }
+        $up = Get-PowerShellCommandTarget -Command $Ast
+        if ($up.Filtered) { return $false }
+        foreach ($t in $up.Targets) { if (Test-RootPathText -Path $t) { return $true } }
+        return $false
+    }
+    if ($Ast -is [System.Management.Automation.Language.PipelineAst]) {
+        if ($Ast.PipelineElements.Count -eq 1) { return (Test-ProducesRootListing -Ast $Ast.PipelineElements[0] -Depth ($Depth + 1)) }
+        return $false
+    }
+    if ($Ast -is [System.Management.Automation.Language.CommandExpressionAst]) {
+        $e = $Ast.Expression
+        if ($e -is [System.Management.Automation.Language.ParenExpressionAst]) {
+            return (Test-ProducesRootListing -Ast $e.Pipeline -Depth ($Depth + 1))
+        }
+        if ($e -is [System.Management.Automation.Language.SubExpressionAst] -or $e -is [System.Management.Automation.Language.ArrayExpressionAst]) {
+            foreach ($s in $e.SubExpression.Statements) {
+                if (Test-ProducesRootListing -Ast $s -Depth ($Depth + 1)) { return $true }
+            }
+            return $false
+        }
+        foreach ($t in @(Get-PowerShellPathString -Ast $e)) { if (Test-RootPathText -Path $t) { return $true } }
+    }
+    $false
+}
+
+function Test-QuotedConstantString {
+    <#
+    .SYNOPSIS
+        Prueft, ob ein Ausdruck eine konstante Zeichenkette in Anfuehrungszeichen ist (ohne eingebettete Ausdruecke).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()]$Ast)
+
+    if ($Ast -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+        return ($Ast.StringConstantType -ne [System.Management.Automation.Language.StringConstantType]::BareWord)
+    }
+    if ($Ast -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+        return ($Ast.NestedExpressions.Count -eq 0)
+    }
+    $false
+}
+
+function Hide-PowerShellDataText {
+    <#
+    .SYNOPSIS
+        Ersetzt nachweislich reine Daten im Befehlstext durch Leerzeichen, damit die Textpruefung sie nicht sieht:
+        Kommentare, konstante Zeichenketten als Argumente von Write-Output/echo/Write-Host/Write-Information/
+        Select-String/rg/grep/gh/git commit, konstante Zeichenketten, die nur einer Variable zugewiesen werden,
+        und ein Ziel in Anfuehrungszeichen mit Leerraum, das keine Wurzel ist. Alles andere bleibt sichtbar.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Command,
+        [Parameter(Mandatory)][System.Management.Automation.Language.Ast]$Ast,
+        [AllowNull()]$Tokens
+    )
+
+    $ranges = [System.Collections.Generic.List[int[]]]::new()
+    foreach ($tok in @($Tokens)) {
+        if ($tok -and $tok.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment) {
+            $ranges.Add(@($tok.Extent.StartOffset, $tok.Extent.EndOffset))
+        }
+    }
+    $dataPattern = '^(?i:write-output|echo|write-host|write-information|select-string|rg|grep|gh)$'
+    $deletePattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:remove-item|rm|ri|del|rd|rmdir|erase))$'
+    foreach ($cmd in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+        $name = $cmd.GetCommandName()
+        if (-not $name) { continue }
+        $isData = $name -match $dataPattern
+        if ($name -ieq 'git' -and $cmd.CommandElements.Count -gt 1) {
+            $sub = $cmd.CommandElements[1]
+            $isData = ($sub -is [System.Management.Automation.Language.StringConstantExpressionAst]) -and $sub.Value -ieq 'commit'
+        }
+        $isDelete = $name -match $deletePattern
+        if (-not $isData -and -not $isDelete) { continue }
+        for ($j = 1; $j -lt $cmd.CommandElements.Count; $j++) {
+            $el = $cmd.CommandElements[$j]
+            if (-not (Test-QuotedConstantString -Ast $el)) { continue }
+            if ($isData -or ($el.Value -match '\s' -and -not (Test-RootPathText -Path (ConvertTo-PathCandidate $el.Value)))) {
+                $ranges.Add(@($el.Extent.StartOffset, $el.Extent.EndOffset))
+            }
+        }
+    }
+    foreach ($assign in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+        $right = $assign.Right
+        if ($right -is [System.Management.Automation.Language.CommandExpressionAst] -and (Test-QuotedConstantString -Ast $right.Expression)) {
+            $ranges.Add(@($right.Expression.Extent.StartOffset, $right.Expression.Extent.EndOffset))
+        }
+    }
+    if ($ranges.Count -eq 0) { return $Command }
+    $chars = $Command.ToCharArray()
+    foreach ($r in $ranges) {
+        $end = [math]::Min($r[1], $chars.Length)
+        for ($k = [math]::Max($r[0], 0); $k -lt $end; $k++) {
+            if ($chars[$k] -ne "`r" -and $chars[$k] -ne "`n") { $chars[$k] = ' ' }
+        }
+    }
+    [string]::new($chars)
+}
+
 function Test-PowerShellRootDeleteAst {
     <#
     .SYNOPSIS
-        Kern von Test-PowerShellRootDelete: parst den Text (ohne ihn auszufuehren) und wertet alle
-        Befehle im AST aus, einschliesslich konstanter Skripttexte von pwsh -Command und Invoke-Expression.
+        Kern von Test-PowerShellRootDelete. Der AST-Teil (Parser.ParseInput, fuehrt nichts aus) FUEGT nur
+        Blocks hinzu. Findet er nichts, laeuft die Textpruefung ueber den ganzen Befehl, nachdem nur
+        nachweislich reine Daten ausgeblendet wurden. Ein Fehler oder ein fehlender AST faellt auf die
+        Textpruefung des unveraenderten Textes zurueck.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([Parameter(Mandatory)][string]$Command, [int]$Depth = 0)
 
-    $tokens = $null; $parseErrors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)
-    $deletePattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:remove-item|rm|ri|del|rd|rmdir|erase))$'
-    $listPattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:get-childitem|gci|ls|dir|get-item|gi))$'
-    $interpreterPattern = '(?i)(?:^|[\\/])(?:pwsh|powershell)(?:\.exe)?$'
-    $iexPattern = '^(?i:invoke-expression|iex)$'
-
-    $commands = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true)
-    foreach ($cmd in $commands) {
-        $name = $cmd.GetCommandName()
-        if (-not $name) { continue }
-
-        if ($name -match $deletePattern) {
-            $info = Get-PowerShellCommandTarget -Command $cmd
-            if (-not $info.Recurse -or -not $info.Force -or $info.WhatIf) { continue }
-            foreach ($t in $info.Targets) { if (Test-RootPathText -Path $t) { return $true } }
-            if ($info.Targets.Count -gt 0) { continue }
-
-            # Keine eigenen Ziele: direkt vorgeschaltete Stufe liefert die Ziele (ungefilterter Wurzelinhalt).
-            $pipeline = $cmd.Parent -as [System.Management.Automation.Language.PipelineAst]
-            if (-not $pipeline) { continue }
-            $index = -1
-            for ($p = 0; $p -lt $pipeline.PipelineElements.Count; $p++) {
-                if ([object]::ReferenceEquals($pipeline.PipelineElements[$p], $cmd)) { $index = $p; break }
-            }
-            if ($index -lt 1) { continue }
-            $prev = $pipeline.PipelineElements[$index - 1]
-            if ($prev -is [System.Management.Automation.Language.CommandExpressionAst]) {
-                foreach ($t in @(Get-PowerShellPathString -Ast $prev.Expression)) { if (Test-RootPathText -Path $t) { return $true } }
-            } elseif ($prev -is [System.Management.Automation.Language.CommandAst] -and "$($prev.GetCommandName())" -match $listPattern) {
-                $up = Get-PowerShellCommandTarget -Command $prev
-                if (-not $up.Filtered) {
-                    foreach ($t in $up.Targets) { if (Test-RootPathText -Path $t) { return $true } }
-                }
-            }
-            continue
-        }
-
-        if ($Depth -ge 3) { continue }
-        $isInterpreter = $name -match $interpreterPattern
-        if ($isInterpreter -or $name -match $iexPattern) {
-            $nested = Get-NestedPowerShellText -Command $cmd -IsInterpreter $isInterpreter
-            if ($nested -and (Test-PowerShellRootDeleteAst -Command $nested -Depth ($Depth + 1))) { return $true }
-        }
+    # Sehr tief verschachtelter Text wird nicht geparst (Schutz vor Stapelueberlauf im Parser).
+    $maxNesting = 0; $nesting = 0
+    foreach ($ch in $Command.ToCharArray()) {
+        if ($ch -eq '(' -or $ch -eq '{' -or $ch -eq '[') { $nesting++; if ($nesting -gt $maxNesting) { $maxNesting = $nesting } }
+        elseif ($ch -eq ')' -or $ch -eq '}' -or $ch -eq ']') { if ($nesting -gt 0) { $nesting-- } }
     }
 
-    # Nicht parsebarer Text (z. B. Bash-Syntax im PowerShell-Werkzeug): nur dann zusaetzlich die Textpruefung.
-    if ($parseErrors -and $parseErrors.Count -gt 0) { return (Test-PowerShellRootDeleteText -Command $Command) }
-    $false
+    $ast = $null; $tokens = $null; $parseErrors = $null
+    if ($maxNesting -le 150) {
+        try { $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors) } catch { $ast = $null }
+    }
+    if ($null -eq $ast) { return (Test-PowerShellRootDeleteText -Command $Command) }
+
+    $text = $Command
+    try {
+        $deletePattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:remove-item|rm|ri|del|rd|rmdir|erase))$'
+        $interpreterPattern = '(?i)(?:^|[\\/])(?:pwsh|powershell)(?:\.exe)?$'
+        $iexPattern = '^(?i:(?:Microsoft\.PowerShell\.Utility\\)?(?:invoke-expression|iex))$'
+
+        # Position jedes Befehls in seiner Pipeline einmal berechnen (linear).
+        $pipeIndex = [System.Collections.Generic.Dictionary[System.Management.Automation.Language.Ast, int]]::new()
+        foreach ($pipe in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.PipelineAst] }, $true)) {
+            for ($p = 0; $p -lt $pipe.PipelineElements.Count; $p++) { $pipeIndex[$pipe.PipelineElements[$p]] = $p }
+        }
+
+        foreach ($cmd in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+            $name = $cmd.GetCommandName()
+            if (-not $name) { continue }
+            $pipeline = $cmd.Parent -as [System.Management.Automation.Language.PipelineAst]
+            $index = 0
+            if ($pipeline -and $pipeIndex.ContainsKey($cmd)) { $index = $pipeIndex[$cmd] }
+
+            if ($name -match $deletePattern) {
+                $info = Get-PowerShellCommandTarget -Command $cmd
+                if (-not $info.Recurse -or -not $info.Force -or $info.WhatIf) { continue }
+                foreach ($t in $info.Targets) { if (Test-RootPathText -Path $t) { return $true } }
+                if ($info.Targets.Count -gt 0) { continue }
+                # Keine eigenen Ziele: die direkt vorgeschaltete Stufe liefert sie (ungefilterter Wurzelinhalt).
+                if ($pipeline -and $index -ge 1 -and (Test-ProducesRootListing -Ast $pipeline.PipelineElements[$index - 1])) { return $true }
+                continue
+            }
+
+            if ($Depth -ge 3) { continue }
+            $isInterpreter = $name -match $interpreterPattern
+            if ($isInterpreter -or $name -match $iexPattern) {
+                $nested = Get-NestedPowerShellText -Command $cmd -IsInterpreter $isInterpreter
+                if (-not $nested -and -not $isInterpreter -and $pipeline -and $index -ge 1) {
+                    $prev = $pipeline.PipelineElements[$index - 1]
+                    if ($prev -is [System.Management.Automation.Language.CommandExpressionAst] -and
+                        $prev.Expression -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                        $nested = $prev.Expression.Value
+                    }
+                }
+                if ($nested -and (Test-PowerShellRootDeleteAst -Command $nested -Depth ($Depth + 1))) { return $true }
+            }
+        }
+        $text = Hide-PowerShellDataText -Command $Command -Ast $ast -Tokens $tokens
+    } catch {
+        $text = $Command
+    }
+
+    # Rueckfall und Absicherung: die Textpruefung des bisherigen Stands, jetzt ohne nachweisliche Daten.
+    Test-PowerShellRootDeleteText -Command $text
 }
 
 function Test-PowerShellRootDelete {
