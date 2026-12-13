@@ -44,7 +44,6 @@ $ErrorActionPreference = 'Stop'
 $hookData = Read-HookStdin
 
 # Konstanten
-$MaxCommandLogLength = 200
 $UnknownBaseBranch   = 'master/main (unbekannt)'
 
 # Nur Bash-Tool-Aufrufe pruefen
@@ -108,14 +107,7 @@ if (-not (Test-IsReleaseFlowRepo -RepoPath $cwd)) { exit 0 }
 # --- Break-Glass: RELEASEFLOW_BYPASS=1 ---
 if ($env:RELEASEFLOW_BYPASS -eq '1') {
     # Bypass-Nutzung ins Log schreiben (kein Block)
-    $logFile = Initialize-LogFile
-    @{
-        timestamp  = (Get-Date -Format 'o')
-        event      = 'releaseflow_guardrail_bypass'
-        command    = $(if ($command.Length -gt $MaxCommandLogLength) { $command.Substring(0, $MaxCommandLogLength) + '...' } else { $command })
-        cwd        = $cwd
-        session_id = $hookData['session_id']
-    } | ConvertTo-Json -Compress | Add-Content -Path $logFile -Encoding utf8
+    Write-GuardEvent -EventName 'releaseflow_guardrail_bypass' -HookData $hookData
     exit 0
 }
 
@@ -132,7 +124,8 @@ $devPattern     = '^dev/v'
 # --- Hilfsfunktion: Block-Antwort schreiben ---
 function Write-GuardrailBlock {
     [CmdletBinding()]
-    param([string]$Reason)
+    param([string]$Reason, [string]$Check)
+    Write-GuardEvent -EventName 'releaseflow_guardrail_block' -HookData $hookData -PatternName $Check
     @{ decision = 'block'; reason = $Reason } | ConvertTo-Json -Compress | Write-Output
 }
 
@@ -156,7 +149,7 @@ if ($isGitPush -and $currentBranch -match '^(feature|fix)/') {
         } catch { -1 }
 
         if ($draftCount -eq 0) {
-            Write-GuardrailBlock -Reason @"
+            Write-GuardrailBlock -Check 'Check 0: git push ohne Train' -Reason @"
 ⛔ ReleaseFlow-Guardrail: Kein aktiver Train — Push blockiert
 
 Branch '$currentBranch' kann nicht gepusht werden, da kein aktiver ReleaseFlow-Train existiert.
@@ -188,7 +181,7 @@ if ($isPrCreate) {
         # Erlaubt: release/v* → master (Stable-PR)
         if ($currentBranch -match $releasePattern) { exit 0 }
 
-        Write-GuardrailBlock -Reason @"
+        Write-GuardrailBlock -Check 'Check 1: gh pr create nach master' -Reason @"
 ⛔ ReleaseFlow-Guardrail: Direkter $baseBranch-Merge blockiert
 
 Der Branch '$currentBranch' darf nicht direkt auf '$baseBranch' mergen.
@@ -212,7 +205,7 @@ Break-Glass (falls beabsichtigt):
         if ($currentBranch -match $releasePattern -or $currentBranch -match $devPattern) {
             exit 0
         }
-        Write-GuardrailBlock -Reason @"
+        Write-GuardrailBlock -Check 'Check 1: gh pr create ohne --base' -Reason @"
 ⚠️  ReleaseFlow-Guardrail: Kein --base angegeben
 
 Bei 'gh pr create' ohne --base wird der Default-Branch (meist master/main) als Ziel verwendet.
@@ -270,7 +263,7 @@ if ($isPrMerge) {
     }
 
     if ($shouldBlock) {
-        Write-GuardrailBlock -Reason @"
+        Write-GuardrailBlock -Check 'Check 2: gh pr merge' -Reason @"
 ⛔ ReleaseFlow-Guardrail: gh pr merge auf $baseBranch blockiert
 
 Nur 'release/vX.Y.Z' Branches duerfen direkt auf master/main gemergt werden (Stable-Release).

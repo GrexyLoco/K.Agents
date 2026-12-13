@@ -61,14 +61,7 @@ if (-not $command) { exit 0 }
 
 # --- Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1 ---
 if ($env:KAGENTS_DESTRUCTIVE_BYPASS -eq '1') {
-    $logFile = Initialize-LogFile
-    Write-HookLogEntry -LogFile $logFile -Entry ([ordered]@{
-        timestamp  = (Get-Date -Format 'o')
-        session_id = $hookData['session_id']
-        event      = 'destructive_guard_bypass'
-        tool_name  = $hookData['tool_name']
-        command    = $command.Substring(0, [Math]::Min(200, $command.Length))
-    })
+    Write-GuardEvent -EventName 'destructive_guard_bypass' -HookData $hookData
     exit 0
 }
 
@@ -104,16 +97,8 @@ foreach ($entry in $blockPatterns.GetEnumerator()) {
     if ($command -match $entry.Value) {
         $patternName = $entry.Key
 
-        # Block-Vorgang ins Log schreiben
-        $logFile = Initialize-LogFile
-        Write-HookLogEntry -LogFile $logFile -Entry ([ordered]@{
-            timestamp    = (Get-Date -Format 'o')
-            session_id   = $hookData['session_id']
-            event        = 'destructive_guard_block'
-            tool_name    = $hookData['tool_name']
-            pattern_name = $patternName
-            command      = $command.Substring(0, [Math]::Min(200, $command.Length))
-        })
+        # Block-Vorgang notieren (ohne Befehlstext)
+        Write-GuardEvent -EventName 'destructive_guard_block' -HookData $hookData -PatternName $patternName
 
         Write-Output (ConvertTo-Json ([ordered]@{
             decision = 'block'

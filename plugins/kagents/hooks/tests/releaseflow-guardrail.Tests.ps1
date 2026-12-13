@@ -3,7 +3,10 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
+    $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
+    $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
+    $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
     $script:GuardPath = Join-Path $PSScriptRoot '..' 'releaseflow-guardrail.ps1'
     Remove-Item Env:RELEASEFLOW_BYPASS -ErrorAction SilentlyContinue
 
@@ -41,6 +44,9 @@ BeforeAll {
 }
 
 AfterAll {
+    Remove-Item $env:CLAUDE_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_DATA -Recurse -Force -ErrorAction SilentlyContinue
+    $env:CLAUDE_PLUGIN_ROOT = $script:PrevPluginRoot
+    $env:CLAUDE_PLUGIN_DATA = $script:PrevPluginData
     Remove-Item $script:FeatureRepo  -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item $script:ReleaseRepo  -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item $script:NonRFRepo    -Recurse -Force -ErrorAction SilentlyContinue

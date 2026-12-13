@@ -19,8 +19,12 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'HookHelpers.ps1')
 
+# Werkzeug-Protokoll ist per Einstellung (tool_logging) zuschaltbar und standardmaessig aus.
+if (-not (Test-ToolLoggingEnabled)) { exit 0 }
+
 $hookData       = Read-HookStdin
 $logFile        = Initialize-LogFile
+if (-not $logFile) { exit 0 }
 $inputPreview   = Format-InputPreview -HookData $hookData
 $correlationId  = New-CorrelationId `
     -SessionId $hookData['session_id'] `
@@ -57,7 +61,7 @@ if ($isError) {
         session_id     = $hookData['session_id']
         event          = 'post_tool_use_failure'
         tool_name      = $hookData['tool_name']
-        error          = $errorMsg
+        error          = (Format-LogText -Text $errorMsg)
         is_interrupt   = $isInterrupt
         agent_type     = $hookData['agent_type']
     })

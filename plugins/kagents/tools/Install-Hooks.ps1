@@ -16,7 +16,7 @@
       auto-erkannt, sobald das Plugin per Plugin-Pfad registriert ist.
     - Target All: beide obigen Schritte.
 
-    Die Hook-Scripts loggen Agent-Events als JSONL nach plugins/kagents/logs/.
+    Die Hook-Scripts loggen Agent-Events als JSONL nach ${CLAUDE_PLUGIN_DATA}/logs/, nur bei Installation als Plugin (CLAUDE_PLUGIN_DATA gesetzt). Ueber dieses Skript registrierte Hooks protokollieren nicht.
 
 .PARAMETER Target
     Installationsziel:
@@ -363,8 +363,8 @@ if ($GitHooks) {
     Install-GitHooks
 }
 
-$logsDir = Join-Path $pluginRoot 'logs'
+$logsDir = '(keine: ueber Install-Hooks registrierte Hooks erhalten kein CLAUDE_PLUGIN_DATA und protokollieren nicht; Protokolle gibt es nur bei Installation als Plugin unter ~/.claude/plugins/data/<id>/logs)'
 Write-Output ''
 Write-Output "Logs: $logsDir"
 $cleanupScript = Join-Path $PSScriptRoot 'cleanup-logs.ps1'
-Write-Output "Log-Rotation: $cleanupScript -RetentionDays 30"
+Write-Output "Log-Rotation: $cleanupScript -RetentionDays 14"

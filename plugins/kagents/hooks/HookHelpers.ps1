@@ -29,23 +29,147 @@ function Read-HookStdin {
     } else { @{} }
 }
 
-function Initialize-LogFile {
+function Get-HookLogDir {
     <#
     .SYNOPSIS
-        Ermittelt den Log-Pfad und erstellt das Verzeichnis bei Bedarf.
-    .OUTPUTS
-        System.String — vollstaendiger Pfad zur heutigen .jsonl Log-Datei.
+        Liefert den Protokollordner ${CLAUDE_PLUGIN_DATA}/logs oder $null.
+    .DESCRIPTION
+        Ist CLAUDE_PLUGIN_DATA nicht gesetzt oder leer (z. B. Copilot), gibt es keinen
+        Protokollordner. Nie auf den Plugin-Ordner oder den Arbeitsordner ausweichen.
+        Ein relativer Pfad (z. B. '.') wuerde vom Arbeitsordner abhaengen und wird abgelehnt.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param()
 
-    $pluginRoot = if ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } else { Split-Path -Parent $PSScriptRoot }
-    $logDir = Join-Path $pluginRoot 'logs'
-    if (-not (Test-Path $logDir)) {
-        New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    if ([string]::IsNullOrWhiteSpace($env:CLAUDE_PLUGIN_DATA)) { return $null }
+    if (-not [System.IO.Path]::IsPathFullyQualified($env:CLAUDE_PLUGIN_DATA)) { return $null }
+    Join-Path $env:CLAUDE_PLUGIN_DATA 'logs'
+}
+
+function Test-ToolLoggingEnabled {
+    <#
+    .SYNOPSIS
+        Prueft, ob die Protokollierung jedes Werkzeugaufrufs aktiv ist.
+    .DESCRIPTION
+        Aktiv nur bei explizitem true/1 in CLAUDE_PLUGIN_OPTION_TOOL_LOGGING (Optionswerte
+        kommen als Strings an) und gesetztem CLAUDE_PLUGIN_DATA. Alles andere ist aus.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    if (-not (Get-HookLogDir)) { return $false }
+    $value = "$($env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING)".Trim()
+    $value -eq 'true' -or $value -eq '1'
+}
+
+function Get-LogRetentionSetting {
+    <#
+    .SYNOPSIS
+        Liefert die Aufbewahrungsfrist in Tagen aus CLAUDE_PLUGIN_OPTION_LOG_RETENTION_DAYS.
+        Ungueltige Werte (leer, Text, kleiner 1) fallen auf 14 zurueck, Werte ueber 365 werden
+        auf 365 gekuerzt (gleiches Maximum wie im Manifest).
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param()
+
+    $parsed = 0.0
+    $ok = [double]::TryParse("$($env:CLAUDE_PLUGIN_OPTION_LOG_RETENTION_DAYS)".Trim(),
+        [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)
+    if ($ok -and $parsed -ge 1) { return [int][math]::Min([math]::Floor($parsed), 365) }
+    14
+}
+
+function Initialize-LogFile {
+    <#
+    .SYNOPSIS
+        Ermittelt den Log-Pfad und erstellt das Verzeichnis bei Bedarf.
+    .OUTPUTS
+        System.String — Pfad zur heutigen .jsonl Log-Datei, oder $null wenn kein Protokollordner
+        existiert (CLAUDE_PLUGIN_DATA fehlt) oder nicht angelegt werden kann.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $logDir = Get-HookLogDir
+    if (-not $logDir) { return $null }
+    try {
+        if (-not (Test-Path -LiteralPath $logDir)) {
+            New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+        }
+        Join-Path $logDir "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
+    } catch { $null }
+}
+
+function Write-GuardEvent {
+    <#
+    .SYNOPSIS
+        Notiert ein Guard-Ereignis (Block oder Bypass) — immer, unabhaengig von tool_logging.
+    .DESCRIPTION
+        Schreibt nur Zeit, Sitzung, Ereignis, Werkzeug und Mustername. Nie Befehlstext,
+        Dateipfade oder Dateiinhalt. Ohne CLAUDE_PLUGIN_DATA wird nichts geschrieben.
+        Ein Schreibfehler wird verschluckt: er darf weder einen Aufruf blockieren noch eine
+        Block-Entscheidung verhindern.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$EventName,
+        [Parameter(Mandatory)][AllowNull()][hashtable]$HookData,
+        [string]$PatternName
+    )
+
+    try {
+        $logFile = Initialize-LogFile
+        if (-not $logFile) { return }
+        $entry = [ordered]@{
+            timestamp  = (Get-Date -Format 'o')
+            session_id = if ($HookData -and $HookData.ContainsKey('session_id')) { $HookData['session_id'] } else { $null }
+            event      = $EventName
+            tool_name  = if ($HookData -and $HookData.ContainsKey('tool_name')) { $HookData['tool_name'] } else { $null }
+        }
+        if ($PatternName) { $entry['pattern_name'] = $PatternName }
+        Write-HookLogEntry -LogFile $logFile -Entry $entry
+    } catch { $null = $_ }
+}
+
+function Remove-ExpiredHookLog {
+    <#
+    .SYNOPSIS
+        Loescht *.jsonl direkt im Protokollordner, die aelter als die Frist sind.
+    .DESCRIPTION
+        Arbeitet nur im uebergebenen Ordner (nicht rekursiv), nur auf regulaere *.jsonl-Dateien
+        (keine Links), nach Alter (LastWriteTime). Die Datei des heutigen Tages wird nie geloescht.
+        Ein leerer Pfad loescht nichts.
+    .OUTPUTS
+        System.Int32 — Anzahl geloeschter Dateien.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    [OutputType([int])]
+    param(
+        [AllowNull()][AllowEmptyString()][string]$LogDir,
+        [Parameter(Mandatory)][ValidateRange(1, 365)][int]$RetentionDays
+    )
+
+    if ([string]::IsNullOrWhiteSpace($LogDir)) { return 0 }
+    if (-not [System.IO.Path]::IsPathFullyQualified($LogDir)) { return 0 }
+    if (-not (Test-Path -LiteralPath $LogDir -PathType Container)) { return 0 }
+    # Ist der Logordner selbst ein Link (Symlink/Junction), wuerde das Loeschen woanders landen.
+    $dirItem = Get-Item -LiteralPath $LogDir -Force
+    if ($dirItem.LinkType -or ($dirItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return 0 }
+    $cutoff = (Get-Date).AddDays(-$RetentionDays)
+    $todayName = "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
+    $removed = 0
+    foreach ($file in (Get-ChildItem -LiteralPath $LogDir -Filter '*.jsonl' -File -ErrorAction SilentlyContinue)) {
+        if ($file.LinkType) { continue }
+        if ($file.Name -eq $todayName) { continue }
+        if ($file.LastWriteTime -ge $cutoff) { continue }
+        if (-not $PSCmdlet.ShouldProcess($file.FullName, 'Remove')) { continue }
+        try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop; $removed++ } catch { $null = $_ }
     }
-    Join-Path $logDir "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
+    $removed
 }
 
 function New-CorrelationId {
@@ -68,10 +192,96 @@ function New-CorrelationId {
     [BitConverter]::ToString($hash, 0, 8).Replace('-', '').ToLower()
 }
 
+function Get-SecretPatternMap {
+    <#
+    .SYNOPSIS
+        Liefert die Secret-Muster (Name -> Regex), die fuer alle Werkzeuge gelten.
+    .DESCRIPTION
+        Einzige Quelle fuer secret-scanner (Blockieren) und Hide-SecretText (Schwaerzen im Protokoll).
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param()
+
+    [ordered]@{
+        'GitHub PAT'              = 'ghp_[A-Za-z0-9]{36}'
+        'GitHub Fine-grained PAT' = 'github_pat_[A-Za-z0-9_]{82}'
+        'AWS Access Key'          = 'AKIA[A-Z0-9]{16}'
+        'AWS Secret Key'          = '(?i)aws.{0,20}[''"][0-9a-zA-Z/+]{40}[''"]'
+        'OpenAI Key'              = 'sk-[A-Za-z0-9]{48}'
+        'Azure Connection String' = '(?i)(AccountKey|SharedAccessKey|Password)=[A-Za-z0-9+/=]{20,}'
+        'Private Key'             = '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
+        'JWT'                     = 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}'
+    }
+}
+
+function Hide-SecretText {
+    <#
+    .SYNOPSIS
+        Ersetzt Secret-Treffer (Get-SecretPatternMap plus lange Hex-Folgen) durch [REDACTED:<Name>].
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+
+    if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    # Schluesselbloecke komplett: von BEGIN bis zur END-Zeile, ohne END bis zum Textende.
+    # Funktioniert mit echten Zeilenumbruechen und mit JSON-escaptem \n (Punkt trifft alles).
+    $keyBlock = '-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?(?:-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\z)'
+    $Text = [regex]::Replace($Text, $keyBlock, '[REDACTED:Private Key]', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+    $map = Get-SecretPatternMap
+    $map['Generic Hex Token'] = '[a-fA-F0-9]{40,}'
+    foreach ($entry in $map.GetEnumerator()) {
+        $Text = [regex]::Replace($Text, $entry.Value, "[REDACTED:$($entry.Key)]")
+    }
+    $Text
+}
+
+function ConvertTo-RedactedValue {
+    <#
+    .SYNOPSIS
+        Liefert eine Kopie des Werts, in der alle Zeichenketten (auch verschachtelt in
+        Hashtables und Arrays) mit Hide-SecretText geschwaerzt sind. Das Original bleibt unveraendert.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([AllowNull()]$Value, [int]$Depth = 0)
+
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [string]) { return (Hide-SecretText -Text $Value) }
+    if ($Depth -ge 10) { return '[DEPTH]' }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $copy = [ordered]@{}
+        foreach ($key in $Value.Keys) { $copy[$key] = ConvertTo-RedactedValue -Value $Value[$key] -Depth ($Depth + 1) }
+        return $copy
+    }
+    if ($Value -is [System.Collections.IEnumerable]) {
+        return , @(foreach ($item in $Value) { ConvertTo-RedactedValue -Value $item -Depth ($Depth + 1) })
+    }
+    $Value
+}
+
+function Format-LogText {
+    <#
+    .SYNOPSIS
+        Schwaerzt Secrets in einem Text und kuerzt ihn danach auf MaxLength Zeichen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][AllowEmptyString()][string]$Text, [int]$MaxLength = 200)
+
+    $clean = Hide-SecretText -Text $Text
+    if ($null -ne $clean -and $clean.Length -gt $MaxLength) { return $clean.Substring(0, $MaxLength) + '...' }
+    "$clean"
+}
+
 function Format-InputPreview {
     <#
     .SYNOPSIS
-        Kuerzt tool_input auf maximal 200 Zeichen (keine Secrets/Dateiinhalte im Log).
+        Schwaerzt Secrets und kuerzt tool_input auf maximal 200 Zeichen.
+    .DESCRIPTION
+        Das Ergebnis enthaelt weiterhin Auszuege der Eingabe (Befehle, Pfade). Bekannte
+        Secret-Muster werden vor dem Kuerzen ersetzt, damit keine Teilmuster uebrig bleiben.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -83,30 +293,42 @@ function Format-InputPreview {
     )
 
     $raw = if ($HookData.ContainsKey('tool_input')) {
-        ($HookData['tool_input'] | ConvertTo-Json -Compress -Depth 3)
+        # Werte vor der JSON-Umwandlung schwaerzen (sonst brechen Muster an maskierten Anfuehrungszeichen)
+        $redacted = ConvertTo-RedactedValue -Value $HookData['tool_input']
+        ($redacted | ConvertTo-Json -Compress -Depth 3)
     } else { '' }
 
-    if ($raw.Length -gt $MaxLength) {
-        $raw.Substring(0, $MaxLength) + '...'
-    } else { $raw }
+    Format-LogText -Text $raw -MaxLength $MaxLength
 }
 
 function Write-HookLogEntry {
     <#
     .SYNOPSIS
         Schreibt einen Log-Eintrag als kompaktes JSON in die tagesaktuelle Log-Datei.
+        Schreibfehler (nach kurzen Wiederholungen) und fehlende Log-Datei werden verschluckt.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
+        [AllowNull()][AllowEmptyString()]
         [string]$LogFile,
 
         [Parameter(Mandatory)]
         [System.Collections.Specialized.OrderedDictionary]$Entry
     )
 
-    $json = $Entry | ConvertTo-Json -Compress
-    Add-Content -Path $LogFile -Value $json -Encoding utf8
+    # Ohne Log-Datei (kein CLAUDE_PLUGIN_DATA) oder bei Schreibfehler: still nichts tun.
+    # Ein Protokollfehler darf weder einen Aufruf blockieren noch eine Block-Entscheidung verhindern.
+    if ([string]::IsNullOrWhiteSpace($LogFile)) { return }
+    try { $json = $Entry | ConvertTo-Json -Compress } catch { return }
+    # Bei Schreibkonflikt (parallele Hooks) zweimal kurz wiederholen, insgesamt max. ca. 90 ms.
+    foreach ($delayMs in 0, 30, 60) {
+        if ($delayMs -gt 0) { Start-Sleep -Milliseconds $delayMs }
+        try {
+            Add-Content -LiteralPath $LogFile -Value $json -Encoding utf8 -ErrorAction Stop
+            return
+        } catch { $null = $_ }
+    }
 }
 
 function New-SessionSummary {
