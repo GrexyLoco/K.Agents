@@ -1,6 +1,6 @@
 ---
 name: release-notes-patterns
-description: Release-Notes-Muster — User-fokussierte Notizen, Format, Audience-Perspektive. USE FOR: writing release notes, planning user communication, understanding user-centric documentation. DO NOT USE FOR: technical changelogs (use CHANGELOG.md with Keep a Changelog) or API docs.
+description: "Release-Notes-Muster — User-fokussierte Notizen, Format, Audience-Perspektive. USE FOR: writing release notes, planning user communication, understanding user-centric documentation. DO NOT USE FOR: technical changelogs (use CHANGELOG.md with Keep a Changelog) or API docs."
 ---
 
 # 1. Release-Notes-Muster
