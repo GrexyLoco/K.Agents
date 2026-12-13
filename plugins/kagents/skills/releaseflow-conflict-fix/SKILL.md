@@ -7,12 +7,14 @@ description: "ReleaseFlow-spezifischen Merge-Konflikt-Workflow ausführen — fi
 
 # 1. ReleaseFlow Merge-Konflikt-Fix
 
+`${CLAUDE_PLUGIN_ROOT}` setzt Claude Code beim Laden des Skills ein. In Programmen, die den Platzhalter nicht ersetzen (z. B. Copilot), den Pfad des installierten Plugins verwenden.
+
 Zweistufiger Workflow — NIEMALS direkt auf `release/*` pushen.
 
 ## 1.1 Phase 1: Konflikte identifizieren
 
 ```powershell
-& "${env:CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Invoke-ReleaseConflictFix.ps1" `
+& "${CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Invoke-ReleaseConflictFix.ps1" `
     -ReleaseBranch "release/vX.Y.Z" `
     -Prepare
 ```
@@ -24,7 +26,7 @@ Das Script erstellt einen `fix/conflict-*`-Branch und zeigt die Konflikt-Dateien
 1. Konflikt-Dateien mit Edit-Tool lösen
 2. Dann:
 ```powershell
-& "${env:CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Invoke-ReleaseConflictFix.ps1" `
+& "${CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Invoke-ReleaseConflictFix.ps1" `
     -ReleaseBranch "release/vX.Y.Z" `
     -Complete
 ```

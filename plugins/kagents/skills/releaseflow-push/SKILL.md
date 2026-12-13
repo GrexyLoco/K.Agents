@@ -10,8 +10,10 @@ description: "Sicherer git push für feature/* oder fix/* mit ReleaseFlow-Validi
 
 ## 1.1 Schritt 1: Train-Status prüfen
 
+`${CLAUDE_PLUGIN_ROOT}` setzt Claude Code beim Laden des Skills ein. In Programmen, die den Platzhalter nicht ersetzen (z. B. Copilot), den Pfad des installierten Plugins verwenden.
+
 ```powershell
-$train = & "${env:CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Get-ReleaseTrain.ps1"
+$train = & "${CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Get-ReleaseTrain.ps1"
 ```
 
 ## 1.2 Schritt 2: Entscheidung

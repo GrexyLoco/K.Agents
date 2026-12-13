@@ -239,11 +239,19 @@ function Invoke-GetReleaseTrain {
     param([string]$Repo = '')
 
     # Repo ermitteln
+    # Ohne -Repo (so rufen die Skills auf): scheitert gh aus Netzwerk- oder Anmeldegruenden, bleibt
+    # das normale Objekt mit TrainState Unknown; nur ein Ordner ohne GitHub-Repository ist ein Fehler.
+    $repoUnknownReason = ''
     if ([string]::IsNullOrEmpty($Repo)) {
         $repoView = Invoke-GhApiRaw -GhArgs @('repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner')
         if ($repoView.ExitCode -eq 0) { $Repo = $repoView.Output.Trim() }
+        elseif ($repoView.Output -match 'not a git repository|no git remotes found|none of the git remotes|could not determine base repo|no GitHub remotes') {
+            Write-Error 'Der aktuelle Ordner ist kein GitHub-Repository. Bitte -Repo angeben.'
+            return
+        }
+        else { $repoUnknownReason = 'Repo nicht ermittelbar (gh repo view fehlgeschlagen).' }
     }
-    if ([string]::IsNullOrEmpty($Repo)) {
+    if ([string]::IsNullOrEmpty($Repo) -and -not $repoUnknownReason) {
         Write-Error 'Kein Repo ermittelt. Bitte -Repo angeben oder gh auth login ausfuehren.'
         return
     }
@@ -251,6 +259,7 @@ function Invoke-GetReleaseTrain {
     # ── 1. Aktiven Train ermitteln (gemeinsame Regel: Get-ActiveReleaseTrain) ──
     # Unknown: keine weiteren Abfragen, GitHub war nicht erreichbar.
     $trainInfo = Get-ActiveReleaseTrain -Repo $Repo
+    if ($repoUnknownReason) { $trainInfo.Reason = $repoUnknownReason }
     $trainState = $trainInfo.State
 
     $releases  = @()
