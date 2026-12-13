@@ -48,13 +48,13 @@ fix/*     ──→ dev/vX.Y.Z     fix/* ──→ release/vX.Y.Z
 
 `auto-pr.yml` wählt den Target-Branch basierend auf:
 - **Draft-Intent** (`gh api releases` → Draft mit `vX.Y.Z` Tag; Teil der Train-Regel, siehe 1.18.2)
-- **`release/vX.Y.Z`-Branch existiert?** → Phase=beta, sonst Phase=alpha
+- **Tags des Trains:** Phase=beta, wenn `vX.Y.Z-freeze` oder ein Beta-Tag existiert, sonst Phase=alpha (Tag-basiert, #410)
 - **Branch-Typ + Phase-Mapping:**
   - `feature/*` → immer `dev/vX.Y.Z` (auch in Beta)
   - `fix/*` in Alpha → `dev/vX.Y.Z`
-  - `fix/*` in Beta → `release/vX.Y.Z`
+  - `fix/*` in Beta → `release/vX.Y.Z`, falls dieser Branch existiert, sonst `dev/vX.Y.Z`
 
-⚠️ **Stale release/v\*-Branches täuschen Beta-Phase vor.** Wenn `release/vX.Y.Z` vor dem Freeze existiert, routet `auto-pr.yml` alle `fix/*`-PRs fälschlich dorthin.
+Ein vorhandener `release/vX.Y.Z`-Branch allein täuscht keine Beta-Phase vor: Maßgeblich ist der Freeze- oder Beta-Tag, den nur ein erfolgreicher Freeze-Dispatch setzt.
 
 ## 1.5 Guardrails (G1–G5)
 
@@ -176,7 +176,7 @@ Issues bleiben **open** bis zum Stable-Merge — dann Bulk-Close via GitHub-Clos
 | `master`, `main` | `dev/v*`, `release/v*` | ✅ Backflow |
 | alles andere | — | ❌ Block |
 
-Der **PR-Titel-Typ** (`FEAT:`, `FIX:`, `DOC:`, `REFACTOR:`) ist unabhängig vom Branch-Prefix.
+Der **PR-Titel-Typ** (klein geschrieben: `feat:`, `fix:`, `docs:`, `refactor:` usw.) ist unabhängig vom Branch-Prefix. `auto-pr.yml` setzt ihn aus dem Issue-Titel oder aus dem Branch-Typ (`feature/*` → `feat:`, `fix/*` → `fix:`).
 
 ## 1.15 Push-Sentinel (Defense-in-Depth)
 
@@ -275,8 +275,9 @@ gh run list --repo OWNER/REPO --limit 5
 | Status überwachen | `gh release list`, `gh run list` |
 | Phase bestimmen | Tag-Suffix analysieren |
 | Guardrail-Fehler fixen | Fix-Commit auf bestehendem Branch |
-| PR erstellen (`feature/*`, `fix/*`) | `gh pr create --base dev/vX.Y.Z` |
-| Auf Befehl Promo-PR erstellen | `gh pr create --base release/vX.Y.Z --head dev/vX.Y.Z` |
+| PR für `feature/*`, `fix/*` | Nichts tun: `auto-pr.yml` legt ihn beim Push an. Retry: `gh workflow run auto-pr.yml --ref <branch>` |
+| Promotion-PR `dev/vX.Y.Z` → `release/vX.Y.Z`, Stable-PR `release/vX.Y.Z` → `master` | Nichts tun: ReleaseFlow legt sie automatisch an (Promotion-PR als Draft mit dem ersten Alpha). Die KI erstellt sie nicht |
+| Ausnahme: PR per CLI | `gh pr create --base dev/vX.Y.Z` — Ausnahme nur in Repos ohne `auto-pr.yml` und nur auf ausdrücklichen Befehl des Users |
 | Anomalien melden | Audit-Issue öffnen, User informieren |
 | Wenn `releaseflow-guardrail` Push blockiert | Fehlermeldung lesen → `plan-release.yml` dispatchen → erneut pushen |
 
