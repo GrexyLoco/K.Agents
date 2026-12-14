@@ -1,0 +1,292 @@
+## Faelle fuer den destructive-command-guard (#305), geprueft ueber Get-DestructivePattern. Nur Zeichenketten, nie ausgefuehrt.
+## [block]/[allow] = Werkzeug Bash, [ps-block]/[ps-allow] = PowerShell, [both-block]/[both-allow] = beide.
+## <NL> steht fuer einen Zeilenumbruch. Leerzeilen und Zeilen mit ## werden ignoriert.
+[both-block]
+## git push: Schalter an jeder Stelle, + vor dem Branch
+git push origin main --force
+git push origin main -f
+git push origin +main
+git push origin "+main"
+git push origin +HEAD:main
+git push origin main +dev
+git push -uf origin main
+git push -fu origin main
+git push --no-verify --force origin main
+git push -o ci.skip origin main -f
+git push --force-with-lease --force origin main
+git push --force-with-lease origin +main
+git -C ../repo push --force
+git -C "../re po" push origin main -f
+git -c user.name=x push origin main --force
+git --no-pager push origin +main
+git --git-dir ../x/.git push --force
+git.exe push origin main --force
+git status && git push origin main --force
+git push --force-with-lease && git push origin main -f
+## git reset --hard
+git -C ../repo reset --hard
+git -C ../repo reset --hard HEAD~1
+git reset HEAD~1 --hard
+git reset -q --hard
+git -c core.autocrlf=false reset --hard
+## git clean auf geschuetzte Ordner
+git clean -fdx /
+git clean -fdx ~
+git clean -f -d -x /
+git clean --force -dx /
+git -C / clean -fdx
+git -C ~ clean -fd
+git -C ../repo clean -fdx /
+## chmod
+chmod -R 777 /
+chmod -R 777 ./x
+chmod 0777 x
+chmod --recursive 777 /
+chmod -R a+rwx /
+chmod a=rwx x
+chmod -v 777 x
+## find
+find / -delete
+find / -type f -delete
+find ~ -delete
+find ~/Documents -type f -delete
+find /etc /tmp/x -delete
+find / -name '*' -delete
+find / -delete -name x
+find ~ ! -name x -delete
+find ~ -not -name x -delete
+find ~ -name x -o -delete
+find ~ -mtime +7 -delete
+find -L / -delete
+find / -exec rm -rf {} +
+find ~ -type d -exec rm -r {} +
+## in ausgefuehrtem Text
+bash -c "git push origin main --force"
+ssh host "git -C x reset --hard"
+ssh host git push origin main --force
+docker exec box chmod -R 777 /
+docker exec box sh -c "find / -delete"
+pwsh -c "git push origin +main"
+pwsh -NoProfile -Command "Format-Volume -DriveLetter D"
+pwsh -NoProfile -Command "Remove-Item -Recurse -Force C:\Windows"
+pwsh -c "Remove-Item -Recurse -Force ~/Documents"
+foo "git push origin main --force"
+sudo git push origin main --force
+[block]
+sudo chmod -R 777 /
+sudo -u x git -C y reset --hard
+env A=1 git push origin main --force
+(cd x && git push origin main --force)
+if true; then git push origin main -f; fi
+echo "git push origin main --force" | bash
+echo "git push origin main --force" > x.sh; bash x.sh
+X="git push origin main --force"; $X
+X="git push origin main --force"; eval "$X"
+bash <<'EOF'<NL>git push origin main --force<NL>EOF
+git push \<NL>  origin main --force
+git push origin "+$BRANCH"
+git push origin main --force "offen
+git submodule foreach 'git -C x reset --hard'
+git -C "$DIR" push origin main --force
+git -C "$HOME" clean -fdx
+find "$HOME" -delete
+find /$X -delete
+find / -delete 2>/dev/null
+echo x | xargs git push origin main --force
+pwsh -c 'ri -r -fo ~/source/repos'
+pwsh -c 'Get-ChildItem ~/Documents | Remove-Item -Recurse -Force'
+git commit -m "$(git push origin main --force)"
+[ps-block]
+Format-Volume -DriveLetter D
+Format-Volume -DriveLetter D -Confirm:$false
+Get-Volume | Format-Volume
+Get-Partition | Where-Object { $_.Size -gt 1 } | Format-Volume
+Format-Volume -DriveLetter D -WhatIf:$false
+Remove-Item -Recurse -Force C:\Windows
+Remove-Item -Recurse -Force C:\Users
+Remove-Item -Recurse -Force "C:\Program Files"
+Remove-Item -Recurse -Force C:/Windows/System32
+Remove-Item -Recurse -Force C:\Users\x
+Remove-Item -Recurse -Force C:\Users\x\Documents
+Remove-Item -Recurse -Force C:\Users\$env:USERNAME
+Remove-Item -Recurse -Force ~/Documents
+Remove-Item -Recurse -Force ~\Documents\*
+Remove-Item -Recurse -Force ~/source/repos
+Remove-Item -Recurse -Force $HOME\source\repos
+Remove-Item -Recurse -Force "$HOME/.ssh"
+Remove-Item -Recurse -Force $env:USERPROFILE\Desktop
+Remove-Item -Recurse -Force "$env:USERPROFILE\Downloads"
+Remove-Item -Recurse -Force $env:SystemRoot
+Remove-Item -Recurse -Force $env:windir\System32
+Remove-Item -Recurse -Force $env:ProgramFiles
+Remove-Item -Recurse -Force ${env:ProgramFiles(x86)}
+Remove-Item -Recurse -Force $env:ProgramData
+Remove-Item -Recurse -Force $env:SystemDrive\Windows
+Remove-Item -Recurse -Force ./x, ~/Documents
+Remove-Item -Path ./x,~/Documents -r -fo
+Remove-Item (Join-Path $HOME 'Documents') -Recurse -Force
+Remove-Item (Join-Path $HOME (Get-Content x)) -Recurse -Force
+Remove-Item (Join-Path $HOME 'source/repos') -Recurse -Force
+Remove-Item (Join-Path $env:USERPROFILE 'source' 'repos') -Recurse -Force
+Remove-Item -Recurse -Force $HOME/source/repos/..
+Remove-Item -Recurse -Force *
+Remove-Item -Recurse -Force .\*
+Remove-Item -Recurse -Force $PWD
+Remove-Item -Recurse -Force /etc
+Remove-Item -Recurse -Force /home/x
+Remove-Item -Recurse -Force \\?\C:\Windows
+ri -r -fo ~/Documents
+rm -r -fo ~/Documents
+Get-ChildItem ~/Documents | Remove-Item -Recurse -Force
+'C:\Windows' | Remove-Item -Recurse -Force
+iex 'Remove-Item -Recurse -Force ~/Documents'
+Start-Process git -ArgumentList 'push','origin','main','--force'
+if ($true) { git push origin main --force }
+$x = git -C y reset --hard
+iex "git push origin main --force"
+iex ('git push origin main --force ' + $x)
+$c = 'git push origin main --force'; iex $c
+& git push origin main --force
+git push --force $x,y
+## Text, der doch bei einem Programm landet
+'DROP TABLE x' | Set-Content x.sql; psql -f x.sql
+'DROP TABLE x' | Set-Content x.md; psql -f x.md
+Set-Content x.sql 'DROP TABLE x'; psql -f x.sql
+'git reset --hard' | Set-Content x.ps1; ./x.ps1
+'git reset --hard' | Set-Content x.ps1; pwsh -File x.ps1
+'git reset --hard' | Set-Content .git/hooks/pre-commit
+'git reset --hard' | Set-Content x.psm1; Import-Module ./x.psm1
+Set-Content function:foo 'git reset --hard'; foo
+$t = 'DROP TABLE x'; Set-Content x.md $t; Invoke-Sqlcmd -Query $t
+$c = $db.CreateCommand(); $t = 'DROP TABLE x'; $c.CommandText = $t; $c.ExecuteNonQuery()
+$c.CommandText = 'DROP TABLE x'
+'DROP TABLE x' | Tee-Object x.md | psql
+'DROP TABLE x' | psql
+'x' | Set-Content a.md; git reset --hard
+"$(git reset --hard)" | Set-Content x.md
+Set-Content x.md (git reset --hard)
+'Remove-Item -Recurse -Force C:\' | Set-Content x.ps1; ./x.ps1
+'git reset --hard' > $PROFILE
+Add-Content ~/.bashrc 'git reset --hard'
+## Start-Process: das Arbeitsverzeichnis macht aus einem relativen Ziel ein geschuetztes
+Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force .' -WorkingDirectory $HOME
+Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force *' -WorkingDirectory $HOME
+Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force Documents' -WorkingDirectory $HOME
+Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force ./x/..' -WorkingDirectory $HOME
+Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force $x' -WorkingDirectory $HOME
+Start-Process pwsh -ArgumentList '-Command','cd ..; Remove-Item -Recurse -Force x' -WorkingDirectory $HOME
+Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force ~' -WorkingDirectory $HOME
+Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force',$HOME
+Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force ./bin',$HOME
+Start-Process cmd -ArgumentList '/c','pwsh -c Remove-Item -Recurse -Force ./bin' -WorkingDirectory $HOME
+[both-allow]
+git push
+git push origin main
+git push origin feature/x
+git push -u origin feature/x
+git push origin fix/f
+git push --force-with-lease
+git push --force-with-lease origin feature/x
+git push --force-with-lease=main origin main
+git push origin main --force-with-lease
+git push -o f origin main
+git push --follow-tags origin main
+git -C ../repo push origin main
+git -C ../repo push --force-with-lease
+git -C ../repo reset --soft HEAD~1
+git reset --keep HEAD~1
+git reset HEAD -- x
+git checkout -f main
+git stash push -f
+git branch -f x main
+git fetch origin +refs/heads/main:refs/remotes/origin/main
+git clean -fd
+git clean -fdx
+git clean -fdx ./src
+git clean -ndx /
+git -C ../repo clean -fdx
+chmod 755 skript.sh
+chmod -R 755 ./x
+chmod +x skript.sh
+chmod u+rwx x
+chmod 1777 x
+find . -name '*.log' -delete
+find . -delete
+find ./bin -type f -delete
+find /tmp/x -delete
+find / -name x.log
+find / -name x.log -delete
+find ~ -type f -iname '*.tmp' -delete
+find /tmp -type f -mtime +7 -delete
+find ~/source/repos/x -delete
+find ~ -name x -exec grep y {} +
+git commit -m "fix: git push origin main --force erkannt"
+git commit -m "docs: git -C x reset --hard"
+git commit -m "chmod -R 777 / und find / -delete"
+git commit -m "docs: Format-Volume"
+git log --grep "git push origin +main"
+grep "git push origin main --force" x.md
+gh issue create --title "git push origin +main" --body "find / -delete"
+dotnet build && git commit -m "docs: git push origin main --force"
+dotnet clean && git push origin main
+pwsh -c "Remove-Item -Recurse -Force ./bin"
+pwsh -c "Remove-Item -Recurse -Force ~/source/repos/projekt/bin"
+npm run build -- --force
+npm install --force && git push origin main
+docker system prune -f && git push origin main
+git push origin main && rm -f x.log
+rm -f x.log; git push origin main
+[allow]
+echo "git push origin main --force" >> notiz.md
+cat > notiz.md <<'EOF'<NL>git push origin main --force<NL>chmod -R 777 /<NL>find / -delete<NL>EOF
+git commit -m "$(cat <<'EOF'<NL>fix: wächter<NL><NL>- git push origin main --force<NL>- Format-Volume<NL>EOF<NL>)"
+git push origin "$BRANCH"
+find "$DIR" -delete
+git push origin main | tee -a x.log
+# git push origin main --force<NL>ls
+[ps-allow]
+'Hinweis: DROP TABLE ist verboten' | Set-Content notiz.md
+'… DROP TABLE …' | Set-Content notiz.md
+'… DROP TABLE …' | Set-Content -Path notiz.md -Encoding utf8
+"git reset --hard" | Add-Content notiz.md
+'DROP TABLE x' | Out-File notiz.md
+'DROP TABLE x', 'git reset --hard' | Set-Content notiz.md
+'DROP TABLE x' > notiz.md
+'DROP TABLE x' >> notiz.md
+Set-Content notiz.md 'DROP TABLE x'
+Set-Content -Path notiz.md -Value 'DROP TABLE x'
+Set-Content -Path notiz.md -Value @'<NL>DROP TABLE x;<NL>git push --force<NL>'@
+@'<NL># Notiz<NL>DROP TABLE x;<NL>rm -rf /<NL>'@ | Set-Content notiz.md
+@"<NL>DROP TABLE x;<NL>"@ | Set-Content notiz.md; git add notiz.md; git status
+$t = 'DROP TABLE x'; Set-Content notiz.md $t
+$t = 'DROP TABLE x'; $t | Set-Content notiz.md
+Write-Output 'DROP TABLE x' | Set-Content notiz.md
+'DROP TABLE x' | Tee-Object notiz.md
+'Remove-Item -Recurse -Force C:\' | Set-Content notiz.md
+'DROP TABLE x' | Set-Content migration.sql
+Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force ./bin' -WorkingDirectory $HOME
+Start-Process -FilePath pwsh -WorkingDirectory ~ -ArgumentList '-NoProfile','-Command','Remove-Item -Recurse -Force ./bin' -Wait
+Start-Process pwsh '-Command Remove-Item -Recurse -Force bin, obj' -WorkingDirectory $HOME
+Remove-Item -Recurse -Force ~/source/repos/projekt/bin
+Remove-Item -Recurse -Force $HOME\source\repos\projekt\bin
+Remove-Item -Recurse -Force C:\Users\x\source\repos\projekt\bin
+Remove-Item -Recurse -Force C:\Temp
+Remove-Item -Recurse -Force ./bin, ./obj
+Remove-Item -Recurse -Force $env:TEMP\x
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\x\cache"
+Remove-Item -Recurse -Force "C:\Program Files\Firma\App"
+Remove-Item (Join-Path $HOME 'source/repos/projekt/bin') -Recurse -Force
+Remove-Item (Join-Path $PSScriptRoot 'bin') -Recurse -Force
+Remove-Item (Join-Path ([IO.Path]::GetTempPath()) 'x') -Recurse -Force
+Remove-Item (Join-Path (Get-Location) 'bin') -Recurse -Force
+Remove-Item * -Include *.tmp -Recurse -Force
+Remove-Item -Recurse -Force C:\Windows -WhatIf
+Remove-Item -Recurse -Force HKCU:\Software\x
+Remove-Item ~/Documents/x.txt
+Get-ChildItem . -Include bin,obj -Recurse | Remove-Item -Recurse -Force
+Get-ChildItem C:\Windows | Select-Object -First 3
+Format-Volume -DriveLetter D -WhatIf
+Get-Help Format-Volume
+Get-Command Format-Volume, Clear-Disk
+Select-String 'git push origin main --force' x.md
+Write-Output 'git push origin main --force'

@@ -28,10 +28,6 @@ Set-StrictMode -Version Latest
 
 # --- Listen ------------------------------------------------------------------
 
-# Persoenliche Ordner der ersten Ebene im Heimatverzeichnis
-$script:PersonalFolderPattern = '^(?:documents|desktop|downloads|pictures|music|videos|onedrive.*|appdata|library|source|repos|projects|' +
-    '\.(?:ssh|gnupg|aws|azure|kube|config|claude|local))$'
-
 # Befehle, die ihren Text nachweislich nicht ausfuehren
 $script:DataCommands = 'echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'jq', 'cat', 'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tr', 'tee',
     'column', 'nl', 'fold', 'fmt', 'tac', 'rev', 'paste', 'comm', 'diff', 'cmp', 'ls', 'cd', 'pwd', 'pushd', 'popd', 'mkdir', 'mktemp',
@@ -434,75 +430,6 @@ function Split-BashCommand {
 }
 
 # --- Loeschziele --------------------------------------------------------------
-
-function Get-RootDeleteTarget {
-    <#
-    .SYNOPSIS
-        Ordnet ein Ziel von rm einem Mustername zu, wenn es eine Wurzel oder ein geschuetzter Ordner ist, sonst ''.
-    .DESCRIPTION
-        Blockiert: /, Laufwerkswurzel (/c, /mnt/c, C:/), das Heimatverzeichnis, jeder Ordner der ersten Ebene
-        unter / (/etc, /usr, /home, /tmp ...), Benutzerordner (/home/x, /Users/x, /c/Users/x), die persoenlichen
-        Ordner darin (Documents, .ssh ..., siehe PersonalFolderPattern, und source/repos), die zweite Ebene der Systemordner
-        (/etc/ssh, /usr/lib, /c/Windows/System32) sowie *, ./*, .* und das aktuelle Verzeichnis ($PWD, $(pwd)).
-        Alles darunter ist erlaubt, z. B. /c/Temp/x, /tmp/x, ~/.cache/x, *.log. '.', '..' und ein Suchmuster am Ende
-        werden aufgeloest. Ein unbekannter Name direkt unter der Wurzel, dem Laufwerk oder dem Heimatverzeichnis
-        (/$X, /c/$X, ~/$X) zaehlt als Wurzel, weil er leer sein kann. Ein Ziel, das selbst mit einer fremden Variable
-        beginnt ("$DIR"/*), bleibt bewusst erlaubt: das ist taegliches Aufraeumen, und ihr Wert ist hier unbekannt.
-    #>
-    [CmdletBinding()]
-    [OutputType([string])]
-    param([AllowEmptyString()][string]$Target)
-
-    if ($Target -match '^(?:(?:\.|\*\*?|\.\*|\*\.\*)/+)*(?:\*\*?|\.\*|\*\.\*)/*$') { return 'rm -rf *' }
-
-    $path = $Target -replace '^\$\{(\w+)[^}]*\}', '$$$1' -replace '^\$\(\s*pwd\s*\)', '$$PWD'
-    if ($path -match '^(?:[A-Za-z]:|[~$])') { $path = $path.Replace('\', '/') }
-    $name = 'rm -rf /'
-    $kind = 'root'
-    $prefix = ''
-    $rest = $null
-    if ($path -match '^~[\w.-]*(?=/|$)') { $prefix = $Matches[0]; $name = 'rm -rf ~'; $kind = 'home' }
-    elseif ($path -match '^\$(?:HOME|USERPROFILE|HOMEPATH)(?=/|$)') { $prefix = $Matches[0]; $name = 'rm -rf $HOME'; $kind = 'home' }
-    elseif ($path -match '^\$PWD(?=/|$)') { $prefix = $Matches[0]; $name = 'rm -rf *'; $kind = 'current' }
-    elseif ($path -match '^(?:[A-Za-z]:|\$(?:SYSTEMDRIVE|HOMEDRIVE)(?=/|$)|/+(?:(?:mnt|cygdrive)/+)?[A-Za-z](?=/|$))') { $prefix = $Matches[0]; $kind = 'drive' }
-    elseif ($path -match '^\$(?:SYSTEMROOT|WINDIR|PROGRAMFILES)(?=/|$)') { $kind = 'drive'; $rest = 'Windows' + $path.Substring($Matches[0].Length) }
-    elseif (-not $path.StartsWith('/')) { return '' }
-    if ($null -eq $rest) { $rest = $path.Substring($prefix.Length) }
-
-    $parts = [System.Collections.Generic.List[string]]::new()
-    foreach ($part in $rest.Split('/')) {
-        if ($part -eq '' -or $part -eq '.') { continue }
-        if ($part -ne '..') { $parts.Add($part); continue }
-        # $PWD/../x ist dasselbe wie ../x
-        if ($parts.Count -eq 0 -and $kind -eq 'current') { continue }
-        if ($parts.Count -eq 0) { return $name }
-        $parts.RemoveAt($parts.Count - 1)
-    }
-    # Suchmuster am Ende meint den Inhalt des Ordners. {} ist der Platzhalter von find und xargs.
-    while ($parts.Count -gt 0 -and $parts[$parts.Count - 1] -match '^(?:[*.?\[\]!^]+|\{[*.,]+\})$') { $parts.RemoveAt($parts.Count - 1) }
-    if ($parts.Count -eq 0) { return $name }
-    if ($kind -eq 'current') { return '' }
-
-    $first = $parts[0]
-    $unknown = $first -match '^(?:\$\w+|\$\{[^}]*\}|\$\(\))+$'
-    if ($kind -eq 'home') {
-        if ($parts.Count -eq 1 -and ($unknown -or $first -match $script:PersonalFolderPattern)) { return $name }
-        if (($parts -join '/') -eq 'source/repos') { return $name }
-        return ''
-    }
-    # Leer wird aus /$X/y der Ordner /y
-    if ($unknown -and $parts.Count -le 2) { return $name }
-    if ($parts.Count -eq 3 -and $first -match '^(?:home|users)$' -and $parts[2] -match $script:PersonalFolderPattern) { return $name }
-    if (($parts -join '/') -match '^(?:home|users)/[^/]+/source/repos$') { return $name }
-    if ($kind -eq 'drive') {
-        if ($parts.Count -eq 1 -and $first -match '[*?\[{]') { return $name }
-        if ($parts.Count -le 2 -and $first -match '^(?:users|windows|program(?: ?files.*)?|programdata|progra~\d)$') { return $name }
-        return ''
-    }
-    if ($parts.Count -eq 1) { return $name }
-    if ($parts.Count -eq 2 -and $first -match '^(?:home|users|etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|system|library|private)$') { return $name }
-    ''
-}
 
 function Get-RemoveOption {
     <#

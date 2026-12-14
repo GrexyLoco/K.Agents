@@ -36,7 +36,8 @@ $script:MoreDataCommands = 'ag', 'ack', 'fd', 'fdfind', 'findstr', 'less', 'more
 $script:GitHubTextCommands = 'issue', 'pr', 'release', 'api', 'run', 'search', 'label', 'status', 'auth', 'repo', 'workflow', 'gist', 'project', 'ruleset',
     'secret', 'variable', 'cache', 'browse', 'org', 'ssh-key', 'gpg-key', 'attestation', 'completion', 'help', 'version'
 
-# Optionen, mit denen ein Datenbefehl doch ein Programm startet. find -exec und fd -x liest Add-ExecutedCall.
+# Optionen, mit denen ein Datenbefehl doch ein Programm startet. find -exec und fd -x liest Add-ExecutedCall,
+# Skripte von sed Test-SedExecute. Werte von git-Optionen sind vorher ausgeblendet (Hide-GitOptionValue).
 $script:RunOptionPatterns = @{
     rg     = '^--(?:pre|hostname-bin)(?:=|$)'
     ag     = '^--pager'
@@ -46,12 +47,23 @@ $script:RunOptionPatterns = @{
     more   = '^\+.*!'
     wget   = '^--(?:use-ask|exec)|^-[a-zA-Z]*e'
     yq     = '\bsystem\(|enable-system'
-    sed    = '(?:^|[;{}\n/|#,\d$!])\s*e\s'
     awk    = '^-[Eil]|^--(?:file|exec|include|load)'
-    fd     = '^--exec|^-[a-zA-Z]+[xX]'
-    fdfind = '^--exec|^-[a-zA-Z]+[xX]'
+    fd     = '^--exec|^-[HILFaglpqsu0-9]*[xX]'
+    fdfind = '^--exec|^-[HILFaglpqsu0-9]*[xX]'
     gh     = '^--$'
-    git    = '^-[a-zA-Z]*x|^--exe|^--config|^ext::|^--(?:to|cc|header|sendmail)-cmd|^--(?:smtp-server|browser|httpd)(?:=|$)|^filter-repo$'
+    git    = '^--exe|^--config|^ext::|^--(?:to|cc|header|sendmail)-cmd|^--(?:smtp-server|browser|httpd)(?:=|$)|^filter-repo$'
+}
+# Optionen von git-Unterbefehlen, deren Wert nur Text ist. Kurz: Buchstaben, die ein eigenes Wort nehmen.
+$script:GitTextOptions = @{
+    commit = @{ Short = 'mFCct'; Long = 'message', 'file', 'author', 'date', 'reuse-message', 'reedit-message', 'fixup', 'squash', 'trailer', 'template', 'cleanup' }
+    tag    = @{ Short = 'mFu'; Long = 'message', 'file', 'local-user', 'cleanup' }
+    merge  = @{ Short = 'mFsX'; Long = 'message', 'file', 'strategy', 'strategy-option', 'cleanup' }
+    stash  = @{ Short = 'm'; Long = , 'message' }
+    notes  = @{ Short = 'mFCc'; Long = 'message', 'file' }
+    grep   = @{ Short = 'ef'; Long = @() }
+}
+foreach ($name in 'log', 'show', 'diff', 'shortlog', 'reflog', 'rev-list', 'whatchanged') {
+    $script:GitTextOptions[$name] = @{ Short = 'SGLn'; Long = 'grep', 'author', 'committer', 'since', 'until', 'after', 'before' }
 }
 # Cmdlets, die eine Datei laden und ausfuehren. Ihre Argumente selbst sind Daten.
 $script:PowerShellLoadPattern = '^(?:Import-Module|ipmo|Invoke-Pester|Invoke-ScriptAnalyzer)$'
@@ -64,7 +76,11 @@ $script:PowerShellWritePattern = '^(?:Set-Content|Add-Content|Out-File|Tee-Objec
 # Variablen, deren Wert ein Programm ausfuehren kann, Dateien, die git ausfuehrt, und Befehle, die andere umbenennen
 $script:CommandVariablePattern = '^(?:\$?\{?env:[\\/]?)?(?:\w*(?:EDITOR|PAGER|COMMAND|ASKPASS|SSH|BROWSER|LESSOPEN|LESSCLOSE)|GIT_EXTERNAL_DIFF|BASH_ENV|ENV)(?:=|\}?$)'
 $script:HookFilePattern = '(?:^|[\\/])(?:\.git|\.husky|hooks)[\\/]'
-$script:FdRunPattern = '^(?:-[xX]|--exec|--exec-batch)$'
+# Auch gebuendelt hinter Schaltern ohne Wert: fd -0x
+$script:FdRunPattern = '^(?:-[HILFaglpqsu0-9]*[xX]|--exec|--exec-batch)$'
+# Cmdlets und Aliase bekommen eine Liste a,b als einzelne Werte, Programme als ein Wort
+$script:CmdletPattern = '^(?:[A-Za-z][\w.]*\\)?(?:[A-Za-z]+-[A-Za-z]+|rm|ri|del|rd|rmdir|erase|iex|icm|saps|start|echo|write|cp|copy|cpi|mv|move|mi|cat|type|ls|dir|gci|gc|gi|ni|si|ac|sc|' +
+    'sls|select|where|foreach|\?|%|measure|group|sort|tee|ft|fl|iwr|irm|ipmo|sal|nal|cd|sl|pushd|popd)$'
 $script:AliasCommands = 'alias', 'set-alias', 'new-alias', 'sal', 'nal'
 
 function Get-CommandLeaf {
@@ -286,6 +302,97 @@ function Read-ShellCall {
 
 # --- Ein Befehl -------------------------------------------------------------------
 
+function Test-SedExecute {
+    <#
+    .SYNOPSIS
+        Prueft, ob ein sed-Skript ein Programm startet: Befehl e oder Schalter e hinter s///. Text in s///, y///, Adressen
+        und hinter a, i, c, r, w zaehlt nicht. Ein nicht lesbares Skript liefert $true.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowEmptyString()][string]$Script)
+
+    # Schutz vor langer Laufzeit: ein sehr langes Skript gilt als nicht lesbar
+    if ($Script.Length -gt 2000) { return $true }
+    # Teil bis zum naechsten unmaskierten Trennzeichen, [...] darf es in Suchmustern enthalten
+    $pattern = { param([string]$Delimiter) $d = [regex]::Escape($Delimiter); "(?>(?:\\[\s\S]|\[\^?\]?[^\]\n]*\]|(?!$d)[^\\\n])*)$d" }
+    $text = { param([string]$Delimiter) $d = [regex]::Escape($Delimiter); "(?>(?:\\[\s\S]|(?!$d)[^\\])*)$d" }
+    $slash = '/' + (& $pattern '/')
+    $address = "(?:\d+(?:~\d+)?|\$|$slash[IM]*)"
+    $head = [regex]"\G[\s;}]*(?:$address(?:\s*,\s*(?:[+~]\d+|$address))?)?\s*(?:!\s*)*"
+    $position = 0
+    while ($true) {
+        $position += $head.Match($Script, $position).Length
+        if ($position -ge $Script.Length) { return $false }
+        $command = "$($Script[$position])"
+        $position++
+        if ($command -ceq 'e') { return $true }
+        if ($command -cin 's', 'y') {
+            if ($position -ge $Script.Length) { return $true }
+            $delimiter = "$($Script[$position])"
+            if ($delimiter -match '[\\\n\w]') { return $true }
+            $match = ([regex]"\G$(& $(if ($command -ceq 's') { $pattern } else { $text }) $delimiter)$(& $text $delimiter)(?<flags>[gpiIemM\d]*)").Match($Script, $position + 1)
+            if (-not $match.Success -or ($command -ceq 's' -and $match.Groups['flags'].Value.Contains('e'))) { return $true }
+            $position += 1 + $match.Length
+            # s/a/b/w datei
+            if ($position -lt $Script.Length -and $Script[$position] -ceq 'w') { $position += ([regex]'\G[^\n]*').Match($Script, $position).Length }
+        } elseif ($command -cmatch '[aicrRwW#:]') {
+            # Text oder Dateiname bis zum Zeilenende, \ am Ende setzt fort
+            $position += ([regex]'\G(?:\\[\s\S]|[^\\\n])*').Match($Script, $position).Length
+        } elseif ($command -cmatch '[btT]') { $position += ([regex]'\G[^;}\n]*').Match($Script, $position).Length }
+        elseif ($command -cmatch '[qQlL]') { $position += ([regex]'\G\s*\d*').Match($Script, $position).Length }
+        elseif ($command -cnotmatch '[{dDgGhHnNpPxz=F]') { return $true }
+        if ($position -lt $Script.Length -and $command -cne '{' -and $Script[$position] -notmatch '[\s;}#]') { return $true }
+    }
+}
+
+function Get-SedScript {
+    <#
+    .SYNOPSIS
+        Liefert die Skripte aus den Argumenten von sed: hinter -e und --expression, sonst das erste Wort ohne Option.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments)
+
+    $free = [System.Collections.Generic.List[string]]::new()
+    $hasOption = $false
+    for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        $word = $Arguments[$i]
+        if ($word -cmatch '^--expression(?:=(?<script>[\s\S]*))?$' -or $word -cmatch '^-[nErsuz]*e(?<script>[\s\S]+)?$') {
+            $hasOption = $true
+            if ($Matches.ContainsKey('script')) { $Matches['script'] } elseif ($i + 1 -lt $Arguments.Count) { $i++; $Arguments[$i] }
+        } elseif ($word -cin '-l', '--line-length') { $i++ }
+        # -i '' (macOS): ein leeres Wort ist kein Skript
+        elseif ($word -and -not $word.StartsWith('-')) { $free.Add($word) }
+    }
+    if (-not $hasOption -and $free.Count -gt 0) { $free[0] }
+}
+
+function Hide-GitOptionValue {
+    <#
+    .SYNOPSIS
+        Ersetzt Werte, die fuer git nur Text sind (git commit -m "--config ..."), durch '_'. Sie sind keine Optionen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments)
+
+    $options = $null
+    for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        $word = $Arguments[$i]
+        $word
+        if ($null -eq $options) {
+            if ($word -cin '-C', '-c', '--git-dir', '--work-tree', '--namespace') { $i++; if ($i -lt $Arguments.Count) { $Arguments[$i] } }
+            elseif (-not $word.StartsWith('-')) { $options = $script:GitTextOptions.ContainsKey($word) ? $script:GitTextOptions[$word] : @{ Short = ''; Long = @() } }
+            continue
+        }
+        $takesNext = if ($word.StartsWith('--')) { $word.Substring(2) -cin $options.Long }
+        elseif ($options.Short) { $word -cmatch "^-[^$($options.Short)]*[$($options.Short)]$" }
+        if ($takesNext -and $i + 1 -lt $Arguments.Count) { $i++; '_' }
+    }
+}
+
 function Get-ExecutedKind {
     <#
     .SYNOPSIS
@@ -300,6 +407,12 @@ function Get-ExecutedKind {
     param([string]$Name, [AllowEmptyCollection()][object[]]$Arguments, [AllowNull()]$Segment, [AllowEmptyString()][string]$Text)
 
     $values = [string[]]@(foreach ($argument in $Arguments) { $argument.Value })
+    if ($Name -eq 'git') {
+        $values = [string[]]@(Hide-GitOptionValue -Arguments $values)
+        $Arguments = [object[]]@(for ($i = 0; $i -lt $values.Count; $i++) {
+                if ($values[$i] -ceq $Arguments[$i].Value) { $Arguments[$i] } else { New-ExecutedWord -Value $values[$i] }
+            })
+    }
     $result = [pscustomobject]@{ Kind = 'unknown'; Writes = $false; WritesAny = $false; Exports = $false; Hook = $false; Loads = $false }
     if ($Segment) {
         $words = [System.Collections.Generic.List[object]]::new()
@@ -337,8 +450,10 @@ function Get-ExecutedKind {
         $result.Kind = if ($i -ge $values.Count -or $values[$i] -in $script:GitHubTextCommands) { 'data' } else { 'unknown' }
     } elseif ($Name -in $script:MoreDataCommands) { $result.Kind = 'data' }
     if ($script:RunOptionPatterns.ContainsKey($Name) -and $values -cmatch $script:RunOptionPatterns[$Name]) { $result.Kind = 'unknown' }
-    # git clone -u <programm>, aber git push -u origin
-    if ($Name -eq 'git' -and $values -ccontains 'clone' -and $values -cmatch '^-u') { $result.Kind = 'unknown' }
+    # git clone -u <programm>, aber git push -u origin. git rebase -x <programm>, aber git clean -fdx.
+    if ($Name -eq 'git' -and (($values -ccontains 'clone' -and $values -cmatch '^-u') -or
+            ($values -ccontains 'rebase' -and $values -cmatch '^-[a-zA-Z]*x'))) { $result.Kind = 'unknown' }
+    if ($Name -eq 'sed') { foreach ($script in (Get-SedScript -Arguments $values)) { if (Test-SedExecute -Script $script) { $result.Kind = 'unknown' } } }
     # `befehl` in einem Skript aus einem Heredoc: in Perl, Ruby und PHP wird er ausgefuehrt
     if ($Name -match '^(?:perl|ruby|php)$') { $result.Kind = 'unknown' }
     $result
@@ -544,6 +659,31 @@ function ConvertFrom-CommandElement {
     New-ExecutedWord -Value $Element.Extent.Text -Dynamic ([bool]$dynamic) -Block $isBlock -Computed ([bool]$dynamic)
 }
 
+function Get-CommandElementWord {
+    <#
+    .SYNOPSIS
+        Liefert die Woerter eines Elements. Eine Liste bekommt ein Cmdlet als einzelne Werte. Ein Programm bekommt a,b als
+        ein Wort und a, b als zwei. Nur aus Zeichenketten ('push','origin') bleibt sie zur Sicherheit getrennt.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][System.Management.Automation.Language.Ast]$Element, [bool]$IsCmdlet)
+
+    if ($Element -isnot [System.Management.Automation.Language.ArrayLiteralAst]) { return (ConvertFrom-CommandElement -Element $Element) }
+    $words = @(foreach ($item in $Element.Elements) { ConvertFrom-CommandElement -Element $item })
+    if ($IsCmdlet -or @($words | Where-Object { -not $_.Quoted }).Count -eq 0) { return $words }
+    $start = $Element.Extent.StartOffset
+    $current = $words[0]
+    for ($i = 1; $i -lt $words.Count; $i++) {
+        $from = $Element.Elements[$i - 1].Extent.EndOffset - $start
+        $between = $Element.Extent.Text.Substring($from, $Element.Elements[$i].Extent.StartOffset - $start - $from)
+        if ($between -match '\s') { $current; $current = $words[$i]; continue }
+        $next = $words[$i]
+        $current = New-ExecutedWord -Value "$($current.Value),$($next.Value)" -Dynamic ($current.Dynamic -or $next.Dynamic) -Quoted ($current.Quoted -or $next.Quoted) -Computed ($current.Computed -or $next.Computed)
+    }
+    $current
+}
+
 function Read-PowerShellText {
     <#
     .SYNOPSIS
@@ -584,18 +724,16 @@ function Read-PowerShellText {
     foreach ($call in $calls) {
         $words = [System.Collections.Generic.List[object]]::new()
         $verbatim = $false
-        # Eine Liste (a, b) bekommt ein Programm als einzelne Argumente
-        $elements = foreach ($element in $call.CommandElements) {
-            if ($element -is [System.Management.Automation.Language.ArrayLiteralAst]) { $element.Elements } else { $element }
-        }
-        foreach ($element in $elements) {
+        $isCmdlet = "$($call.GetCommandName())" -match $script:CmdletPattern
+        foreach ($element in $call.CommandElements) {
             if ($verbatim) {
                 # Hinter --% reicht PowerShell den Text unveraendert durch
                 foreach ($part in ($element.Extent.Text -split '\s+' -ne '')) { $words.Add((New-ExecutedWord -Value $part.Trim('"') -Dynamic $part.Contains('%'))) }
                 continue
             }
-            $word = ConvertFrom-CommandElement -Element $element
-            if ($word.Value -eq '--%') { $verbatim = $true } else { $words.Add($word) }
+            foreach ($word in (Get-CommandElementWord -Element $element -IsCmdlet $isCmdlet)) {
+                if ($word.Value -eq '--%') { $verbatim = $true } else { $words.Add($word) }
+            }
         }
         # & { ... }: die Befehle im Block stehen selbst im Syntaxbaum
         if ($words.Count -eq 0 -or $words[0].Block) { continue }
@@ -626,7 +764,7 @@ function Get-ExecutedCommand {
         Erfasst auch Befehle in $( ), Backticks, Untershells, Schleifen, Bedingungen, Funktionen und Bloecken sowie den
         Text von bash/sh -c, pwsh -Command/-EncodedCommand, cmd /c, eval, Invoke-Expression, find -exec und Text, der per
         Heredoc, Here-String oder fester Pipe in eine Shell geht. Vorangestellte Befehle (sudo, env, time, command, timeout,
-        xargs ..., &) sind entfernt. fd -x zaehlt wie find -exec. Text in Argumenten, Kommentaren, Heredocs und Suchmustern ist kein Befehl.
+        xargs ..., &) sind entfernt. fd -x (auch -0x) zaehlt wie find -exec. Text in Argumenten, Kommentaren, Heredocs und Suchmustern ist kein Befehl.
 
         Regeln fuer Aufrufer:
         - Complete = $false: Teile waren nicht lesbar oder der Text koennte auf einem Umweg laufen (Syntaxfehler, $X als
@@ -651,7 +789,10 @@ function Get-ExecutedCommand {
           Name        Programmname ohne Pfad und .exe, Schreibweise wie im Text. '' wenn er erst bei der Ausfuehrung feststeht.
           Arguments   Woerter in Reihenfolge: Value (ohne Anfuehrungszeichen), Dynamic ($true = enthaelt eine Variable, $( )
                       o. ae., Value ist dann der Quelltext oder '$()'), Quoted, Block (PowerShell-Block { }), Computed
-                      (PowerShell: Value ist ein Ausdruck), Redirect (leer). Eine Liste a, b liefert einzelne Woerter.
+                      (PowerShell: Value ist ein Ausdruck), Redirect (leer).
+                      Eine PowerShell-Liste liefert bei Cmdlets einzelne Woerter. Programme bekommen a,b als ein Wort 'a,b'
+                      und a, b (mit Leerzeichen) als zwei. Eine Liste nur aus Zeichenketten in Anfuehrungszeichen
+                      ('push','origin') steht zur Sicherheit immer in einzelnen Woertern.
                       Suchmuster und ~ bleiben, wie sie dastehen, und gelten als fest. Umleitungen fehlen.
           PowerShell  $true, wenn PowerShell-Regeln galten.
           Opaque      siehe oben.

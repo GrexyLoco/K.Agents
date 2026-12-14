@@ -18,24 +18,31 @@ $ErrorActionPreference = 'Stop'
                              Ordner der ersten Ebene unter / (/etc, /usr, /home, /tmp ...)
                              Benutzerordner (/home/x, /c/Users/x), zweite Ebene der Systemordner (/etc/ssh,
                              /usr/lib, /c/Windows/System32). Alles darunter ist erlaubt, z. B. /c/Temp/x, /tmp/x.
-        git push --force     git\s+push\s+--force(?!-with-lease), auch -f
-        git reset --hard     git\s+reset\s+--hard
+        git push --force     --force oder -f an jeder Stelle (auch -uf), +branch; nicht --force-with-lease
+        git reset --hard     auch git -C <pfad> reset --hard und git reset HEAD~1 --hard
+        git clean -f         nur auf die Ordner aus der Liste oben (git clean -fdx /, git -C ~ clean -fd)
         DROP TABLE           (?i)\bDROP\s+TABLE\b
         DROP DATABASE        (?i)\bDROP\s+DATABASE\b
         TRUNCATE TABLE       (?i)\bTRUNCATE\s+TABLE\b
-        chmod 777            \bchmod\s+777\b
+        chmod 777            auch mit -R, 0777, a+rwx
+        find ... -delete     auf die Ordner aus der Liste oben, auch -exec rm; mit Namensfilter erlaubt
+        Format-Volume        ausser mit -WhatIf
         mkfs                 \bmkfs\b
         dd if=               \bdd\s+if=
         > /dev/sd            >\s*/dev/[sh]d[a-z]
         Remove-Item ...      PowerShell-Werkzeug: Remove-Item/rm/ri/del/rd/rmdir/erase mit -Recurse und -Force
-                             (auch Abkuerzungen) auf Wurzelpfade (/, C:\, ~, $HOME, $env:USERPROFILE;
-                             -WhatIf erlaubt), siehe Test-PowerShellRootDelete in HookHelpers.ps1
+                             (auch Abkuerzungen) auf dieselben Ordner wie bei rm -rf (-WhatIf erlaubt), siehe
+                             Test-PowerShellRootDelete. Im Bash-Werkzeug in pwsh -c "..."
+
+    Die Liste der geschuetzten Ordner steht nur in Get-RootDeleteTarget (HookHelpers.ps1). Die Formen prueft
+    DestructiveCommand.ps1 je ausgefuehrtem Befehl, die Textmuster in BashCommand.ps1 und HookHelpers.ps1 bleiben das Netz.
 
     Text als Daten (siehe BashCommand.ps1):
         Kommentare sowie Text in Anfuehrungszeichen und Heredocs von Datenbefehlen (git commit, gh, grep, rg, echo,
         cat > datei, python mit Heredoc, Select-String, Write-Output ...) blockieren nicht, auch neben einem
         unbekannten Programm (dotnet build && git commit -m "..."). Sie zaehlen wieder, wenn im Befehl etwas Text ausfuehrt
         (bash, eval, ssh, xargs, python -c, Skriptdatei ...) oder die Ausgabe an ein anderes Programm geht.
+        Im PowerShell-Werkzeug blockiert auch Text nicht, der nur in eine Datei geschrieben wird ('...' | Set-Content x.md).
 
     Eine Allowlist gibt es nicht mehr: rm -rf node_modules, bin/, obj/ und git push --force-with-lease treffen kein
     Muster, und ein erlaubter Teil hebt die Pruefung der uebrigen Teile nicht auf.
@@ -65,30 +72,10 @@ if ($env:KAGENTS_DESTRUCTIVE_BYPASS -eq '1') {
     exit 0
 }
 
-# --- PowerShell-Muster: Remove-Item -Recurse -Force auf Wurzelpfade (nur im PowerShell-Werkzeug) ---
-# Ein Fehler in der Pruefung darf die uebrigen Muster nicht ausser Kraft setzen: dann gilt sie als nicht ausgeloest.
-$psRootDelete = $false
-if ($hookData['tool_name'] -eq 'PowerShell') { $psRootDelete = try { Test-PowerShellRootDelete -Command $command } catch { $false } }
-if ($psRootDelete) {
-    $patternName = 'Remove-Item -Recurse -Force (Wurzelpfad)'
-    Write-GuardEvent -EventName 'destructive_guard_block' -HookData $hookData -PatternName $patternName
-    Write-Output (ConvertTo-Json ([ordered]@{
-        decision = 'block'
-        reason   = "Destructive Command Guard: Potenziell destruktives Kommando erkannt ('$patternName'). Pruefe den Befehl sorgfaeltig. Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1"
-    }) -Compress)
-    exit 0
-}
-
-# --- Uebrige Muster: je Segment, mit der Textpruefung als Netz (BashCommand.ps1) ---
-# Laesst sich die Zerlegung nicht laden oder scheitert sie, gilt die bisherige Textpruefung. Nie durchlassen.
-$patternName = try {
-    if (Test-DestructiveHint -Command $command) {
-        . (Join-Path $PSScriptRoot 'BashCommand.ps1')
-        Find-DestructiveShellCommand -Command $command -PowerShell:($hookData['tool_name'] -eq 'PowerShell')
-    }
-} catch {
-    Find-DestructiveText -Text $command
-}
+# --- Pruefung (Get-DestructivePattern in HookHelpers.ps1) ---
+# Laedt die Zerlegung nur bei einem Hinweis. Scheitert sie, gilt die Textpruefung. Nie durchlassen.
+# Ein Hook, der mit einem Fehler endet, blockiert nicht: deshalb zaehlt jeder Fehler als Fund.
+$patternName = try { Get-DestructivePattern -Command $command -PowerShell:($hookData['tool_name'] -eq 'PowerShell') } catch { 'Pruefung fehlgeschlagen' }
 
 if ($patternName) {
     # Block-Vorgang notieren (ohne Befehlstext)

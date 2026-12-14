@@ -30,6 +30,8 @@ Describe 'Get-ExecutedCommand' {
         @{ Cmd = 'find / -name x -exec chmod 755 {} \; -exec rm {} +'; Expect = @('find|/|-name|x|-exec|chmod|755|{}|;|-exec|rm|{}|+', 'chmod|755|*{}', 'rm|*{}') }
         @{ Cmd = 'fd -e md -x rm -f'; Expect = @('fd|-e|md|-x|rm|-f', 'rm|-f|*$()') }
         @{ Cmd = 'fd md -X git add {} \; y'; Expect = @('fd|md|-X|git|add|{}|;|y', 'git|add|*{}|*$()') }
+        @{ Cmd = 'fd -0x git push'; Expect = @('fd|-0x|git|push', 'git|push|*$()') }
+        @{ Cmd = 'fd -e md -H0X rm'; Expect = @('fd|-e|md|-H0X|rm', 'rm|*$()') }
         @{ Cmd = 'ls | xargs -n1 rm -f'; Expect = @('ls', 'rm|-f|*$()') }
         @{ Cmd = 'command -v git'; Expect = @('command|-v|git') }
         @{ Cmd = 'X=1'; Expect = @() }
@@ -45,7 +47,12 @@ Describe 'Get-ExecutedCommand' {
         @{ Cmd = 'git -C ./x push --force -c a=b'; Expect = @('git|-C|./x|push|--force|-c|a=b') }
         @{ Cmd = '& "/opt/x y/git.exe" $a "b$c" "d" --base="e f"'; Expect = @('git|*$a|*b$c|d|--base=e f') }
         @{ Cmd = 'if ($x) { ls 1 } ; foo { bar }'; Expect = @('ls|1', 'foo|{ bar }', 'bar') }
-        @{ Cmd = 'git push, origin $a,b'; Expect = @('git|push|origin|*$a|b') }
+        @{ Cmd = 'git push, origin $a,b'; Expect = @('git|push|origin|*$a,b') }
+        @{ Cmd = 'git -c core.whitespace=trailing-space,space-before-tab push'; Expect = @('git|-c|core.whitespace=trailing-space,space-before-tab|push') }
+        @{ Cmd = 'sudo git -c user.name=a,b push a,b c, d'; Expect = @('git|-c|user.name=a,b|push|a,b|c|d') }
+        @{ Cmd = 'git ''push'',''origin'''; Expect = @('git|push|origin') }
+        @{ Cmd = 'Remove-Item a,b, c'; Expect = @('Remove-Item|a|b|c') }
+        @{ Cmd = 'rm a,b -r'; Expect = @('rm|a|b|-r') }
         @{ Cmd = 'pwsh -Command ''Remove-Item'', ''x'''; Expect = @('pwsh|-Command|Remove-Item|x', 'Remove-Item|x') }
         @{ Cmd = 'iex "git push"'; Expect = @('iex|git push', 'git|push') }
         @{ Cmd = 'bash -c "git push"'; Expect = @('bash|-c|git push', 'git|push') }
@@ -119,6 +126,33 @@ Describe 'Get-ExecutedCommand' {
         @{ Opaque = $true; Cmd = 'git clone -u x y' }
         @{ Opaque = $true; Cmd = 'git rebase -ix ls' }
         @{ Opaque = $true; Cmd = 'gh config set pager x' }
+        @{ Opaque = $true; Cmd = 'fd -0xls' }
+        @{ Opaque = $true; Cmd = 'sed -n -e p -e "s/a/b/ge" x' }
+        @{ Opaque = $true; Cmd = 'sed -E "s#a#b#; s|c|d|Ie" x' }
+        @{ Opaque = $true; Cmd = 'sed -ne "/a b/,$ e" x' }
+        @{ Opaque = $true; Cmd = 'sed --expression="1,3!e ls" x' }
+        @{ Opaque = $true; Cmd = 'sed "{p;e ls}" x' }
+        @{ Opaque = $true; Cmd = 'sed "s/a/b" x' }
+        @{ Opaque = $true; Cmd = 'git rebase -m -x ls main' }
+        @{ Opaque = $true; Cmd = 'git rebase --exec=ls main' }
+        @{ Opaque = $true; Cmd = 'git clone --config a=b x' }
+        @{ Opaque = $true; Cmd = 'git -c core.pager=ls log' }
+        @{ Opaque = $true; Cmd = 'git commit -m x -c alias.y=z' }
+        @{ Opaque = $false; Cmd = 'sed -i "s/gh pr create/e2e test/" a.md' }
+        @{ Opaque = $false; Cmd = 'sed -i "s#git push#e mail#" a.md' }
+        @{ Opaque = $false; Cmd = 'sed "s/git push, e /x/" a.md' }
+        @{ Opaque = $false; Cmd = 'sed -i.bak -E -e "/^# e /,+2d" -e "s/[/]e x/y/g" a.md' }
+        @{ Opaque = $false; Cmd = 'sed "1,3{s/a/ e /;d}" a.md' }
+        @{ Opaque = $false; Cmd = 'sed "1a e ls" a.md' }
+        @{ Opaque = $false; Cmd = 'sed -i "" "s/a/e b/" a.md' }
+        @{ Opaque = $false; Cmd = 'git log -Sindex --grep "a"' }
+        @{ Opaque = $false; Cmd = 'git log -S "--config" x' }
+        @{ Opaque = $false; Cmd = 'git commit -m "-x flag" -m "a"' }
+        @{ Opaque = $false; Cmd = 'git commit -am "--config note: a"' }
+        @{ Opaque = $false; Cmd = 'git commit --message "--exec a"' }
+        @{ Opaque = $false; Cmd = 'git tag -a v1 -m "config"' }
+        @{ Opaque = $false; Cmd = 'git clean -fdx' }
+        @{ Opaque = $false; Cmd = 'fd -tx a' }
         @{ Opaque = $false; Cmd = 'rg --pre-glob x y' }
         @{ Opaque = $false; Cmd = 'fd push' }
         @{ Opaque = $false; Cmd = 'sort --check x' }

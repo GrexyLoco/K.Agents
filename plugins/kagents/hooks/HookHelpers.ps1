@@ -265,13 +265,42 @@ function Test-DestructiveHint {
     <#
     .SYNOPSIS
         Billige Vorpruefung: kommt ein Wort vor, ohne das kein Muster des destructive-command-guard greifen kann?
-        Muss breiter sein als alle Muster. Nur dann laedt der Waechter die Zerlegung (BashCommand.ps1).
+        Muss breiter sein als alle Muster. Nur dann laedt der Waechter die Zerlegung (Get-DestructivePattern).
     #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([AllowNull()][AllowEmptyString()][string]$Command)
 
-    $Command -match '(?i)rm\b|rm["''\\]|drop|truncate|777|mkfs|\bdd\b|/dev/|--force|--hard|push[\s"''\\]+-f'
+    if ($Command -match '(?i)rm\b|rm["''\\]|drop|truncate|777|rwx|mkfs|\bdd\b|/dev/|--force|--ha|push[\s"''\\]+-f|-delete\b|format-volume') { return $true }
+    # Ein Schalter -f oder ein + vor dem Branch irgendwo hinter push
+    if ($Command -match '\bpush\b' -and $Command -cmatch '\s["''\\]*(?:-[a-zA-Z]*f|\+["''\w$])') { return $true }
+    if ($Command -match '\bgit\b' -and $Command -match '\bclean\b') { return $true }
+    # Remove-Item in pwsh -c "..." (im PowerShell-Werkzeug prueft es Test-PowerShellRootDelete auch ohne Hinweis)
+    $Command -match 'pwsh|powershell' -and $Command -match '\b(?:remove-item|ri|del|rd|rmdir|erase)\b'
+}
+
+function Get-DestructivePattern {
+    <#
+    .SYNOPSIS
+        Entscheidung des destructive-command-guard: liefert den Musternamen, wenn der Befehl blockiert werden soll, sonst ''.
+    .DESCRIPTION
+        Die Zerlegung wird nur bei einem Hinweis geladen. Laesst sie sich nicht laden oder scheitert sie, gilt die
+        Textpruefung. Ein Fehler fuehrt nie dazu, dass ein Befehl ungeprueft durchgelassen wird.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell)
+
+    $rootDelete = $false
+    if ($PowerShell) { $rootDelete = try { Test-PowerShellRootDelete -Command $Command } catch { Test-PowerShellRootDeleteText -Command $Command } }
+    if (-not $rootDelete -and -not (Test-DestructiveHint -Command $Command)) { return '' }
+    try {
+        foreach ($file in 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1') { . (Join-Path $PSScriptRoot $file) }
+        Find-DestructiveCommand -Command $Command -PowerShell:$PowerShell -RootDelete:$rootDelete
+    } catch {
+        if ($rootDelete) { return 'Remove-Item -Recurse -Force (Wurzelpfad)' }
+        Find-DestructiveText -Text $Command
+    }
 }
 
 function Test-ReleaseFlowHint {
@@ -305,7 +334,7 @@ function Get-PowerShellPathString {
     <#
     .SYNOPSIS
         Liefert die statisch erkennbaren Pfadtexte eines Ausdrucks (Zeichenketten, Variablen, Listen,
-        @(...), (...), $(...)). Dynamische Ausdruecke liefern nichts.
+        @(...), (...), $(...), Join-Path). Dynamische Ausdruecke liefern nichts.
     #>
     [CmdletBinding()]
     [OutputType([string[]])]
@@ -338,23 +367,111 @@ function Get-PowerShellPathString {
         { $_ -is [System.Management.Automation.Language.CommandExpressionAst] } {
             $found.AddRange([string[]]@(Get-PowerShellPathString -Ast $_.Expression -Depth $next))
         }
+        { $_ -is [System.Management.Automation.Language.CommandAst] -and $_.GetCommandName() -ieq 'Join-Path' } {
+            $parts = foreach ($el in ($_.CommandElements | Select-Object -Skip 1)) {
+                if ($el -is [System.Management.Automation.Language.CommandParameterAst]) { continue }
+                # Ein nicht lesbarer Teil wie ([IO.Path]::GetTempPath()) zaehlt als unbekannter Wert
+                $part = @(Get-PowerShellPathString -Ast $el -Depth $next)
+                if ($part.Count -eq 1) { $part[0] } else { '$()' }
+            }
+            $found.Add((@($parts) -join '/'))
+        }
     }
     $found.ToArray()
+}
+
+# Persoenliche Ordner der ersten Ebene im Heimatverzeichnis
+$script:PersonalFolderPattern = '^(?:documents|desktop|downloads|pictures|music|videos|onedrive.*|appdata|library|source|repos|projects|' +
+    '\.(?:ssh|gnupg|aws|azure|kube|config|claude|local))$'
+
+function Get-RootDeleteTarget {
+    <#
+    .SYNOPSIS
+        Ordnet ein Loeschziel einem Mustername zu, wenn es eine Wurzel oder ein geschuetzter Ordner ist, sonst ''.
+        Einzige Stelle mit den geschuetzten Ordnern, fuer Bash und PowerShell (dort ueber Test-RootPathText).
+    .DESCRIPTION
+        Blockiert: /, Laufwerkswurzel (/c, /mnt/c, C:/), das Heimatverzeichnis, jeder Ordner der ersten Ebene
+        unter / (/etc, /usr, /home, /tmp ...), Benutzerordner (/home/x, /Users/x, /c/Users/x), die persoenlichen
+        Ordner darin (Documents, .ssh ..., siehe PersonalFolderPattern, und source/repos), die zweite Ebene der Systemordner
+        (/etc/ssh, /usr/lib, /c/Windows/System32) sowie *, ./*, .* und das aktuelle Verzeichnis ($PWD, $(pwd)).
+        Alles darunter ist erlaubt, z. B. /c/Temp/x, /tmp/x, ~/.cache/x, *.log. '.', '..' und ein Suchmuster am Ende
+        werden aufgeloest. Ein unbekannter Name direkt unter der Wurzel, dem Laufwerk oder dem Heimatverzeichnis
+        (/$X, /c/$X, ~/$X) zaehlt als Wurzel, weil er leer sein kann. Ein Ziel, das selbst mit einer fremden Variable
+        beginnt ("$DIR"/*), bleibt bewusst erlaubt: das ist taegliches Aufraeumen, und ihr Wert ist hier unbekannt.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyString()][string]$Target)
+
+    if ($Target -match '^(?:(?:\.|\*\*?|\.\*|\*\.\*)/+)*(?:\*\*?|\.\*|\*\.\*)/*$') { return 'rm -rf *' }
+
+    $path = $Target -replace '^\$\{(\w+)[^}]*\}', '$$$1' -replace '^\$\(\s*pwd\s*\)', '$$PWD'
+    if ($path -match '^(?:[A-Za-z]:|[~$])') { $path = $path.Replace('\', '/') }
+    $name = 'rm -rf /'
+    $kind = 'root'
+    $prefix = ''
+    $rest = $null
+    if ($path -match '^~[\w.-]*(?=/|$)') { $prefix = $Matches[0]; $name = 'rm -rf ~'; $kind = 'home' }
+    elseif ($path -match '^\$(?:HOME|USERPROFILE|HOMEPATH)(?=/|$)') { $prefix = $Matches[0]; $name = 'rm -rf $HOME'; $kind = 'home' }
+    elseif ($path -match '^\$PWD(?=/|$)') { $prefix = $Matches[0]; $name = 'rm -rf *'; $kind = 'current' }
+    elseif ($path -match '^(?:[A-Za-z]:|\$(?:SYSTEMDRIVE|HOMEDRIVE)(?=/|$)|/+(?:(?:mnt|cygdrive)/+)?[A-Za-z](?=/|$))') { $prefix = $Matches[0]; $kind = 'drive' }
+    elseif ($path -match '^\$(?:SYSTEMROOT|WINDIR|PROGRAMDATA|PROGRAMFILES(?:\(x86\))?)(?=/|$)') { $kind = 'drive'; $rest = 'Windows' + $path.Substring($Matches[0].Length) }
+    elseif (-not $path.StartsWith('/')) { return '' }
+    if ($null -eq $rest) { $rest = $path.Substring($prefix.Length) }
+
+    $parts = [System.Collections.Generic.List[string]]::new()
+    foreach ($part in $rest.Split('/')) {
+        if ($part -eq '' -or $part -eq '.') { continue }
+        if ($part -ne '..') { $parts.Add($part); continue }
+        # $PWD/../x ist dasselbe wie ../x
+        if ($parts.Count -eq 0 -and $kind -eq 'current') { continue }
+        if ($parts.Count -eq 0) { return $name }
+        $parts.RemoveAt($parts.Count - 1)
+    }
+    # Suchmuster am Ende meint den Inhalt des Ordners. {} ist der Platzhalter von find und xargs.
+    while ($parts.Count -gt 0 -and $parts[$parts.Count - 1] -match '^(?:[*.?\[\]!^]+|\{[*.,]+\})$') { $parts.RemoveAt($parts.Count - 1) }
+    if ($parts.Count -eq 0) { return $name }
+    if ($kind -eq 'current') { return '' }
+
+    $first = $parts[0]
+    $unknown = $first -match '^(?:\$\w+|\$\{[^}]*\}|\$\(\))+$'
+    if ($kind -eq 'home') {
+        if ($parts.Count -eq 1 -and ($unknown -or $first -match $script:PersonalFolderPattern)) { return $name }
+        if (($parts -join '/') -eq 'source/repos') { return $name }
+        return ''
+    }
+    # Leer wird aus /$X/y der Ordner /y
+    if ($unknown -and $parts.Count -le 2) { return $name }
+    if ($parts.Count -eq 3 -and $first -match '^(?:home|users)$' -and $parts[2] -match $script:PersonalFolderPattern) { return $name }
+    if (($parts -join '/') -match '^(?:home|users)/[^/]+/source/repos$') { return $name }
+    if ($kind -eq 'drive') {
+        if ($parts.Count -eq 1 -and $first -match '[*?\[{]') { return $name }
+        if ($parts.Count -le 2 -and $first -match '^(?:users|windows|program(?: ?files.*)?|programdata|progra~\d)$') { return $name }
+        return ''
+    }
+    if ($parts.Count -eq 1) { return $name }
+    if ($parts.Count -eq 2 -and $first -match '^(?:home|users|etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|system|library|private)$') { return $name }
+    ''
 }
 
 function Test-RootPathText {
     <#
     .SYNOPSIS
-        Prueft, ob ein Pfadtext eine Wurzel ist: /, Laufwerk (C:, C:\, C:/), ~, $HOME, $env:USERPROFILE,
-        $env:HOME, $env:SystemDrive, $env:HOMEDRIVE, auch mit Trennern, '.', '*' oder '*.*' am Ende.
+        Prueft, ob ein PowerShell-Pfadtext eine Wurzel oder ein geschuetzter Ordner ist. Die Regeln stehen in
+        Get-RootDeleteTarget, hier wird nur die Schreibweise angeglichen ($env:X, \, \\?\, FileSystem::).
+    .PARAMETER Filtered
+        Der Befehl hat -Filter, -Include oder -Exclude: '*' im aktuellen Ordner meint dann nicht alles.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
-    param([AllowNull()][AllowEmptyString()][string]$Path)
+    param([AllowNull()][AllowEmptyString()][string]$Path, [switch]$Filtered)
 
     if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
-    # Jedes Zeichen hat genau eine Alternative: kein exponentielles Backtracking.
-    $Path.Trim() -match '^(?:[\\/]|[A-Za-z]:|~|\$home|\$env:home|\$env:userprofile|\$env:systemdrive|\$env:homedrive)(?:[\\/]|\.(?=[\\/]|$))*(?:\*(?:\.\*)?)?$'
+    $text = $Path.Trim() -replace '^(?:[\w.]+\\)?FileSystem::', '' -replace '^[\\/]{2}[?.][\\/](?=[A-Za-z]:)', '' -replace '\$env:', '$$'
+    # ~* und $HOME. meinen den Ordner selbst
+    $text = $text.Replace('\', '/') -replace '^(~|\$\w+)([.*]+/*)$', '$1/$2'
+    $name = Get-RootDeleteTarget -Target $text
+    [bool]$name -and -not ($Filtered -and $name -eq 'rm -rf *')
 }
 
 function Test-ValueCommonParameter {
@@ -508,11 +625,12 @@ function Test-PowerShellRootDeleteText {
         while ($i -lt $tokens.Count) {
             if ($tokens[$i].Trim('''"') -notmatch $cmdletPattern) { $i++; continue }
 
-            $recurse = $false; $force = $false; $whatIf = $false
+            $recurse = $false; $force = $false; $whatIf = $false; $filtered = $false
             $targets = [System.Collections.Generic.List[string]]::new()
             $j = $i + 1
             for (; $j -lt $tokens.Count; $j++) {
-                $tok = $tokens[$j]
+                # '-Force',$HOME: ein Anfuehrungszeichen am Rand gehoert nicht zum Schalter
+                $tok = $tokens[$j].Trim('''"')
                 if ($tok -match '^-(?<name>[A-Za-z]+)(?::(?<val>.*))?$') {
                     $name = $Matches['name'].ToLowerInvariant()
                     $hasVal = $null -ne $Matches['val'] -and $Matches['val'] -ne ''
@@ -526,6 +644,7 @@ function Test-PowerShellRootDeleteText {
                         elseif ($j + 1 -lt $tokens.Count) { $j++; $targets.Add($tokens[$j]) }
                     } else {
                         $isValueParam = $false
+                        if (($name.Length -ge 2 -and 'filter'.StartsWith($name)) -or 'include'.StartsWith($name) -or 'exclude'.StartsWith($name)) { $filtered = $true }
                         foreach ($vp in $valueParams) { if ($vp.StartsWith($name)) { $isValueParam = $true } }
                         if ($isValueParam -and -not $hasVal -and $j + 1 -lt $tokens.Count) { $j++ }
                     }
@@ -539,7 +658,7 @@ function Test-PowerShellRootDeleteText {
             if (-not $recurse -or -not $force -or $whatIf) { continue }
             foreach ($target in $targets) {
                 foreach ($part in ($target -split ',')) {
-                    if (Test-RootPathText -Path (ConvertTo-PathCandidate $part.Trim().Trim('''"'))) { return $true }
+                    if (Test-RootPathText -Path (ConvertTo-PathCandidate $part.Trim().Trim('''"')) -Filtered:$filtered) { return $true }
                 }
             }
         }
@@ -675,13 +794,91 @@ function Test-JoinPathBelowRoot {
     $true
 }
 
+function Get-HarmlessFolderElement {
+    <#
+    .SYNOPSIS
+        Liefert das Element hinter -WorkingDirectory eines Start-Process, wenn es sicher kein Loeschziel ist, sonst $null.
+    .DESCRIPTION
+        Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force ./bin' -WorkingDirectory $HOME loescht
+        nur $HOME/bin. Verlangt wird: pwsh mit festen Argumenten, genau ein Loeschbefehl mit festen, relativen Zielen,
+        und kein Ziel ist zusammen mit dem Arbeitsverzeichnis ein geschuetzter Ordner. Alles andere liefert $null.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Management.Automation.Language.Ast])]
+    param([Parameter(Mandatory)][System.Management.Automation.Language.CommandAst]$Command)
+
+    $parameterType = [System.Management.Automation.Language.CommandParameterAst]
+    $constantType = [System.Management.Automation.Language.StringConstantExpressionAst]
+    # Feste Zeichenketten eines Elements, mit $null bei allem anderen
+    $constants = {
+        param($Ast)
+        $items = if ($Ast -is [System.Management.Automation.Language.ArrayLiteralAst]) { $Ast.Elements } else { , $Ast }
+        foreach ($item in $items) { if ($item -is $constantType) { $item.Value } else { $null } }
+    }
+    $found = @{}
+    $positional = [System.Collections.Generic.Queue[string]]::new([string[]]('filepath', 'argumentlist'))
+    $elements = $Command.CommandElements
+    for ($i = 1; $i -lt $elements.Count; $i++) {
+        $el = $elements[$i]
+        if ($el -isnot $parameterType) {
+            if ($positional.Count -eq 0) { return }
+            $found[$positional.Dequeue()] = $el
+            continue
+        }
+        $name = $el.ParameterName.ToLowerInvariant()
+        if ($name -in 'wait', 'passthru', 'nonewwindow') { continue }
+        $key = if ($name -eq 'args' -or 'argumentlist'.StartsWith($name)) { 'argumentlist' }
+        elseif ('filepath'.StartsWith($name)) { 'filepath' }
+        elseif ($name.Length -ge 2 -and 'workingdirectory'.StartsWith($name)) { 'workingdirectory' }
+        else { return }
+        $value = $el.Argument
+        if (-not $value) {
+            $i++
+            if ($i -ge $elements.Count -or $elements[$i] -is $parameterType) { return }
+            $value = $elements[$i]
+        }
+        if ($found.ContainsKey($key)) { return }
+        $found[$key] = $value
+    }
+    if ($found.Count -ne 3) { return }
+    if ("$(& $constants $found['filepath'])" -notmatch '^(?i:pwsh|powershell)(?:\.exe)?$') { return }
+    $arguments = @(& $constants $found['argumentlist'])
+    $folder = @(Get-PowerShellPathString -Ast $found['workingdirectory'])
+    if ($arguments.Count -eq 0 -or $null -in $arguments -or $folder.Count -ne 1) { return }
+
+    # Genau ein Befehl je Ebene: erst pwsh, dann der Text, den es ausfuehrt
+    $single = {
+        param([string]$Text)
+        $tokens = $null; $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$parseErrors)
+        $statements = @($ast.EndBlock.Statements)
+        if ($parseErrors.Count -gt 0 -or $statements.Count -ne 1 -or $statements[0] -isnot [System.Management.Automation.Language.PipelineAst]) { return }
+        if ($statements[0].PipelineElements.Count -eq 1) { $statements[0].PipelineElements[0] -as [System.Management.Automation.Language.CommandAst] }
+    }
+    $outer = & $single ('pwsh ' + ($arguments -join ' '))
+    $nested = if ($outer) { Get-NestedPowerShellText -Command $outer -IsInterpreter $true }
+    $delete = if ($nested) { & $single $nested }
+    if (-not $delete -or "$($delete.GetCommandName())" -notmatch '^(?i:remove-item|rm|ri|del|rd|rmdir|erase)$') { return }
+    foreach ($el in ($delete.CommandElements | Select-Object -Skip 1)) {
+        if ($el -is $parameterType) { if ($el.Argument) { return } }
+        elseif ($null -in @(& $constants $el)) { return }
+    }
+    $targets = @((Get-PowerShellCommandTarget -Command $delete).Targets)
+    if ($targets.Count -eq 0) { return }
+    foreach ($target in $targets) {
+        if ($target -notmatch '^[\w.][^:$*?\[]*$' -or (Test-RootPathText -Path "$($folder[0])/$target")) { return }
+    }
+    $found['workingdirectory']
+}
+
 function Hide-PowerShellDataText {
     <#
     .SYNOPSIS
         Ersetzt nachweislich reine Daten im Befehlstext durch Leerzeichen, damit die Textpruefung sie nicht sieht.
     .DESCRIPTION
         Immer ausgeblendet: Kommentare, ein Ziel eines Loeschbefehls in Anfuehrungszeichen mit Leerraum,
-        das keine Wurzel ist, und ein Ziel (Join-Path <Basis> 'x') mit festem Unterpfad.
+        das keine Wurzel ist, ein Ziel (Join-Path <Basis> 'x') mit festem Unterpfad und das Arbeitsverzeichnis von
+        Start-Process, wenn der gestartete Loeschbefehl darin nur ungeschuetzte Ordner trifft.
         Nur ausgeblendet, wenn der ganze Befehl nichts enthaelt, das Text ausfuehren kann (iex, pwsh, cmd,
         bash/sh, ssh, Start-Process, Invoke-Command, [scriptblock]::Create, eval, xargs, & $x, Skriptdateien):
         konstante Zeichenketten als Argumente von Write-Output/echo/Write-Host/Write-Information/Select-String/rg/grep,
@@ -709,7 +906,14 @@ function Hide-PowerShellDataText {
     $executes = $false
     foreach ($cmd in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
         $name = $cmd.GetCommandName()
-        if (Test-ExecutesTextName -Name $name) { $executes = $true; continue }
+        if (Test-ExecutesTextName -Name $name) {
+            $executes = $true
+            if ($name -match '^(?i:start-process|saps|start)$') {
+                $folder = Get-HarmlessFolderElement -Command $cmd
+                if ($folder) { $always.Add(@($folder.Extent.StartOffset, $folder.Extent.EndOffset)) }
+            }
+            continue
+        }
         $elements = $cmd.CommandElements
         $isDelete = $name -match $deletePattern
         $isData = $name -match $dataPattern
@@ -828,7 +1032,7 @@ function Test-PowerShellRootDeleteAst {
             if ($name -match $deletePattern) {
                 $info = Get-PowerShellCommandTarget -Command $cmd
                 if (-not $info.Recurse -or -not $info.Force -or $info.WhatIf) { continue }
-                foreach ($t in $info.Targets) { if (Test-RootPathText -Path $t) { return $true } }
+                foreach ($t in $info.Targets) { if (Test-RootPathText -Path $t -Filtered:$info.Filtered) { return $true } }
                 if ($info.Targets.Count -gt 0) { continue }
                 # Keine eigenen Ziele: die direkt vorgeschaltete Stufe liefert sie (ungefilterter Wurzelinhalt).
                 if ($pipeline -and $index -ge 1 -and (Test-ProducesRootListing -Ast $pipeline.PipelineElements[$index - 1])) { return $true }
@@ -881,11 +1085,11 @@ function Test-PowerShellRootDelete {
 
         Erkannt werden Remove-Item und die Aliase rm, ri, del, rd, rmdir, erase (auch mit Modulpraefix,
         ohne Beachtung der Schreibweise) mit -Recurse und -Force (auch als eindeutige Abkuerzung, in
-        beliebiger Reihenfolge, auch -Recurse:$true) und mindestens einem Wurzelziel: /, Laufwerkswurzel
-        (C:, C:\, C:/), ~, $HOME, $env:USERPROFILE, $env:SystemDrive, $env:HOMEDRIVE, jeweils auch mit
-        Trenner, '.', '*' oder '*.*' am Ende. Ziele koennen positional oder per -Path/-LiteralPath,
-        in Anfuehrungszeichen, als Liste oder @(...) angegeben sein. -WhatIf (echter Parameter, nicht
-        -WhatIf:$false) macht den Aufruf harmlos. Unterordner bleiben erlaubt.
+        beliebiger Reihenfolge, auch -Recurse:$true) und mindestens einem geschuetzten Ziel: dieselben Wurzeln,
+        System- und persoenlichen Ordner wie bei rm -rf (Get-RootDeleteTarget). Ziele koennen positional oder per
+        -Path/-LiteralPath, in Anfuehrungszeichen, als Liste, @(...) oder (Join-Path ...) angegeben sein. -WhatIf
+        (echter Parameter, nicht -WhatIf:$false) macht den Aufruf harmlos. Tiefere Unterordner bleiben erlaubt,
+        ebenso '*' im aktuellen Ordner mit -Filter, -Include oder -Exclude.
 
         Ohne eigenes Ziel zaehlt die direkt vorgeschaltete Stufe: eine Wurzel-Zeichenkette oder
         Get-ChildItem/Get-Item auf eine Wurzel ohne -Filter/-Include/-Exclude. Zwischen- oder

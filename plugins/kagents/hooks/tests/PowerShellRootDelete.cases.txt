@@ -127,6 +127,12 @@ try { Remove-Item C:\ -Recurse -Force } finally { Set-Location C:\Temp }
 try { Set-Location C:\Temp } finally { sudo Remove-Item C:\ -Recurse -Force }
 $x = 'Remove-Item -Recurse -Force C:\'; [System.Management.Automation.ScriptBlock]::Create($x).Invoke()
 $x = 'Remove-Item -Recurse -Force C:\'; [scriptblock]::Create($x).Invoke()
+## dieselben Ordner wie bei rm -rf (#305): die zweite Ebene der Systemordner ist auch dort geschuetzt
+Remove-Item -Recurse -Force "C:\Program Files\x"
+Remove-Item -Recurse -Force C:\Windows
+Remove-Item -Recurse -Force ~*
+Remove-Item -Recurse -Force $HOME.
+Remove-Item -Recurse -Force ~/Documents
 [allow]
 Remove-Item (Join-Path $HOME 'x') -Recurse -Force
 Remove-Item -Path (Join-Path $HOME '.cache\x') -Recurse -Force
@@ -142,7 +148,7 @@ Remove-Item -Recurse -Force ~/tmp
 Remove-Item -Recurse -Force /tmp/x
 Remove-Item -Recurse -Force .\bin
 Remove-Item -Recurse -Force node_modules
-Remove-Item -Recurse -Force "C:\Program Files\x"
+Remove-Item -Recurse -Force "C:\Program Files\x\y"
 Remove-Item -Recurse C:\
 Remove-Item -Force C:\
 Remove-Item C:\
