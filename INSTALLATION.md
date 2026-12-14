@@ -265,7 +265,14 @@ Die Hooks sind in `plugins/kagents/hooks/hooks.json` (Claude Code Format) defini
 **Warum nach jedem Aufruf PowerShell startet, auch ohne Protokoll:** Eine Bedingung auf `tool_logging` gibt es in `hooks.json` nicht (`matcher` und `if` sehen nur Werkzeug und Eingabe). Eine Abfrage im Befehl selbst wäre nicht überall gültig: Claude Code führt `command` je nach Rechner in `sh`, Git Bash oder PowerShell aus, Copilot nimmt die Schlüssel `windows`, `linux` und `osx`. `post_tool_call.ps1` endet deshalb ohne Protokoll sofort, ohne weitere Dateien zu laden oder die Eingabe zu lesen. Quellen: [Claude Code Hooks](https://code.claude.com/docs/en/hooks), [Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference).
 
 **VS Code:** Hooks werden automatisch beim Plugin-Start aktiviert — keine manuelle Konfiguration nötig.
-**Claude Code:** Mit installiertem Plugin kommen die Hooks automatisch über `hooks.json`; `Install-Hooks.ps1` ist nur für die Nutzung **ohne** das Plugin gedacht (sonst laufen die Hooks doppelt).
+**Claude Code:** Mit installiertem Plugin kommen die Hooks automatisch über `hooks.json`; `Install-Hooks.ps1` ist nur für die Nutzung **ohne** das Plugin gedacht.
+
+**Ohne Plugin (`Install-Hooks.ps1`):** Das Skript trägt die PreToolUse-Einträge aus `hooks.json` mit absoluten Pfaden und denselben Matchern in die `settings.json` ein, also alle Guards. Protokoll und Aufräumen (`PostToolUse`, `SessionStart`) lässt es weg, weil sie ohne `CLAUDE_PLUGIN_DATA` nichts tun.
+
+- **Plugin installiert und aktiv:** Das Skript ändert nichts, nennt den Grund und endet mit Exit-Code 3, weil sonst jede Prüfung doppelt liefe. Es liest dafür `~/.claude/plugins/installed_plugins.json` und `enabledPlugins` aus den Einstellungen (Vorrang: `.claude/settings.local.json`, `.claude/settings.json` des Projekts, `~/.claude/settings.json`). Im User-Scope zählt das Plugin auch dann als aktiv, wenn es nur im aktuellen Projekt abgeschaltet ist.
+- **Eine dieser Dateien ist nicht lesbar:** Das Skript ändert ebenfalls nichts (Exit-Code 4).
+- **`-Force`:** trägt in beiden Fällen trotzdem ein. Zum Ersetzen älterer Einträge ist es nicht nötig: Einträge früherer Versionen werden immer ersetzt, ein zweiter Lauf ändert nichts, fremde Hooks bleiben.
+- **Nicht erkannt** werden Plugins aus verwalteten Richtlinien, `--plugin-dir`, `~/.claude/skills` oder einem claude.ai-Konto sowie ein eigener Ordner in `CLAUDE_CONFIG_DIR`.
 
 #### Git Hook (commit-msg)
 
@@ -282,7 +289,7 @@ Der `commit-msg` Hook wird als nativer git Hook installiert — er läuft bei JE
 **Bestehende Nutzer** (Upgrade von einer früheren Version): Der `conventional-commit-guard` PreToolUse-Hook wurde entfernt. Falls er noch in `~/.claude/settings.json` registriert ist, muss der Eintrag manuell gelöscht werden:
 1. `~/.claude/settings.json` öffnen
 2. Den Block mit `conventional-commit-guard.ps1` aus `hooks.PreToolUse` entfernen
-3. Alternativ: `Install-Hooks.ps1 -Uninstall` + `Install-Hooks.ps1` ausführen (registriert neu: den ReleaseFlow-Guardrail und die beiden Logging-Hooks `pre_tool_call`/`post_tool_call`; `secret-scanner` und `destructive-command-guard` registriert das Skript nicht, sie gibt es nur über das Plugin; die Logging-Hooks bleiben ohne `CLAUDE_PLUGIN_DATA` stumm). `-Uninstall` (gleiche Logik wie `Uninstall-Hooks.ps1`; nur dieses hat `-WhatIf` zur Vorschau) entfernt nur K.Agents-Hooks; fremde Hooks und übrige Einstellungen bleiben erhalten, der `hooks`-Block verschwindet nur, wenn er danach leer ist. Einträge, die sich nicht eindeutig K.Agents zuordnen lassen, bleiben bestehen und werden in der Ausgabe genannt.
+3. Alternativ: `Install-Hooks.ps1 -Uninstall` + `Install-Hooks.ps1` ausführen (ohne aktives Plugin trägt der zweite Aufruf alle Guards neu ein; mit aktivem Plugin genügt `-Uninstall`). `-Uninstall` (gleiche Logik wie `Uninstall-Hooks.ps1`; nur dieses hat `-WhatIf` zur Vorschau) entfernt nur K.Agents-Hooks; fremde Hooks und übrige Einstellungen bleiben erhalten, der `hooks`-Block verschwindet nur, wenn er danach leer ist. Einträge, die sich nicht eindeutig K.Agents zuordnen lassen, bleiben bestehen und werden in der Ausgabe genannt.
 
 > **Wichtig:** Hooks werden von **Visual Studio 2026** nicht unterstützt (kein Plugin-System für Hooks).
 

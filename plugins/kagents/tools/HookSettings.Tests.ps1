@@ -18,6 +18,8 @@ BeforeAll {
     [System.Environment]::SetEnvironmentVariable('USERPROFILE', $script:TmpHome)
     [System.Environment]::SetEnvironmentVariable('HOME', $script:TmpHome)
     $script:SettingsPath = Join-Path $script:TmpHome '.claude' 'settings.json'
+    # Install-Hooks.ps1 liest auch Projekt-Einstellungen des aktuellen Ordners und seines Repos: nie die echten
+    Push-Location $script:TmpHome
 
     # Laufwerks-Praefix zur Laufzeit bilden, Legacy-Eintraege nutzen Windows-Pfade
     $script:Drv = 'C' + ':'
@@ -47,6 +49,7 @@ BeforeAll {
 }
 
 AfterAll {
+    Pop-Location
     [System.Environment]::SetEnvironmentVariable('USERPROFILE', $script:OriginalUserProfile)
     [System.Environment]::SetEnvironmentVariable('HOME', $script:OriginalHome)
     Remove-Item -LiteralPath $script:TmpHome -Recurse -Force -ErrorAction SilentlyContinue
@@ -455,8 +458,9 @@ Describe 'Install-Hooks.ps1 -Force und Hinweise' {
         $s = Read-SettingFile
         $s['hooks']['PreToolUse'] += @{ matcher = 'Edit'; hooks = @(@{ type = 'command'; command = $script:ForeignCmd }) }
         $s | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $script:SettingsPath -Encoding utf8
-        $count = { param($h) @($h['hooks'].Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | Where-Object { $_['command'] -match 'tool_call|guardrail' }).Count }
+        $count = { param($h) @($h['hooks'].Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | Where-Object { $_['command'] -match 'pre_tool_use' }).Count }
         $before = & $count (Read-SettingFile)
+        $before | Should -BeGreaterThan 0
         & $script:InstallScript -Force *>&1 | Out-Null
         & $script:InstallScript -Force *>&1 | Out-Null
         $after = Read-SettingFile
@@ -479,6 +483,7 @@ Describe 'Install-Hooks.ps1 -Force und Hinweise' {
         New-Item -ItemType Directory -Path $tools, $hooks -Force | Out-Null
         Copy-Item (Join-Path $PSScriptRoot '*.ps1') $tools -Exclude '*.Tests.ps1'
         Copy-Item (Join-Path $script:HooksDir '*.ps1') $hooks
+        Copy-Item (Join-Path $script:HooksDir 'hooks.json') $hooks
         & (Join-Path $tools 'Install-Hooks.ps1') *>&1 | Out-Null
         (Read-SettingFile)['hooks'].Count | Should -BeGreaterThan 0
         # Aus dem Original-Repo: Pfad ist unbekannt, nichts wird entfernt

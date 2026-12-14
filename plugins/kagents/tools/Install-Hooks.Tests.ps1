@@ -13,6 +13,8 @@ BeforeAll {
     # HOME ebenfalls umleiten: unter Linux faellt Install-Hooks.ps1 sonst auf das echte Home zurueck
     $script:OriginalHome = $env:HOME
     $env:HOME = $script:TmpHome
+    # Install-Hooks.ps1 liest auch Projekt-Einstellungen des aktuellen Ordners und seines Repos: nie die echten
+    Push-Location $script:TmpHome
 
     # Dot-Source mit VSCode-Target: Funktionen werden in Scope gebracht, settings.json bleibt unangetastet
     . $script:ScriptPath -Target VSCode 2>&1 | Out-Null
@@ -55,6 +57,7 @@ BeforeAll {
 }
 
 AfterAll {
+    Pop-Location
     $env:USERPROFILE = $script:OriginalUserProfile
     $env:HOME = $script:OriginalHome
     Remove-Item $script:TmpHome -Recurse -Force -ErrorAction SilentlyContinue
@@ -256,12 +259,12 @@ Describe 'Install-ClaudeHooks — Integrations-Tests' {
             $preHook['command'] | Should -Match '^pwsh -NoProfile -File'
             $preHook.ContainsKey('shell') | Should -BeFalse
         }
-        It 'registriert den ReleaseFlow-Waechter fuer Bash und PowerShell (#279)' {
+        It 'registriert den gemeinsamen Waechter-Einstieg fuer alle Werkzeuge (#279, #307)' {
             & $script:ScriptPath -Scope user *>&1 | Out-Null
             $s = Read-TestSettings
-            $entry = @($s['hooks']['PreToolUse'] | Where-Object { $_['hooks'][0]['command'] -match 'releaseflow-guardrail' })
+            $entry = @($s['hooks']['PreToolUse'] | Where-Object { $_['hooks'][0]['command'] -match 'pre_tool_use' })
             $entry | Should -HaveCount 1
-            $entry[0]['matcher'] | Should -Be 'Bash|PowerShell'
+            $entry[0].ContainsKey('matcher') | Should -BeFalse
         }
     }
 
@@ -300,7 +303,9 @@ Describe 'Install-ClaudeHooks — Integrations-Tests' {
             $s = Read-TestSettings
             $allHooks = @()
             $allHooks += $s['hooks']['PreToolUse'] | ForEach-Object { $_.hooks }
-            $allHooks += $s['hooks']['PostToolUse'] | ForEach-Object { $_.hooks }
+            $allHooks | Should -HaveCount 1
+            # Protokoll-Hooks wirken ohne Plugin nicht und werden nicht mehr eingetragen (#307)
+            $s['hooks'].ContainsKey('PostToolUse') | Should -BeFalse
 
             foreach ($hook in $allHooks) {
                 $hook['command'] | Should -Match '^pwsh -NoProfile -File'

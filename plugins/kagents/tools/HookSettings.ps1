@@ -24,8 +24,9 @@ function Get-ClaudeSettingsPath {
     [CmdletBinding()]
     param([string]$Scope)
     if ($Scope -eq 'user') {
-        # USERPROFILE ueber .NET lesen (unter Linux/macOS leer), sonst HOME
+        # USERPROFILE ueber .NET lesen (unter Linux/macOS leer), sonst HOME; $HOME steht seit dem Start von pwsh fest
         $userHome = [System.Environment]::GetEnvironmentVariable('USERPROFILE')
+        if (-not $userHome) { $userHome = [System.Environment]::GetEnvironmentVariable('HOME') }
         if (-not $userHome) { $userHome = $HOME }
         return Join-Path $userHome '.claude' 'settings.json'
     }
@@ -89,7 +90,11 @@ function ConvertTo-CommandLeaf {
     foreach ($m in [regex]::Matches($Text, '(?:[^\s"'']|"[^"]*"|''[^'']*'')+')) {
         $t = $m.Value.Trim()
         if ($t -match '^-(?:File|Command|f|c):(.*)$') { $t = $Matches[1] }
-        if ($t.Length -ge 2 -and ($t[0] -eq '"' -or $t[0] -eq "'") -and $t[$t.Length - 1] -eq $t[0]) {
+        # Aus mehreren Stuecken zusammengesetzter Pfad, z. B. '/it'"'"'s/x.ps1' (Apostroph im Ordnernamen)
+        $joined = $t -replace '"([^"]*)"|''([^'']*)''', '$1$2'
+        if ($t -notmatch '^(?:"[^"]*"|''[^'']*'')$' -and $joined -match '(?i)\.ps1$') {
+            $t = $joined
+        } elseif ($t.Length -ge 2 -and ($t[0] -eq '"' -or $t[0] -eq "'") -and $t[$t.Length - 1] -eq $t[0]) {
             $t = $t.Substring(1, $t.Length - 2)
         }
         if ($t -match '(?i)\.ps1$' -or (Test-HookAllowedLeaf -Leaf $t)) {
@@ -117,15 +122,22 @@ function Get-HookCommandAnalysis {
     [pscustomobject]@{ Scripts = $scripts.ToArray(); Clean = $clean }
 }
 
+function Test-SameFolder {
+    <# Vergleicht zwei Ordner unabhaengig vom Trennzeichen, unter Windows auch von der Schreibweise. #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([string]$Left, [string]$Right)
+    $cmp = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    return [string]::Equals(($Left -replace '\\', '/').TrimEnd('/'), ($Right -replace '\\', '/').TrimEnd('/'), $cmp)
+}
+
 function Test-KAgentsHookFolder {
     <# Bekannte Ablageorte: .../(kagents|k-agents|k_agents)[/Version oder Commit-Hash]/hooks oder der Hooks-Ordner dieser Installation. #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([string]$Dir, [Parameter(Mandatory)][string]$HooksDir)
     if (-not $Dir) { return $false }
-    $installDir = ($HooksDir -replace '\\', '/').TrimEnd('/')
-    $cmp = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
-    if ([string]::Equals($Dir, $installDir, $cmp)) { return $true }
+    if (Test-SameFolder -Left $Dir -Right $HooksDir) { return $true }
     return ($Dir -match '(?i)(?:^|/)(?:kagents|k-agents|k_agents)(?:/(?:v?[0-9]+(?:\.[0-9]+)+[^/]*|[0-9a-f]{7,40}))?/hooks$')
 }
 
@@ -149,7 +161,7 @@ function Get-KAgentsHookVerdict {
     $execArgs = ''
     if ($Hook.Contains('args') -and $Hook['args'] -is [System.Collections.IEnumerable] -and $Hook['args'] -isnot [string]) {
         $parts = foreach ($a in $Hook['args']) {
-            if ($a -is [string]) { if ($a -match '\s') { '"' + $a + '"' } else { $a } }
+            if ($a -is [string]) { if ($a -match '[\s'']') { '"' + $a + '"' } else { $a } }
         }
         $execArgs = ' ' + (@($parts) -join ' ')
     }
@@ -165,6 +177,12 @@ function Get-KAgentsHookVerdict {
     $ownOk = $false
     $uncertain = $false
     foreach ($text in $texts) {
+        # Schreibweise frueherer Installer: Pfad ungeschuetzt in Anfuehrungszeichen, mit Apostroph im Ordner nicht zerlegbar
+        if ($text -match '^pwsh -NoProfile -File (["''])(?<dir>.+)[\\/](?<leaf>[^\\/]+)\1$' -and
+            $ownNames -contains $Matches['leaf'] -and (Test-SameFolder -Left $Matches['dir'] -Right $HooksDir)) {
+            $ownOk = $true
+            continue
+        }
         $analysis = Get-HookCommandAnalysis -Text $text
         $ownScripts = [System.Collections.Generic.List[string]]::new()
         $foreignScript = $false
@@ -304,6 +322,8 @@ function Remove-KAgentsHookNode {
         verschwinden, alles andere bleibt unveraendert.
         -LegacyOnly: nur Eintraege im veralteten Muster (shell / & "...").
         -DryRun: nichts aendern, nur melden.
+        -KeepEvent: dieses Ereignis und der hooks-Block bleiben stehen, auch wenn sie leer sind (Install traegt dort neu ein).
+        FirstIndex nennt je Ereignis die Stelle des ersten entfernten Hooks.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSUseShouldProcessForStateChangingFunctions", "", Justification = "Aendert nur das uebergebene In-Memory-Objekt")]
     [CmdletBinding()]
@@ -311,10 +331,11 @@ function Remove-KAgentsHookNode {
         [Parameter(Mandatory)][System.Text.Json.Nodes.JsonObject]$Root,
         [Parameter(Mandatory)][string]$HooksDir,
         [switch]$LegacyOnly,
-        [switch]$DryRun
+        [switch]$DryRun,
+        [string]$KeepEvent
     )
+    $firstIndex    = @{}
     $removed       = [System.Collections.Generic.List[string]]::new()
-    $removedEvents = [System.Collections.Generic.List[string]]::new()
     $uncertain     = [System.Collections.Generic.List[string]]::new()
     $hooks = $null
     if ($Root.ContainsKey('hooks')) { $hooks = $Root['hooks'] }
@@ -340,7 +361,6 @@ function Remove-KAgentsHookNode {
                         if ($verdict -eq 'uncertain') { $uncertain.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)") }
                         elseif ($verdict -eq 'own' -and (-not $LegacyOnly -or (Test-IsLegacyHookEntry -HookEntry $hook))) {
                             $removed.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)")
-                            $removedEvents.Add($eventName)
                             if (-not $DryRun) {
                                 $items.RemoveAt($j)
                                 $matcherChanged = $true
@@ -349,7 +369,8 @@ function Remove-KAgentsHookNode {
                     }
                     if ($matcherChanged) {
                         $eventChanged = $true
-                        if ($items.Count -eq 0) { $matchers.RemoveAt($i) }
+                        if ($items.Count -eq 0) { $matchers.RemoveAt($i); $firstIndex[$eventName] = $i }
+                        else { $firstIndex[$eventName] = $i + 1 }
                     }
                 } else {
                     # Flacher Eintrag ohne hooks-Wrapper: der Eintrag ist selbst der Hook
@@ -358,19 +379,19 @@ function Remove-KAgentsHookNode {
                     if ($verdict -eq 'uncertain') { $uncertain.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)") }
                     elseif ($verdict -eq 'own' -and (-not $LegacyOnly -or (Test-IsLegacyHookEntry -HookEntry $hook))) {
                         $removed.Add("$eventName -> $(Get-HookDisplayText -Hook $hook)")
-                        $removedEvents.Add($eventName)
                         if (-not $DryRun) {
                             $matchers.RemoveAt($i)
+                            $firstIndex[$eventName] = $i
                             $eventChanged = $true
                         }
                     }
                 }
             }
-            if ($eventChanged -and $matchers.Count -eq 0) { [void]$hooks.Remove($eventName) }
+            if ($eventChanged -and $matchers.Count -eq 0 -and $eventName -ne $KeepEvent) { [void]$hooks.Remove($eventName) }
         }
-        if (-not $DryRun -and $removed.Count -gt 0 -and $hooks.Count -eq 0) { [void]$Root.Remove('hooks') }
+        if (-not $DryRun -and -not $KeepEvent -and $removed.Count -gt 0 -and $hooks.Count -eq 0) { [void]$Root.Remove('hooks') }
     }
-    [pscustomobject]@{ Removed = $removed.ToArray(); RemovedEvents = $removedEvents.ToArray(); Uncertain = $uncertain.ToArray() }
+    [pscustomobject]@{ Removed = $removed.ToArray(); FirstIndex = $firstIndex; Uncertain = $uncertain.ToArray() }
 }
 
 function Write-KAgentsUncertainHint {
