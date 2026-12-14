@@ -244,7 +244,7 @@ function Find-DestructiveText {
         'rm -rf ~'         = 'rm\s+-rf\s+~'
         'rm -rf $HOME'     = 'rm\s+-rf\s+\$HOME'
         'rm -rf *'         = 'rm\s+-rf\s+\*'
-        'git push --force' = 'git\s+push\s+(?:--force(?!-with-lease)|-f(?![\w-]))'
+        'git push --force' = 'git\s+push\s+(?:--force(?!-with-lease|-if-includes)|-f(?![\w-]))'
         'git reset --hard' = 'git\s+reset\s+--hard'
         'DROP TABLE'       = '(?i)\bDROP\s+TABLE\b'
         'DROP DATABASE'    = '(?i)\bDROP\s+DATABASE\b'
@@ -284,8 +284,8 @@ function Get-DestructivePattern {
     .SYNOPSIS
         Entscheidung des destructive-command-guard: liefert den Musternamen, wenn der Befehl blockiert werden soll, sonst ''.
     .DESCRIPTION
-        Die Zerlegung wird nur bei einem Hinweis geladen. Laesst sie sich nicht laden oder scheitert sie, gilt die
-        Textpruefung. Ein Fehler fuehrt nie dazu, dass ein Befehl ungeprueft durchgelassen wird.
+        Die Zerlegung wird nur bei einem Hinweis geladen. Laesst sie sich nicht laden oder scheitert sie, blockiert
+        jeder Befehl mit einem Hinweis. Befehle ohne Hinweis (ls -la) laufen auch dann.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -299,7 +299,8 @@ function Get-DestructivePattern {
         Find-DestructiveCommand -Command $Command -PowerShell:$PowerShell -RootDelete:$rootDelete
     } catch {
         if ($rootDelete) { return 'Remove-Item -Recurse -Force (Wurzelpfad)' }
-        Find-DestructiveText -Text $Command
+        # Ohne Zerlegung ist nicht zu entscheiden, ob das Wort aus der Vorpruefung harmlos ist
+        "$(Find-DestructiveText -Text $Command) (riskantes Wort, genaue Pruefung nicht verfuegbar: $($_.Exception.GetType().Name))".Trim()
     }
 }
 

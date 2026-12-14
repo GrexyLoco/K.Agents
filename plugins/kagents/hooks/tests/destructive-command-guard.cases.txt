@@ -91,6 +91,15 @@ git -C "$DIR" push origin main --force
 git -C "$HOME" clean -fdx
 find "$HOME" -delete
 find /$X -delete
+find / -name a -o -delete
+find ~ \( -name bin -o -type d \) -exec rm -rf {} +
+find ~ -type d \( -name bin -o -name obj \) -prune -o -delete
+find ~ ! \( -name bin -o -name obj \) -delete
+find ~ \( -name bin -o -name obj \) , -delete
+find ~ \( -delete -o -name x \)
+find ~ \( -name a \) -o \( -type f -delete \)
+find ~ -name a -delete -o -type f -delete
+ssh host 'find ~ \( -type d -o -name x \) -delete'
 find / -delete 2>/dev/null
 echo x | xargs git push origin main --force
 pwsh -c 'ri -r -fo ~/source/repos'
@@ -168,6 +177,21 @@ Set-Content x.md (git reset --hard)
 'Remove-Item -Recurse -Force C:\' | Set-Content x.ps1; ./x.ps1
 'git reset --hard' > $PROFILE
 Add-Content ~/.bashrc 'git reset --hard'
+## Text geht an einen Server oder an ein Cmdlet, das ihn ausfuehren kann
+$sql = 'DROP TABLE users'; Invoke-RestMethod -Uri https://api.example.com/v1/projects/x/database/query -Method Post -Body (@{ query = $sql } | ConvertTo-Json) -ContentType 'application/json'
+$sql = "TRUNCATE TABLE users"; irm $uri -Method Post -Body $sql
+$sql = "DROP DATABASE users"; iwr $uri -Method Post -Body $sql
+$sql = 'DROP TABLE users'; Invoke-WebRequest $uri -Method Post -Body $sql
+$sql = 'DROP TABLE users'; curl.exe -X POST $uri --data-binary $sql
+$sql = 'DROP TABLE users'; wget --post-data=$sql $uri
+'DROP TABLE users' > q.sql; curl http://localhost:8123 --data-binary '@q.sql'
+'DROP TABLE users' | Set-Content q.sql; irm $uri -Method Post -InFile q.sql
+$sql = 'DROP TABLE users'; gh api x -f query=$sql
+$sql = 'DROP TABLE users'; Get-SqlResult -Query $sql
+$sql = 'DROP TABLE users'; Import-Data -Query $sql
+$sql = 'DROP TABLE users'; $sql | ForEach-Object { Get-SqlResult $_ }
+$sql = 'DROP TABLE users'; Set-Content x.md $sql; ConvertTo-Result $sql
+Set-Content function:git 'git reset --hard'; git status
 ## Start-Process: das Arbeitsverzeichnis macht aus einem relativen Ziel ein geschuetztes
 Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force .' -WorkingDirectory $HOME
 Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force *' -WorkingDirectory $HOME
@@ -179,7 +203,12 @@ Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force ~' -Wor
 Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force',$HOME
 Start-Process pwsh -ArgumentList '-Command','Remove-Item -Recurse -Force ./bin',$HOME
 Start-Process cmd -ArgumentList '/c','pwsh -c Remove-Item -Recurse -Force ./bin' -WorkingDirectory $HOME
+git push --force-if-includes --force origin main
+git push --force --force-if-includes origin main
+git push --force-if-includes --force-with-lease origin +main
 [both-allow]
+git push --force-if-includes --force-with-lease origin feature/x
+git push --force-with-lease --force-if-includes origin feature/x
 git push
 git push origin main
 git push origin feature/x
@@ -242,6 +271,11 @@ cat > notiz.md <<'EOF'<NL>git push origin main --force<NL>chmod -R 777 /<NL>find
 git commit -m "$(cat <<'EOF'<NL>fix: wächter<NL><NL>- git push origin main --force<NL>- Format-Volume<NL>EOF<NL>)"
 git push origin "$BRANCH"
 find "$DIR" -delete
+find ~/source/repos -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} +
+find ~ \( -name a -o \( -type f -iname '*.b' \) \) -delete
+find ~ -name a -delete -o -name b -delete
+find ~ -type f -a \( -name a -o -name b \) -delete
+ssh host 'find ~/source/repos -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} +'
 git push origin main | tee -a x.log
 # git push origin main --force<NL>ls
 [ps-allow]
@@ -290,3 +324,6 @@ Get-Help Format-Volume
 Get-Command Format-Volume, Clear-Disk
 Select-String 'git push origin main --force' x.md
 Write-Output 'git push origin main --force'
+$t = 'DROP TABLE x'; gh issue comment 3 --body $t
+$t = 'DROP TABLE x'; gh -R o/r pr create --base dev/v1 --title x --body $t
+'DROP TABLE x' | Set-Content notiz.md; gh issue create --title x --body-file notiz.md; Write-Output 'fertig'

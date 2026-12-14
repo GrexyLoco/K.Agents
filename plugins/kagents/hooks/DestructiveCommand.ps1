@@ -17,8 +17,13 @@ Set-StrictMode -Version Latest
 
 $script:RootDeleteName = 'Remove-Item -Recurse -Force (Wurzelpfad)'
 $script:GuardedNamePattern = '^(?:git|chmod|find|format-volume)$'
-# Dateien, die eine Shell beim naechsten Start ausfuehrt: Text darin ist ein Befehl
-$script:StartupFilePattern = '\$profile\b|_profile\.ps1|\bprofile\.ps1|\.(?:bash|zsh|k?sh)rc\b|\.(?:bash_|z)?profile\b|\.bash_login\b|[\\/]startup[\\/]'
+# Nur neben diesen Befehlen gilt geschriebener Text als harmlos (Hide-WrittenText), dazu gh issue und gh pr. Bewusst
+# kurz: curl, Invoke-RestMethod oder ein fremdes Get-X -Query koennten den Text an einen Server geben.
+$script:WriteCommandPattern = '^(?:Set-Content|Add-Content|ac|Out-File|Tee-Object|tee)$'
+$script:HarmlessBesideTextPattern = '^(?:git|echo|Write-(?:Output|Host|Information|Verbose|Warning)|Out-(?:Null|String|Host)|Format-(?:Table|List)|Get-Date|' +
+    'Set-Location|cd|Push-Location|Pop-Location|Test-Path|Join-Path)$'
+# Dateien, die eine Shell beim naechsten Start ausfuehrt, und Funktionen: Text darin ist ein Befehl
+$script:StartupFilePattern = '\b(?:function|alias):|\$profile\b|_profile\.ps1|\bprofile\.ps1|\.(?:bash|zsh|k?sh)rc\b|\.(?:bash_|z)?profile\b|\.bash_login\b|[\\/]startup[\\/]'
 # Laengere Texte werden nur als Woerter geprueft: Get-ExecutedCommand braucht fuer sehr viele Befehle zu lange
 $script:MaximumParseLength = 20000
 
@@ -73,13 +78,53 @@ function Find-DestructiveGitCall {
     ''
 }
 
+function Read-FindExpression {
+    <#
+    .SYNOPSIS
+        Liest eine Bedingung von find bis zum Ende oder zur schliessenden Klammer. Liefert, ob sie auf Namen einengt.
+    .DESCRIPTION
+        Bei -o muss jeder Zweig selbst einengen. Ein Loeschen ohne einengenden Filter davor (im selben Zweig oder vor der
+        Klammer) setzt State.Unsafe.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][hashtable]$State, [bool]$Outer, [int]$Depth)
+
+    if ($Depth -gt 50) { $State.Unsafe = $true; $State.Pos = $State.Words.Count; return $false }
+    $all = $true; $branch = $false; $isNegated = $false
+    while ($State.Pos -lt $State.Words.Count) {
+        $word = $State.Words[$State.Pos]
+        $State.Pos++
+        if ($word -eq ')') { break }
+        if ($word -in '-o', '-or', ',') { $all = $all -and $branch; $branch = $false; $isNegated = $false; continue }
+        if ($word -in '!', '-not') { $isNegated = -not $isNegated; continue }
+        $narrows = $false
+        if ($word -eq '(') {
+            $narrows = Read-FindExpression -State $State -Outer ($Outer -or $branch) -Depth ($Depth + 1)
+        } elseif ($word -match '^-(?:i?name|i?path|i?wholename|i?regex|i?lname)$') {
+            if ($State.Pos -lt $State.Words.Count) { $narrows = $State.Words[$State.Pos] -match '\w' }
+            $State.Pos++
+        } elseif ($word -match '^-(?:[acm](?:min|time)|size|s?newer\w*)$') {
+            $narrows = $State.IsTemp
+            $State.Pos++
+        } elseif ($word -eq '-empty') { $narrows = $true }
+        elseif ($word -eq '-delete' -or ($word -match '^-(?:exec|ok)(?:dir)?$' -and $State.Pos -lt $State.Words.Count -and $State.Words[$State.Pos] -match '(?:^|/)rm$')) {
+            if (-not $Outer -and -not $branch) { $State.Unsafe = $true }
+        }
+        if ($narrows -and -not $isNegated) { $branch = $true }
+        $isNegated = $false
+    }
+    $all -and $branch
+}
+
 function Find-DestructiveFindCall {
     <#
     .SYNOPSIS
         Prueft find mit -delete oder -exec rm auf einem geschuetzten Ordner.
     .DESCRIPTION
         Ein Namensfilter vor dem Loeschen (find / -name x.log -delete) laesst den Aufruf zu, wie bei Get-ChildItem mit
-        -Filter. Ein verneinter Filter, -o und '*' engen nicht ein. Alter und Groesse zaehlen nur unter /tmp.
+        -Filter, auch \( -name bin -o -name obj \). Ein verneinter Filter, '*' und ein Zweig von -o ohne eigenen Namen
+        engen nicht ein. Alter und Groesse zaehlen nur unter /tmp.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -94,22 +139,10 @@ function Find-DestructiveFindCall {
         if ($Arguments[$i] -notmatch '^/(?:var/)?tmp/*$') { $isTemp = $false }
     }
     if (-not $isRoot) { return '' }
-    $deletes = $false; $narrowed = $false; $either = $false
-    for (; $i -lt $Arguments.Count; $i++) {
-        $word = $Arguments[$i]
-        if ($word -in '-o', '-or', ',') { $either = $true; continue }
-        $isNegated = $i -gt 0 -and $Arguments[$i - 1] -in '!', '-not'
-        if ($word -match '^-(?:i?name|i?path|i?wholename|i?regex|i?lname)$') {
-            $i++
-            if (-not $isNegated -and $i -lt $Arguments.Count -and $Arguments[$i] -match '\w') { $narrowed = $narrowed -or -not $deletes }
-        } elseif ($word -match '^-(?:[acm](?:min|time)|size|s?newer\w*)$') {
-            $i++
-            if ($isTemp) { $narrowed = $narrowed -or -not $deletes }
-        } elseif ($word -eq '-empty') { if (-not $isNegated) { $narrowed = $narrowed -or -not $deletes } }
-        elseif ($word -eq '-delete') { $deletes = $true }
-        elseif ($word -match '^-(?:exec|ok)(?:dir)?$' -and $i + 1 -lt $Arguments.Count -and $Arguments[$i + 1] -match '(?:^|/)rm$') { $deletes = $true }
-    }
-    if ($deletes -and ($either -or -not $narrowed)) { return 'find -delete (Wurzelpfad)' }
+    $state = @{ Words = $Arguments; Pos = $i; IsTemp = $isTemp; Unsafe = $false }
+    # Eine ueberzaehlige Klammer beendet die Bedingung zu frueh: der Rest zaehlt fuer sich
+    while ($state.Pos -lt $Arguments.Count) { $null = Read-FindExpression -State $state -Outer $false -Depth 0 }
+    if ($state.Unsafe) { return 'find -delete (Wurzelpfad)' }
     ''
 }
 
@@ -149,8 +182,9 @@ function Find-DestructiveWord {
     if ($Text -notmatch '(?i)git|chmod|find|format-volume') { return '' }
     foreach ($part in (($Text -replace '\\\r?\n|`\r?\n', ' ') -split '[;|&\r\n]+')) {
         if ($part -notmatch '(?i)git|chmod|find|format-volume') { continue }
-        # ( und ) trennen bei find auch Bedingungen, die Regeln brauchen sie nicht
-        $words = [string[]]@(($part -replace '["''`(){}]|\\(?=["''])', ' ') -split '[\s,]+' -ne '')
+        # Maskierte Klammern \( \) gehoeren zu find und bleiben als eigenes Wort, alle anderen trennen nur
+        $plain = $part -replace '\\+\(|["'']\(["'']', "`u{1}" -replace '\\+\)|["'']\)["'']', "`u{2}" -replace '["''`(){}]|\\(?=["''])', ' '
+        $words = [string[]]@($plain -replace "`u{1}", ' ( ' -replace "`u{2}", ' ) ' -split '[\s,]+' -ne '')
         for ($i = 0; $i -lt $words.Count; $i++) {
             $name = ($words[$i] -split '[\\/]')[-1] -replace '\.exe$', ''
             if ($name -notmatch $script:GuardedNamePattern) { continue }
@@ -165,14 +199,31 @@ function Find-DestructiveWord {
 
 # --- Text, der nur in eine Datei geschrieben wird -------------------------------------
 
+function Test-HarmlessBesideText {
+    <#
+    .SYNOPSIS
+        Prueft, ob ein Befehl neben geschriebenem Text stehen darf, ohne dass der Text als Befehl zaehlen muss.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][pscustomobject]$Call)
+
+    if ($Call.Opaque) { return $false }
+    if ($Call.Name -match $script:WriteCommandPattern -or $Call.Name -match $script:HarmlessBesideTextPattern) { return $true }
+    if ($Call.Name -ne 'gh') { return $false }
+    $i = 0
+    while ($i -lt $Call.Arguments.Count -and $Call.Arguments[$i].Value.StartsWith('-')) { $i += if ($Call.Arguments[$i].Value -cin '-R', '--repo') { 2 } else { 1 } }
+    $i -lt $Call.Arguments.Count -and $Call.Arguments[$i].Value -cin 'issue', 'pr'
+}
+
 function Hide-WrittenText {
     <#
     .SYNOPSIS
         Ersetzt im PowerShell-Werkzeug konstante Zeichenketten, die nur in eine Datei geschrieben werden, durch '_'.
     .DESCRIPTION
         'DROP TABLE' | Set-Content x.md, Set-Content x.md 'DROP TABLE', 'DROP TABLE' > x.md und $t = 'DROP TABLE'.
-        Nur wenn im ganzen Befehl nichts laeuft, das den Text oder die Datei ausfuehren koennte: Get-ExecutedCommand ist
-        vollstaendig, kein Programm ist unbekannt, es gibt keinen Methodenaufruf (.NET) und kein Ziel wie $PROFILE. Sonst
+        Nur wenn im ganzen Befehl nichts laeuft, das den Text oder die Datei verwenden koennte: Get-ExecutedCommand ist
+        vollstaendig, jeder Befehl steht auf der kurzen Liste in Test-HarmlessBesideText, es gibt keinen Methodenaufruf (.NET) und kein Ziel wie $PROFILE. Sonst
         bleibt alles stehen.
     #>
     [CmdletBinding()]
@@ -180,13 +231,12 @@ function Hide-WrittenText {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [Parameter(Mandatory)][pscustomobject]$Result)
 
     if (-not $Result.Complete -or $Command -match $script:StartupFilePattern) { return $Command }
-    foreach ($call in $Result.Commands) { if ($call.Opaque) { return $Command } }
+    foreach ($call in $Result.Commands) { if (-not (Test-HarmlessBesideText -Call $call)) { return $Command } }
     $tokens = $null; $parseErrors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)
     if ($parseErrors.Count -gt 0) { return $Command }
     if ($ast.Find({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) { return $Command }
 
-    $writePattern = '^(?:Set-Content|Add-Content|ac|Out-File|Tee-Object|tee)$'
     $texts = [System.Collections.Generic.List[object]]::new()
     $addConstant = {
         param($Expression)
@@ -199,13 +249,13 @@ function Hide-WrittenText {
             $isWritten = $node.PipelineElements.Count -gt 1 -or @($first.Redirections).Count -gt 0
             for ($i = 1; $i -lt $node.PipelineElements.Count; $i++) {
                 $stage = $node.PipelineElements[$i]
-                if ($stage -isnot [System.Management.Automation.Language.CommandAst] -or "$($stage.GetCommandName())" -notmatch $writePattern) { $isWritten = $false }
+                if ($stage -isnot [System.Management.Automation.Language.CommandAst] -or "$($stage.GetCommandName())" -notmatch $script:WriteCommandPattern) { $isWritten = $false }
             }
             if (-not $isWritten) { continue }
             if ($first -is [System.Management.Automation.Language.CommandExpressionAst]) { & $addConstant $first.Expression }
             elseif ("$($first.GetCommandName())" -in 'Write-Output', 'echo') { foreach ($element in $first.CommandElements) { & $addConstant $element } }
         } elseif ($node -is [System.Management.Automation.Language.CommandAst]) {
-            if ("$($node.GetCommandName())" -match $writePattern) { foreach ($element in $node.CommandElements) { & $addConstant $element } }
+            if ("$($node.GetCommandName())" -match $script:WriteCommandPattern) { foreach ($element in $node.CommandElements) { & $addConstant $element } }
         } elseif ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) {
             # Nur eine einfache Variable: $c.CommandText = '...' und $env:X = '...' wirken ausserhalb
             $variable = $node.Left -as [System.Management.Automation.Language.VariableExpressionAst]

@@ -184,6 +184,56 @@ Describe 'destructive-command-guard' {
             try { (Invoke-Guard 'git push origin main --force' | ConvertFrom-Json).decision | Should -Be 'block' } finally { $script:GuardPath = $prev }
         }
     }
+    Context 'Pruefung nicht verfuegbar (#305)' {
+        # Je Zustand eine Kopie der Hooks: eine Datei fehlt oder ist defekt
+        It '<File> <State>: blockiert riskante Woerter mit Grund, laesst harmlose Befehle durch' -TestCases @(
+            foreach ($file in 'HookHelpers.ps1', 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1') {
+                foreach ($state in 'fehlt', 'ist defekt') { @{ File = $file; State = $state } }
+            }
+        ) {
+            $copy = Join-Path $env:CLAUDE_PLUGIN_ROOT "ohne-$(New-Guid)"
+            $null = New-Item -ItemType Directory -Path $copy -Force
+            Copy-Item (Join-Path $PSScriptRoot '..' '*.ps1') $copy
+            $broken = Join-Path $copy $File
+            if ($State -eq 'fehlt') { Remove-Item -LiteralPath $broken } else { Set-Content -LiteralPath $broken -Value 'function defekt {' }
+            $guard = Join-Path $copy 'destructive-command-guard.ps1'
+            $calls = @(
+                @{ Tool = 'Bash'; Cmd = 'git push origin main --force'; Block = $true }
+                @{ Tool = 'Bash'; Cmd = 'git -C x reset --hard'; Block = $true }
+                @{ Tool = 'Bash'; Cmd = 'find / -delete'; Block = $true }
+                @{ Tool = 'PowerShell'; Cmd = 'Format-Volume -DriveLetter D'; Block = $true }
+                @{ Tool = 'Bash'; Cmd = 'ls -la'; Block = $false }
+                @{ Tool = 'PowerShell'; Cmd = 'git status'; Block = $false }
+                @{ Tool = 'Write'; Cmd = 'git push origin main --force'; Block = $false }
+            )
+            # Parallel, sonst dauern die pwsh-Starts zu lange
+            $results = $calls | ForEach-Object -ThrottleLimit 7 -Parallel {
+                $out = @{ tool_name = $_.Tool; session_id = 'test'; tool_input = @{ command = $_.Cmd } } | ConvertTo-Json -Compress |
+                    pwsh -NoProfile -NonInteractive -File $using:guard 2>$null
+                [pscustomobject]@{ Cmd = "$($_.Tool): $($_.Cmd)"; Block = $_.Block; Exit = $LASTEXITCODE; Out = @($out) -join '' }
+            }
+            @($results).Count | Should -Be $calls.Count
+            foreach ($result in $results) {
+                $result.Exit | Should -Be 0 -Because $result.Cmd
+                if (-not $result.Block) { $result.Out | Should -BeNullOrEmpty -Because $result.Cmd; continue }
+                $answer = $result.Out | ConvertFrom-Json
+                $answer.decision | Should -Be 'block' -Because $result.Cmd
+                $answer.reason | Should -Match 'nicht verfuegbar' -Because $result.Cmd
+            }
+        }
+        It 'beachtet Break-Glass auch ohne HookHelpers.ps1' {
+            $copy = Join-Path $env:CLAUDE_PLUGIN_ROOT 'ohne-helfer'
+            $null = New-Item -ItemType Directory -Path $copy -Force
+            Copy-Item -LiteralPath $script:GuardPath -Destination $copy
+            $prev = $script:GuardPath
+            $script:GuardPath = Join-Path $copy 'destructive-command-guard.ps1'
+            $env:KAGENTS_DESTRUCTIVE_BYPASS = '1'
+            try { Invoke-Guard 'git push origin main --force' | Should -BeNullOrEmpty } finally {
+                Remove-Item Env:KAGENTS_DESTRUCTIVE_BYPASS -ErrorAction SilentlyContinue
+                $script:GuardPath = $prev
+            }
+        }
+    }
     Context 'Break-Glass' {
         It 'laesst rm -rf / durch wenn KAGENTS_DESTRUCTIVE_BYPASS=1' {
             $env:KAGENTS_DESTRUCTIVE_BYPASS = '1'

@@ -42,7 +42,8 @@ $ErrorActionPreference = 'Stop'
         cat > datei, python mit Heredoc, Select-String, Write-Output ...) blockieren nicht, auch neben einem
         unbekannten Programm (dotnet build && git commit -m "..."). Sie zaehlen wieder, wenn im Befehl etwas Text ausfuehrt
         (bash, eval, ssh, xargs, python -c, Skriptdatei ...) oder die Ausgabe an ein anderes Programm geht.
-        Im PowerShell-Werkzeug blockiert auch Text nicht, der nur in eine Datei geschrieben wird ('...' | Set-Content x.md).
+        Im PowerShell-Werkzeug blockiert auch Text nicht, der nur in eine Datei geschrieben wird ('...' | Set-Content x.md),
+        solange daneben nur Befehle von einer kurzen Liste laufen (Dateien schreiben, git, gh issue/pr, Ausgabe).
 
     Eine Allowlist gibt es nicht mehr: rm -rf node_modules, bin/, obj/ und git push --force-with-lease treffen kein
     Muster, und ein erlaubter Teil hebt die Pruefung der uebrigen Teile nicht auf.
@@ -58,8 +59,26 @@ $ErrorActionPreference = 'Stop'
     Exit-Code 0 (kein Output):                              Kommando zugelassen.
 #>
 
+# --- HookHelpers.ps1 laden. Fehlt die Datei oder ist sie defekt, blockiert jedes riskante Wort ---
+try {
+    . (Join-Path $PSScriptRoot 'HookHelpers.ps1')
+    if (-not (Test-Path Function:Get-DestructivePattern)) { throw 'HookHelpers.ps1 ist unvollstaendig' }
+} catch {
+    $raw = [Console]::In.ReadToEnd()
+    $tool = 'Bash'
+    try { $data = $raw | ConvertFrom-Json -AsHashtable; $tool = "$($data['tool_name'])"; $raw = "$($data['tool_input']['command'])" } catch { $null = $_ }
+    # Grob und breiter als Test-DestructiveHint
+    $words = '(?i)\brm\b|remove-item|\b(?:ri|rd|del|rmdir|erase)\b|drop|truncate|777|rwx|mkfs|\bdd\b|/dev/|--force|--ha|\bpush\b|-delete\b|format-volume|\bclean\b|encodedcommand'
+    if ($env:KAGENTS_DESTRUCTIVE_BYPASS -ne '1' -and $tool -in 'Bash', 'PowerShell' -and $raw -match $words) {
+        Write-Output (ConvertTo-Json ([ordered]@{
+            decision = 'block'
+            reason   = "Destructive Command Guard: genaue Pruefung nicht verfuegbar (HookHelpers.ps1 fehlt oder ist defekt), und der Befehl enthaelt ein riskantes Wort ('$($Matches[0])'). Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1"
+        }) -Compress)
+    }
+    exit 0
+}
+
 # --- stdin lesen (Claude Code sendet JSON via stdin) ---
-. (Join-Path $PSScriptRoot 'HookHelpers.ps1')
 $hookData = Read-HookStdin
 
 # Nur Bash- und PowerShell-Tool-Aufrufe pruefen, Befehl aus beiden Werkzeugen lesen
@@ -73,7 +92,7 @@ if ($env:KAGENTS_DESTRUCTIVE_BYPASS -eq '1') {
 }
 
 # --- Pruefung (Get-DestructivePattern in HookHelpers.ps1) ---
-# Laedt die Zerlegung nur bei einem Hinweis. Scheitert sie, gilt die Textpruefung. Nie durchlassen.
+# Laedt die Zerlegung nur bei einem Hinweis. Scheitert sie, blockiert jeder Befehl mit Hinweis.
 # Ein Hook, der mit einem Fehler endet, blockiert nicht: deshalb zaehlt jeder Fehler als Fund.
 $patternName = try { Get-DestructivePattern -Command $command -PowerShell:($hookData['tool_name'] -eq 'PowerShell') } catch { 'Pruefung fehlgeschlagen' }
 
