@@ -364,7 +364,7 @@ function Get-DestructivePattern {
         Im PowerShell-Werkzeug kommt danach derselbe Befehl mit eingesetzten festen Werten seiner Variablen dran (#315). Das
         fuegt nur Blockaden hinzu.
     .PARAMETER Expanded
-        Die Werte sind schon eingesetzt.
+        Die Werte sind schon eingesetzt. Die Vorpruefung hat der urspruengliche Befehl bestanden.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -372,14 +372,14 @@ function Get-DestructivePattern {
 
     $rootDelete = $false
     if ($PowerShell) { $rootDelete = try { Test-PowerShellRootDelete -Command $Command } catch { Test-PowerShellRootDeleteText -Command $Command } }
-    $hasHint = $rootDelete -or (Test-DestructiveHint -Command $Command)
+    $hasHint = $Expanded -or $rootDelete -or (Test-DestructiveHint -Command $Command)
     $hasConstant = $PowerShell -and -not $Expanded -and (Test-ConstantHint -Command $Command)
     if (-not $hasHint -and -not $hasConstant) { return '' }
     try {
         $name = ''
         if ($hasHint) {
             Import-HookLibrary -LibraryName 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1'
-            $name = Find-DestructiveCommand -Command $Command -PowerShell:$PowerShell -RootDelete:$rootDelete
+            $name = Find-DestructiveCommand -Command $Command -PowerShell:$PowerShell -RootDelete:$rootDelete -Expanded:$Expanded
         }
         if (-not $name -and $hasConstant) {
             Import-HookLibrary -LibraryName 'DestructiveCommand.ps1'

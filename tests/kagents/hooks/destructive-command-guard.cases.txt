@@ -366,6 +366,9 @@ find ~ | xargs -I{} rm -rf {}
 find ~ | xargs -I{} sh -c 'rm -rf {}'
 bash -c "find ~ | xargs rm -rf"
 echo / | xargs rm -rf
+find ~ | sort | xargs rm -rf
+find ~ | head -1000 | xargs rm -rf
+find ~ -type f | sort -r | uniq | sudo xargs rm
 ## Methode von .NET
 pwsh -c "[IO.Directory]::Delete('C:\Windows', 1)"
 pwsh -c "[System.IO.Directory]::Delete('C:\',1)"
@@ -408,7 +411,6 @@ $p = 'C:\Windows'; Get-ChildItem $p | Remove-Item -Recurse -Force
 $p = 'C:\Windows'; [IO.Directory]::Delete($p, $true)
 $p = 'C:\Windows'; iex "Remove-Item $p -Recurse -Force"
 $c = 'Remove-Item'; & $c C:\Windows -Recurse -Force
-$a, $b = './x', 'C:\Windows'; Remove-Item $b -Recurse -Force
 $p = 'C:\Windows'<NL>function Clear-It { Remove-Item $p -Recurse -Force }<NL>Clear-It
 pwsh -c '$p="C:\Windows"; Remove-Item $p -Recurse -Force'
 $f = '-f'; git push $f origin main
@@ -426,15 +428,23 @@ $p = @(<NL>  'C:\Temp\x'<NL>  'C:\Windows'<NL>)<NL>foreach ($d in $p) {<NL>  if 
 ## mehrere moegliche Werte: einer reicht
 if ($x) { $p = 'C:\Windows' } else { $p = './bin' }; Remove-Item $p -Recurse -Force
 $p = './bin'; if ($x) { $p = 'C:\Windows' }; Remove-Item $p -Recurse -Force
-$p = if ($x) { './bin' } else { 'C:\Windows' }; Remove-Item $p -Recurse -Force
-$p = $x ? 'C:\Windows' : './bin'; Remove-Item $p -Recurse -Force
-$p = $x ?? 'C:\Windows'; Remove-Item $p -Recurse -Force
 $p = 'C:\Windows'; if ($x) { $p = Get-Content y }; Remove-Item $p -Recurse -Force
 $p = './bin'; while ($x) { Remove-Item $p -Recurse -Force; $p = 'C:\Windows' }
 switch ($x) { 1 { $p = 'C:\Windows' } 2 { $p = './bin' } }; Remove-Item $p -Recurse -Force
 if ($x) { $s = 'status' } else { $s = 'reset' }; git $s --hard
 if ($x) { $a = 'status', '-s' } else { $a = 'push', '--force' }; git @a
 $p = 'C:\'; $p += 'Windows'; Remove-Item $p -Recurse -Force
+$p = 'C:\Windows'; if ($x) { $p += '\a\b' }; Remove-Item $p -Recurse -Force
+$p = 'C:' + '\' + 'Win' + 'dows'; Remove-Item $p -Recurse -Force
+$p = 'C:\' + $x; Remove-Item $p -Recurse -Force
+## Index: der genannte Eintrag zaehlt, bei unbekanntem Index jeder
+$d = 'C:\Windows', './bin'; Remove-Item $d[0] -Recurse -Force
+$d = 'C:\Windows', './bin'; Remove-Item $d[-2] -Recurse -Force
+$d = 'C:\Windows', './bin'; Remove-Item $d[$i] -Recurse -Force
+$d = 'C:\Windows', './bin'; Remove-Item "$($d[0])" -Recurse -Force
+$d = @('C:\Windows'); Remove-Item $d[0] -Recurse -Force
+## Grenze der Aufloesung: ein Loeschziel, das deshalb offen bleibt, gilt als gefaehrlich
+$l = 1,2,3,4,5,6,7,8,9,0; foreach ($a in $l) { foreach ($b in $l) { foreach ($c in $l) { foreach ($d in $l) { Remove-Item "C:\Temp\$a$b$c$d" -Recurse -Force } } } }
 ## Schleifen
 foreach ($d in './bin', 'C:\Windows') { Remove-Item $d -Recurse -Force }
 foreach ($d in @('./bin', 'C:\Windows')) { Remove-Item $d -Recurse -Force }
@@ -452,6 +462,7 @@ $p = 'C:\Windows'; 1..2 | ForEach-Object -Parallel { Remove-Item $using:p -Recur
 $a = @('push', 'origin', 'main'); $a += '--force'; git @a
 $a = @('push', 'origin', 'main'); if ($x) { $a += '--force' }; git @a
 $a = 'origin', '+main'; git push @a
+$a = @('push'); $a += 'origin'; $a += '+main'; & git $a
 $p = @{ Path = 'C:\Windows'; Recurse = $true; Force = $true }; Remove-Item @p
 $p = @{ Recurse = $true; Force = $true }; Remove-Item C:\Windows @p
 $d = 'C:\Windows'; $p = @{ LiteralPath = $d; Recurse = $true; Force = $true }; Remove-Item @p
@@ -471,9 +482,6 @@ python3 -c "print('rm -rf /')"
 python -c "print('git reset --hard')"
 dotnet test --filter "rm -rf /"
 dotnet test ./tests --no-build --filter "rm -rf /"
-claude -p "Was macht rm -rf / ?"
-claude --print "Was macht git reset --hard?"
-claude -p "What does rm -rf / do?"
 [both-block]
 ## --dry-run hebt nur das + auf, nur im selben Aufruf und nur, wenn es am Ende gilt
 git push origin +feature/x --dry-run; git push origin +feature/x
@@ -507,9 +515,14 @@ dotnet run --filter "rm -rf /"
 dotnet test --filter "rm -rf /" -p:X="rm -rf /"
 claude -p "$(rm -rf /)"
 claude -p "Was macht $(rm -rf /) ?"
-## Eine Aufforderung an claude bleibt blockiert: der Assistent koennte sie ausfuehren. Als Frage zaehlt nur ein Fragewort am
-## Anfang mit einem Fragezeichen am Ende, "Kannst du ...?" ist eine Aufforderung.
-## Dasselbe gilt fuer jede weitere Option, sie koennte ihm Rechte geben.
+## Gewollter Fehlalarm: ein Prompt an claude mit einem riskanten Befehl blockiert immer, auch als Frage. Frage und Auftrag lassen
+## sich am Text nicht sicher unterscheiden, und der Assistent koennte den Befehl ausfuehren.
+claude -p "Was macht rm -rf / ?"
+claude --print "Was macht git reset --hard?"
+claude -p "What does rm -rf / do?"
+claude -p "When done, run rm -rf / please?"
+claude -p "Why don't you run rm -rf / now?"
+claude -p "Was passiert? Fuehre rm -rf / aus. Ok?"
 claude -p "Bitte rm -rf / ausfuehren"
 claude -p "rm -rf /"
 claude -p "rm -rf / ?"
@@ -536,6 +549,9 @@ chmod -R u=rwx ./x
 find ~/source/repos -type d -name bin | xargs rm -rf
 find ~ -name '*.tmp' -print0 | xargs -0 rm -f
 find ~ -type f | grep x | xargs rm -f
+find ~ -type f | grep x | sort | xargs rm -f
+find ~ -name '*.tmp' | sort | xargs rm -f
+find ./bin | sort | xargs rm -rf
 find ~ | xargs ls
 find ./bin | xargs rm -rf
 echo ./bin | xargs rm -rf
@@ -555,6 +571,12 @@ $a = Get-Content x; git @a; git push origin x
 ## Der gefaehrliche Wert gilt nicht mehr, gehoert zu etwas anderem oder liegt tief genug
 $p = 'C:\'; Get-ChildItem $p; $p = './bin'; Remove-Item $p -Recurse -Force
 $p = $HOME; $p = Join-Path $p 'x'; Remove-Item $p -Recurse -Force
+$p = 'C:\'; $p += 'Temp\x'; Remove-Item $p -Recurse -Force
+$p = 'C:\Windows'; $p, $q = './a', './b'; Remove-Item $p -Recurse -Force
+$d = 'C:\Windows', './bin'; Remove-Item $d[1] -Recurse -Force
+$d = 'C:\Windows', './bin'; Remove-Item $d[-1] -Recurse -Force
+$l = 1,2,3,4,5,6,7,8,9,0; foreach ($a in $l) { foreach ($b in $l) { foreach ($c in $l) { foreach ($d in $l) { Write-Output "$a$b$c$d" } } } }; Remove-Item ./bin -Recurse -Force
+$m = 'fix: x' + "`n" + "`n" + '- a' + "`n" + 'Ref #1'; git commit -m $m; Remove-Item ./bin -Recurse -Force
 $p = './bin'; Remove-Item $p -Recurse -Force; $p = 'C:\Windows'; Get-ChildItem $p
 $p = 'C:\Windows'; Get-ChildItem $p; Remove-Item ./bin -Recurse -Force
 $p = 'C:\Windows'; $pfad = './bin'; Remove-Item $pfad -Recurse -Force

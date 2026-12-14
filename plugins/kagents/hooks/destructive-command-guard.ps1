@@ -34,7 +34,8 @@
 
     Feste Werte (#315): Setzt ein PowerShell-Befehl sein Ziel aus Variablen, foreach, ForEach-Object oder Splatting mit festen
     Werten zusammen, gilt dasselbe wie fuer den ausgeschriebenen Befehl ($p = '...'; Remove-Item $p -Recurse -Force). Bei
-    mehreren moeglichen Werten reicht ein gefaehrlicher. Ein unbekannter Wert blockiert nicht.
+    mehreren moeglichen Werten reicht ein gefaehrlicher. Ein unbekannter Wert blockiert nicht. Ist ein Ziel nur offen, weil die
+    Aufloesung ihre Grenze erreicht (sehr viele Kombinationen), blockiert der Befehl.
 
     Die Liste der geschuetzten Ordner steht nur in Get-RootDeleteTarget (HookHelpers.ps1). Die Formen prueft
     DestructiveCommand.ps1 je ausgefuehrtem Befehl, die Textmuster in BashCommand.ps1 und HookHelpers.ps1 bleiben das Netz.
@@ -44,9 +45,9 @@
         cat > datei, python mit Heredoc, Select-String, Write-Output ...) blockieren nicht, auch neben einem
         unbekannten Programm (dotnet build && git commit -m "..."). Sie zaehlen wieder, wenn im Befehl etwas Text ausfuehrt
         (bash, eval, ssh, xargs, python -c, Skriptdatei ...) oder die Ausgabe an ein anderes Programm geht.
-        Harmlos sind auch git push origin +branch --dry-run, python -c "print('...')" mit festem Text, der Suchausdruck in
-        dotnet test --filter "..." und eine Frage in claude -p "Was ...?" ohne weitere Optionen (#315). Eine Aufforderung an claude
-        blockiert weiter: der Assistent koennte den Befehl ausfuehren.
+        Harmlos sind auch git push origin +branch --dry-run, python -c "print('...')" mit festem Text und der Suchausdruck in
+        dotnet test --filter "..." (#315). Ein riskanter Befehl im Prompt von claude -p blockiert immer: Frage und Auftrag lassen sich
+        am Text nicht sicher unterscheiden.
         Im PowerShell-Werkzeug blockiert auch Text nicht, der nur in eine Datei geschrieben wird ('...' | Set-Content x.md),
         solange daneben nur Befehle von einer kurzen Liste laufen (Dateien schreiben, git, gh issue/pr, Ausgabe).
 

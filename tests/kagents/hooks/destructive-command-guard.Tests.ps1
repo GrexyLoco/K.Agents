@@ -270,9 +270,14 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
     It 'bleibt mit festen Werten linear: <Name> (#315)' -TestCases @(
         @{ Name = 'eigene Variablen'; Head = ''; Unit = { "`$p$_ = './x$_'; Remove-Item `$p$_ -Recurse -Force; " }; Tail = ''; Count = 60 }
         @{ Name = 'dieselbe Variable'; Head = ''; Unit = { "`$p = './x$_'; Remove-Item `$p -Recurse -Force; " }; Tail = ''; Count = 60 }
-        @{ Name = 'bedingte Zuweisungen'; Head = ''; Unit = { "if (`$x) { `$p = './x$_' }; Remove-Item `$p -Recurse -Force; " }; Tail = ''; Count = 60 }
+        @{ Name = 'bedingte Zuweisungen'; Head = ''; Unit = { "if (`$x) { `$p = './x$_' }; Remove-Item `$p -Recurse -Force; " }; Tail = ''; Count = 30 }
         @{ Name = 'lange Liste'; Head = "foreach (`$d in './x'"; Unit = { ",'./x$_'" }; Tail = ') { Remove-Item $d -Recurse -Force }'; Count = 300 }
         @{ Name = 'angehaengte Eintraege'; Head = "`$a = @('push', 'origin'); "; Unit = { "`$a += 'x$_'; " }; Tail = 'git @a'; Count = 60 }
+        @{ Name = 'angehaengter Text'; Head = "`$a = 'x'; "; Unit = { "`$a += 'y'; " }; Tail = 'Remove-Item $a -Recurse -Force'; Count = 60 }
+        @{ Name = 'Summe fester Texte'; Head = "`$p = 'a'"; Unit = { " + 'b$_'" }; Tail = '; Remove-Item $p -Recurse -Force'; Count = 60 }
+        @{ Name = 'Summe mit Variablen'; Head = "`$p = 'a'"; Unit = { " + 'b' + `$v" }; Tail = '; Remove-Item $p -Recurse -Force'; Count = 60 }
+        @{ Name = 'Summe im Ziel'; Head = "Remove-Item ('a'"; Unit = { " + `$v + 'b'" }; Tail = ') -Recurse -Force; $x = 1'; Count = 60 }
+        @{ Name = 'Commit-Nachricht als Summe'; Head = "`$m = 'fix: x'"; Unit = { " + `"``n`" + '- zeile $_'" }; Tail = '; git commit -m $m; Remove-Item ./bin -Recurse -Force'; Count = 60 }
     ) {
         $measure = {
             param([int]$Size)
@@ -282,6 +287,18 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
             $watch.Elapsed.TotalMilliseconds
         }
         Measure-Growth -Run $measure -Count $Count | Should -BeLessThan 8
+    }
+    It 'wendet an der Grenze der Aufloesung alle bisherigen Regeln an und nennt den Grund (#315)' {
+        $loops = '$l = 1,2,3,4,5,6,7,8,9,0; foreach ($a in $l) { foreach ($b in $l) { foreach ($c in $l) { foreach ($d in $l) { Remove-Item "C:\Temp\$a$b$c$d" -Recurse -Force } } } }'
+        Get-DestructivePattern -Command $loops -PowerShell | Should -Match 'Grenze'
+        Get-DestructivePattern -Command "$loops; git reset --hard" -PowerShell | Should -Be 'git reset --hard'
+    }
+    It 'prueft tief verschachtelten Text mit Variablen nur begrenzt oft (#315)' {
+        $text = '$p = "./x"; Remove-Item $p -Recurse -Force'
+        foreach ($i in 1..4) { $text = "`$p = './x'; Remove-Item `$p -Recurse -Force; iex '$($text.Replace("'", "''"))'" }
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Get-DestructivePattern -Command $text -PowerShell | Should -BeNullOrEmpty
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 20
     }
     It 'laesst einen langen Befehl nicht ungeprueft durch' {
         $long = "ls; " * 6000

@@ -165,8 +165,9 @@ function Find-DestructiveFeed {
     .SYNOPSIS
         Prueft rm hinter xargs: find ~ | xargs rm -rf loescht dasselbe wie find ~ -delete (#315).
     .DESCRIPTION
-        Nur die Stufe direkt davor: find mit denselben Regeln wie bei -delete (ein Namensfilter laesst den Aufruf zu) und feste
-        Ziele aus echo oder printf. Ein Filter dazwischen (grep) laesst ihn zu, wie Where-Object vor Remove-Item.
+        Quelle ist die Stufe davor, sort und head dazwischen aendern nichts: find mit denselben Regeln wie bei -delete (ein
+        Namensfilter laesst den Aufruf zu) und feste Ziele aus echo oder printf. Ein Filter dazwischen (grep) laesst ihn zu, wie
+        Where-Object vor Remove-Item.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -195,24 +196,13 @@ function Test-OpenMode {
     param([AllowEmptyString()][string]$Mode)
 
     if ($Mode -cmatch '^[02-7]?777$') { return $true }
-    $granted = @{ u = ''; g = ''; o = '' }
+    $open = ''
     foreach ($clause in $Mode.Split(',')) {
-        if ($clause -cnotmatch '^(?<who>[ugoa]*)(?<changes>(?:[-+=][rwxXst]*)+)$') { return $false }
-        $who = if (-not $Matches['who'] -or $Matches['who'].Contains('a')) { 'ugo' } else { $Matches['who'] }
-        foreach ($change in [regex]::Matches($Matches['changes'], '(?<operator>[-+=])(?<rights>[rwxXst]*)')) {
-            $rights = $change.Groups['rights'].Value
-            foreach ($class in $who.ToCharArray()) {
-                $key = "$class"
-                switch ($change.Groups['operator'].Value) {
-                    '=' { $granted[$key] = $rights }
-                    '+' { $granted[$key] += $rights }
-                    '-' { if ($rights) { $granted[$key] = $granted[$key] -creplace "[$rights]", '' } }
-                }
-            }
-        }
+        if ($clause -cnotmatch '^(?<who>[ugoa]*)[+=](?<rights>[rwxXst]*)$') { return $false }
+        $who = $Matches['who']; $rights = $Matches['rights']
+        if ($rights.Contains('r') -and $rights.Contains('w') -and $rights.Contains('x')) { $open += if ($who) { $who } else { 'a' } }
     }
-    foreach ($rights in $granted.Values) { foreach ($right in 'r', 'w', 'x') { if (-not $rights.Contains($right)) { return $false } } }
-    $true
+    $open.Contains('a') -or ($open.Contains('u') -and $open.Contains('g') -and $open.Contains('o'))
 }
 
 function Find-DestructiveCall {
@@ -255,7 +245,7 @@ function Find-DestructiveWord {
 
     if ($Text -notmatch '(?i)git|chmod|find|format-volume') { return '' }
     # find ~ | xargs rm: dasselbe wie find ~ -delete (Find-DestructiveFeed)
-    $Text = $Text -replace '\|\s*(?:sudo\s+)?xargs\b[^;|&\r\n]*\brm\b', ' -delete '
+    $Text = $Text -replace "(?:\|\s*(?:$($script:PassThroughCommands -join '|'))\b[^;|&\r\n]*)*\|\s*(?:sudo\s+)?xargs\b[^;|&\r\n]*\brm\b", ' -delete '
     foreach ($part in (($Text -replace '\\\r?\n|`\r?\n', ' ') -split '[;|&\r\n]+')) {
         # git zaehlt nur mit einem Unterbefehl aus Find-DestructiveGitCall
         if ($part -notmatch '(?i)push|reset|clean|chmod|find|format-volume') { continue }
@@ -352,13 +342,18 @@ function Hide-WrittenText {
 # --- Feste Werte in PowerShell einsetzen (#315) ------------------------------------------------
 
 # Eine Variable, ein foreach oder eine Pipeline mit festen Werten verdeckt das Ziel: $p = 'C:\...'; Remove-Item $p. Statt jede
-# Regel Variablen lesen zu lassen, entsteht derselbe Befehl noch einmal mit eingesetzten Werten und geht durch dieselben Regeln.
-# Ein Wert ist hier ein Objekt mit Items (Zeichenketten) und Table (Text der Parameter beim Splatting einer Hashtable).
+# Regel Variablen lesen zu lassen, entstehen die betroffenen Befehle noch einmal mit eingesetzten Werten und gehen durch dieselben
+# Regeln. Ein Wert ist hier ein Objekt mit Items (Zeichenketten), IsList und Table (Parameter beim Splatting einer Hashtable).
 
-# Grenzen gegen lange Laufzeit. Was darueber liegt, bleibt als Variable stehen und gilt damit wie bisher als unbekannt.
-$script:ConstantLimit = @{ Values = 500; Definitions = 50; Variants = 8; ItemLength = 1000; TextLength = 40000 }
+# Grenzen gegen lange Laufzeit: Ein Hook ueber dem Zeitlimit laesst den Aufruf ungeprueft durch. Work zaehlt jeden ausgewerteten
+# Ausdruck und jeden erzeugten Wert. Bleibt ein Wert deshalb offen, gilt sein Befehl als gefaehrlich.
+$script:ConstantLimit = @{ Work = 50000; Values = 2000; Depth = 100; Definitions = 50; Variants = 8; ItemLength = 1000; TextLength = 10000 }
+$script:ConstantLimitName = 'feste Werte nicht aufloesbar, Grenze erreicht'
 # Variablen mit bekannter Bedeutung bleiben als Text stehen, Get-RootDeleteTarget kennt sie
 $script:KnownVariablePattern = '^(?:HOME|PWD|env:.+|true|false|null|PSScriptRoot)$'
+# Nur Variablen in diesen Befehlen zaehlen: gepruefte Befehle, Befehle aus einer Variable und Text, der ausgefuehrt wird
+$script:ConstantTargetPattern = '\b(?:remove-item|rm|ri|del|rd|rmdir|erase|chmod|find|format-volume|iex|invoke-expression|pwsh|powershell|cmd|bash|sh)\b|' +
+    'directory\]::\s*["'']?delete|\bgit\b(?!(?:\.exe)?\s+(?:-C\s+\S+\s+)?commit\b)|^\s*[&.]\s*[$(]'
 
 function New-ConstantValue {
     <#
@@ -368,9 +363,9 @@ function New-ConstantValue {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Baut nur ein Objekt im Speicher')]
-    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Items, [string]$Table = '')
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Items, [bool]$IsList, [string]$Table = '')
 
-    [pscustomobject]@{ Items = $Items; Table = $Table }
+    [pscustomobject]@{ Items = $Items; IsList = $IsList; Table = $Table }
 }
 
 function Join-ConstantText {
@@ -382,21 +377,17 @@ function Join-ConstantText {
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][System.Collections.Generic.List[string[]]]$Parts, [string]$Separator = '')
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][System.Collections.Generic.List[string[]]]$Parts, [string]$Separator = '')
 
-    $texts = [string[]]@('')
-    $isFirst = $true
+    $texts = $null
     foreach ($part in $Parts) {
-        $next = [System.Collections.Generic.List[string]]::new()
-        foreach ($text in $texts) {
-            foreach ($value in $part) {
-                if ($next.Count -ge $script:ConstantLimit.Values) { break }
-                $joined = if ($isFirst) { $value } else { $text + $Separator + $value }
-                if ($joined.Length -le $script:ConstantLimit.ItemLength) { $next.Add($joined) }
-            }
-        }
-        $texts = $next.ToArray()
-        $isFirst = $false
+        if ($null -eq $texts) { $texts = $part; continue }
+        $count = $texts.Count * $part.Count
+        $State.Work += $count
+        if ($count -gt $script:ConstantLimit.Values -or $State.Work -gt $script:ConstantLimit.Work) { $State.IsCapped = $true; return }
+        # Laenger als jeder geschuetzte Ordner: der Text ist kein Ziel mehr
+        $texts = [string[]]@(foreach ($text in $texts) { if ($text.Length -le $script:ConstantLimit.ItemLength) { foreach ($value in $part) { $text + $Separator + $value } } })
+        if ($texts.Count -eq 0) { return }
     }
     $texts
 }
@@ -416,20 +407,35 @@ function Get-ConstantName {
 function Get-ConstantValue {
     <#
     .SYNOPSIS
-        Liefert die moeglichen festen Werte eines Ausdrucks, nichts bei einem unbekannten Wert.
+        Liefert die moeglichen festen Werte eines Ausdrucks, nichts bei einem unbekannten Wert. Wertet jeden Teil nur einmal aus.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param([Parameter(Mandatory)][hashtable]$State, [AllowNull()][System.Management.Automation.Language.Ast]$Ast, [int]$Depth = 0)
 
-    if ($null -eq $Ast -or $Depth -gt 20) { return }
+    $State.Work++
+    if ($State.Work -gt $script:ConstantLimit.Work -or $Depth -gt $script:ConstantLimit.Depth) { $State.IsCapped = $true }
+    if ($null -eq $Ast -or $State.IsCapped) { return }
     $next = $Depth + 1
+    # Huellen ohne eigenen Wert: (...), $using:x, [string]..., $a = $b = 'x'
+    while ($true) {
+        $inner = switch ($Ast) {
+            { $_ -is [System.Management.Automation.Language.ParenExpressionAst] } { $_.Pipeline }
+            { $_ -is [System.Management.Automation.Language.PipelineAst] -and $_.PipelineElements.Count -eq 1 } { $_.PipelineElements[0] }
+            { $_ -is [System.Management.Automation.Language.CommandExpressionAst] } { $_.Expression }
+            { $_ -is [System.Management.Automation.Language.UsingExpressionAst] } { $_.SubExpression }
+            { $_ -is [System.Management.Automation.Language.ConvertExpressionAst] } { $_.Child }
+            { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] } { $_.Right }
+        }
+        if ($null -eq $inner) { break }
+        $Ast = $inner
+    }
     # Alle Werte mehrerer Ausdruecke als eine Liste. Unbekannte fehlen darin.
     $list = {
-        param($Nodes)
+        param($Nodes, [bool]$IsList)
         $items = [string[]]@(foreach ($node in $Nodes) { foreach ($value in (Get-ConstantValue -State $State -Ast $node -Depth $next)) { $value.Items } })
-        if ($items.Count -gt $script:ConstantLimit.Values) { $items = $items[0..($script:ConstantLimit.Values - 1)] }
-        if ($items.Count -gt 0) { New-ConstantValue -Items $items }
+        $State.Work += $items.Count
+        if ($items.Count -gt 0) { New-ConstantValue -Items $items -IsList ($IsList -or $items.Count -gt 1) }
     }
     # Moegliche Texte eines Teils, ersatzweise ein fester Text
     $textOf = {
@@ -437,66 +443,63 @@ function Get-ConstantValue {
         $texts = [string[]]@(foreach ($value in (Get-ConstantValue -State $State -Ast $Node -Depth $next)) { $value.Items -join ' ' })
         if ($texts.Count -gt 0) { , $texts } else { , [string[]]@($Default) }
     }
+    $parts = [System.Collections.Generic.List[string[]]]::new()
     switch ($Ast) {
-        { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] } { return (New-ConstantValue -Items $_.Value) }
         { $_ -is [System.Management.Automation.Language.ConstantExpressionAst] } { return (New-ConstantValue -Items "$($_.Value)") }
         { $_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst] } {
-            $parts = [System.Collections.Generic.List[string[]]]::new()
             $text = $_.Value
+            $from = 0
             foreach ($nested in $_.NestedExpressions) {
-                $at = $text.IndexOf($nested.Extent.Text, [System.StringComparison]::Ordinal)
+                $source = $nested.Extent.Text
+                $at = $text.IndexOf($source, $from, [System.StringComparison]::Ordinal)
                 if ($at -lt 0) { continue }
-                $parts.Add([string[]]@($text.Substring(0, $at)))
-                $parts.Add((& $textOf $nested $nested.Extent.Text))
-                $text = $text.Substring($at + $nested.Extent.Text.Length)
+                $parts.Add([string[]]@($text.Substring($from, $at - $from)))
+                $parts.Add((& $textOf $nested $source))
+                $from = $at + $source.Length
             }
-            $parts.Add([string[]]@($text))
-            foreach ($value in (Join-ConstantText -Parts $parts)) { New-ConstantValue -Items $value }
+            $parts.Add([string[]]@($text.Substring($from)))
+            foreach ($value in (Join-ConstantText -State $State -Parts $parts)) { New-ConstantValue -Items $value }
             return
         }
         { $_ -is [System.Management.Automation.Language.VariableExpressionAst] } {
             if ($_.VariablePath.UserPath -match $script:KnownVariablePattern) { return (New-ConstantValue -Items ('$' + $_.VariablePath.UserPath)) }
             return (Get-VariableConstant -State $State -Variable $_ -Depth $next)
         }
-        { $_ -is [System.Management.Automation.Language.ArrayLiteralAst] } { return (& $list $_.Elements) }
-        { $_ -is [System.Management.Automation.Language.ArrayExpressionAst] -or $_ -is [System.Management.Automation.Language.SubExpressionAst] } { return (& $list $_.SubExpression.Statements) }
-        { $_ -is [System.Management.Automation.Language.ParenExpressionAst] } { return (Get-ConstantValue -State $State -Ast $_.Pipeline -Depth $next) }
-        { $_ -is [System.Management.Automation.Language.CommandExpressionAst] } { return (Get-ConstantValue -State $State -Ast $_.Expression -Depth $next) }
-        { $_ -is [System.Management.Automation.Language.UsingExpressionAst] } { return (Get-ConstantValue -State $State -Ast $_.SubExpression -Depth $next) }
-        { $_ -is [System.Management.Automation.Language.ConvertExpressionAst] } { return (Get-ConstantValue -State $State -Ast $_.Child -Depth $next) }
-        # $a = $b = 'x'
-        { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] } { return (Get-ConstantValue -State $State -Ast $_.Right -Depth $next) }
-        { $_ -is [System.Management.Automation.Language.PipelineAst] } {
-            if ($_.PipelineElements.Count -eq 1) { return (Get-ConstantValue -State $State -Ast $_.PipelineElements[0] -Depth $next) }
-            return
-        }
-        # Bedingt: jeder Zweig ist moeglich
-        { $_ -is [System.Management.Automation.Language.IfStatementAst] } {
-            foreach ($body in @(foreach ($clause in $_.Clauses) { $clause.Item2 }) + $_.ElseClause) { if ($body) { & $list $body.Statements } }
-            return
-        }
-        { $_ -is [System.Management.Automation.Language.TernaryExpressionAst] } {
-            foreach ($branch in $_.IfTrue, $_.IfFalse) { Get-ConstantValue -State $State -Ast $branch -Depth $next }
-            return
-        }
-        { $_ -is [System.Management.Automation.Language.BinaryExpressionAst] } {
-            if ($_.Operator -eq [System.Management.Automation.Language.TokenKind]::QuestionQuestion) {
-                foreach ($branch in $_.Left, $_.Right) { Get-ConstantValue -State $State -Ast $branch -Depth $next }
-            } elseif ($_.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus) {
-                if (-not @(Get-ConstantValue -State $State -Ast $_.Left -Depth $next)) { return }
-                $isList = $_.Left -is [System.Management.Automation.Language.ArrayExpressionAst] -or $_.Left.Extent.Text.Contains(',')
-                if ($isList) { return (& $list @($_.Left, $_.Right)) }
-                $parts = [System.Collections.Generic.List[string[]]]::new()
-                $parts.Add((& $textOf $_.Left '$()'))
-                $parts.Add((& $textOf $_.Right '$()'))
-                foreach ($value in (Join-ConstantText -Parts $parts)) { New-ConstantValue -Items $value }
+        { $_ -is [System.Management.Automation.Language.IndexExpressionAst] } {
+            # Ein unbekannter Index kann jeden Eintrag meinen
+            $number = 0
+            $isNumber = [int]::TryParse($_.Index.Extent.Text, [ref]$number)
+            foreach ($value in (Get-ConstantValue -State $State -Ast $_.Target -Depth $next)) {
+                $at = if ($number -lt 0) { $value.Items.Count + $number } else { $number }
+                if (-not $isNumber) { foreach ($item in $value.Items) { New-ConstantValue -Items $item } }
+                elseif ($at -ge 0 -and $at -lt $value.Items.Count) { New-ConstantValue -Items $value.Items[$at] }
             }
+            return
+        }
+        { $_ -is [System.Management.Automation.Language.ArrayLiteralAst] } { return (& $list $_.Elements $true) }
+        { $_ -is [System.Management.Automation.Language.ArrayExpressionAst] } { return (& $list $_.SubExpression.Statements $true) }
+        { $_ -is [System.Management.Automation.Language.SubExpressionAst] } { return (& $list $_.SubExpression.Statements $false) }
+        { $_ -is [System.Management.Automation.Language.BinaryExpressionAst] -and $_.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus } {
+            # a + b + c steht im Syntaxbaum als ((a + b) + c): erst die Glieder sammeln, dann jedes einmal auswerten
+            $terms = [System.Collections.Generic.Stack[object]]::new()
+            $node = $_
+            while ($node -is [System.Management.Automation.Language.BinaryExpressionAst] -and $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus) { $terms.Push($node.Right); $node = $node.Left }
+            $first = @(Get-ConstantValue -State $State -Ast $node -Depth $next)
+            if ($first.Count -eq 0) { return }
+            if ($first[0].IsList) {
+                $rest = @(& $list $terms.ToArray() $true)
+                foreach ($value in $first) { New-ConstantValue -Items ([string[]]@($value.Items; if ($rest.Count) { $rest[0].Items })) -IsList $true }
+                return
+            }
+            $parts.Add([string[]]@(foreach ($value in $first) { $value.Items }))
+            foreach ($term in $terms) { $parts.Add((& $textOf $term '$()')) }
+            foreach ($value in (Join-ConstantText -State $State -Parts $parts)) { New-ConstantValue -Items $value }
             return
         }
         { $_ -is [System.Management.Automation.Language.HashtableAst] } {
             # Parameter fuer Splatting: -Path 'x' -Recurse:$true
             $words = foreach ($pair in $_.KeyValuePairs) {
-                $name = if ($pair.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $pair.Item1.Value } else { '' }
+                $name = $pair.Item1.Extent.Text.Trim('"', "'")
                 if ($name -notmatch '^\w+$') { continue }
                 $items = [string[]]@(foreach ($value in (Get-ConstantValue -State $State -Ast $pair.Item2 -Depth $next)) { $value.Items })
                 if ($items.Count -eq 1 -and $items[0] -in '$true', '$false') { "-${name}:$($items[0])" }
@@ -508,11 +511,10 @@ function Get-ConstantValue {
         { $_ -is [System.Management.Automation.Language.CommandAst] } {
             $name = "$($_.GetCommandName())"
             $elements = @($_.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })
-            if ($name -in 'Write-Output', 'echo') { return (& $list $elements) }
+            if ($name -in 'Write-Output', 'echo') { return (& $list $elements $false) }
             if ($name -ne 'Join-Path' -or $elements.Count -eq 0) { return }
-            $parts = [System.Collections.Generic.List[string[]]]::new()
             foreach ($element in $elements) { $parts.Add((& $textOf $element '$()')) }
-            foreach ($value in (Join-ConstantText -Parts $parts -Separator '/')) { New-ConstantValue -Items $value }
+            foreach ($value in (Join-ConstantText -State $State -Parts $parts -Separator '/')) { New-ConstantValue -Items $value }
             return
         }
     }
@@ -555,13 +557,12 @@ function Get-VariableConstant {
         $middle = [int][math]::Ceiling(($last + $high) / 2)
         if ($definitions[$middle].Start -le $start) { $last = $middle } else { $high = $middle - 1 }
     }
+    # Gilt eine Zuweisung an der Stelle auf jeden Fall?
+    $isSure = { param($Definition) $Definition.IsDirect -and $Definition.End -le $start -and $Definition.ScopeStart -le $start -and $start -lt $Definition.ScopeEnd }
     # Die letzte davon, an der kein Weg vorbeifuehrt. Ohne eine in der Naehe zaehlen alle Zuweisungen der Variable.
     $from = -1
     $first = [math]::Max(0, $last - $script:ConstantLimit.Definitions)
-    for ($i = $last; $i -ge $first; $i--) {
-        $definition = $definitions[$i]
-        if ($definition.End -le $start -and $definition.IsPlain -and $definition.ScopeStart -le $start -and $start -lt $definition.ScopeEnd) { $from = $i; break }
-    }
+    for ($i = $last; $i -ge $first; $i--) { if (-not $definitions[$i].IsAppend -and (& $isSure $definitions[$i])) { $from = $i; break } }
     $isAll = $from -lt 0 -and $first -gt 0
     if ($isAll -and $State.All.ContainsKey($name)) { return $State.All[$name] }
     $killStart = if ($from -ge 0) { $definitions[$from].ScopeStart } else { -1 }
@@ -575,7 +576,7 @@ function Get-VariableConstant {
         elseif ($node -is [System.Management.Automation.Language.LoopStatementAst] -or $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) { $loopEnd = [math]::Max($loopEnd, $node.Extent.EndOffset) }
     }
     $values = [System.Collections.Generic.List[object]]::new()
-    for ($i = $from; $i -lt $definitions.Count; $i++) {
+    for ($i = $from; $i -lt $definitions.Count -and -not $State.IsCapped; $i++) {
         $definition = $definitions[$i]
         if ($definition.Start -gt $start -and $definition.Start -ge $loopEnd) { break }
         if ($null -eq $definition.Values) {
@@ -584,17 +585,25 @@ function Get-VariableConstant {
             $found = @(Get-ConstantValue -State $State -Ast $definition.Source -Depth $Depth)
             $definition.Values = @(if ($definition.IsLoop) { foreach ($value in $found) { foreach ($item in $value.Items) { New-ConstantValue -Items $item } } } else { $found })
         }
-        if (-not $definition.IsAppend -or $values.Count -eq 0) { foreach ($value in $definition.Values) { $values.Add((New-ConstantValue -Items $value.Items -Table $value.Table)) }; continue }
-        # $a += 'x' haengt an eine Liste einen Eintrag an, an einen Text weiteren Text. Beides ist moeglich.
-        $added = [string[]]@(foreach ($value in $definition.Values) { $value.Items })
-        foreach ($value in $values.ToArray()) {
-            if ($values.Count -ge $script:ConstantLimit.Values) { break }
-            if ($value.Items.Count -eq 1) { $values.Add((New-ConstantValue -Items ($value.Items[0] + $(if ($added.Count -gt 0) { $added -join ' ' } else { '$()' })))) }
-            if ($added.Count -gt 0) { $value.Items = [string[]]@($value.Items; $added) }
+        $State.Work += $definition.Values.Count
+        if (-not $definition.IsAppend) {
+            foreach ($value in $definition.Values) { $values.Add([pscustomobject]@{ Items = [System.Collections.Generic.List[string]]::new([string[]]$value.Items); IsList = $value.IsList; Table = $value.Table }) }
+            continue
         }
+        # $a += 'x': an eine Liste kommt ein Eintrag dazu, an einen Text weiterer Text. Bedingt bleibt auch der alte Text moeglich.
+        $added = [string[]]@(foreach ($value in $definition.Values) { $value.Items })
+        $old = $values.ToArray()
+        foreach ($value in $old) { if ($value.IsList) { $value.Items.AddRange($added); $State.Work += $added.Count } }
+        $texts = [string[]]@(foreach ($value in $old) { if (-not $value.IsList -and -not $value.Table) { $value.Items } })
+        if ($texts.Count -eq 0) { continue }
+        if (& $isSure $definition) { $values.Clear(); foreach ($value in $old) { if ($value.IsList) { $values.Add($value) } } }
+        $parts = [System.Collections.Generic.List[string[]]]::new()
+        $parts.Add($texts)
+        $parts.Add($(if ($added.Count -gt 0) { , $added } else { , [string[]]@('$()') }))
+        foreach ($text in (Join-ConstantText -State $State -Parts $parts)) { $values.Add([pscustomobject]@{ Items = [System.Collections.Generic.List[string]]::new([string[]]@($text)); IsList = $false; Table = '' }) }
     }
     $seen = [System.Collections.Generic.HashSet[string]]::new()
-    $result = @(foreach ($value in $values) { if ($seen.Count -lt $script:ConstantLimit.Values -and $seen.Add("$($value.Items -join "`n")`t$($value.Table)")) { $value } })
+    $result = @(foreach ($value in $values) { if ($seen.Add("$($value.Items -join "`n")`t$($value.Table)")) { New-ConstantValue -Items $value.Items.ToArray() -IsList $value.IsList -Table $value.Table } })
     if ($isAll) { $State.All[$name] = $result }
     $result
 }
@@ -611,116 +620,153 @@ function ConvertTo-ConstantText {
     @(foreach ($item in $Items) { "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($item) + "'" }) -join $Separator
 }
 
-function Expand-PowerShellConstant {
+function Read-ConstantSource {
     <#
     .SYNOPSIS
-        Liefert einen PowerShell-Befehl noch einmal mit eingesetzten festen Werten, nichts ohne solche Werte.
-    .DESCRIPTION
-        Bei mehreren moeglichen Werten kommt zuerst ein Text mit allen als Liste, danach je Wert ein eigener Text (hoechstens
-        acht): git $s --hard braucht den Wert einzeln. Text mit Leerraum wird nur eingesetzt, wenn er ein geschuetzter Ordner ist.
-        Anderen hat die Pruefung des urspruenglichen Befehls schon bewertet, hier waere er nur ein Fehlalarm. Ausnahme: Text, den
-        iex oder eine Shell ausfuehrt. Sehr lange Befehle (MaximumParseLength) bleiben wegen der Laufzeit, wie sie sind.
+        Sammelt die Zuweisungen (State.Definitions) und alle Stellen, die eine Variable lesen (State.Reads).
     #>
     [CmdletBinding()]
-    [OutputType([string])]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command)
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][System.Management.Automation.Language.Ast]$Ast)
 
-    if ($Command.Length -gt $script:MaximumParseLength) { return }
-    # Sehr viele Klammern: Schutz vor Stapelueberlauf im Parser
-    if (($Command -replace '[^({\[]', '').Length -gt 2000) { throw [System.FormatException]::new('Zu viele Klammern') }
-    $tokens = $null; $parseErrors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)
-    $state = @{ All = @{}; Definitions = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase) }
     $written = [System.Collections.Generic.HashSet[object]]::new()
-    $reads = [System.Collections.Generic.List[object]]::new()
     $define = {
-        param($Target, $Source, $Node, $Scope, [bool]$IsPlain, [bool]$IsAppend, [bool]$IsLoop)
+        param($Target, $Source, $Node, $Scope, [bool]$IsDirect, [bool]$IsAppend, [bool]$IsLoop)
         while ($Target -is [System.Management.Automation.Language.AttributedExpressionAst]) { $Target = $Target.Child }
         if ($Target -isnot [System.Management.Automation.Language.VariableExpressionAst]) { return }
         $null = $written.Add($Target)
         $name = Get-ConstantName -Variable $Target
-        if (-not $state.Definitions.ContainsKey($name)) { $state.Definitions[$name] = [System.Collections.Generic.List[object]]::new() }
-        $state.Definitions[$name].Add([pscustomobject]@{
+        if (-not $State.Definitions.ContainsKey($name)) { $State.Definitions[$name] = [System.Collections.Generic.List[object]]::new() }
+        $State.Definitions[$name].Add([pscustomobject]@{
                 Start = $Node.Extent.StartOffset; End = if ($IsLoop) { $Scope.Extent.StartOffset } else { $Node.Extent.EndOffset }; Source = $Source; Values = $null
-                ScopeStart = $Scope.Extent.StartOffset; ScopeEnd = $Scope.Extent.EndOffset; IsPlain = $IsPlain; IsAppend = $IsAppend; IsLoop = $IsLoop
+                ScopeStart = $Scope.Extent.StartOffset; ScopeEnd = $Scope.Extent.EndOffset; IsDirect = $IsDirect; IsAppend = $IsAppend; IsLoop = $IsLoop
             })
     }
-    foreach ($node in $ast.FindAll({ $true }, $true)) {
+    $isPlus = { param($Node) $Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and $Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus }
+    $reads = foreach ($node in $Ast.FindAll({ $true }, $true)) {
         if ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) {
-            $isBlock = $node.Parent -is [System.Management.Automation.Language.StatementBlockAst] -or $node.Parent -is [System.Management.Automation.Language.NamedBlockAst]
-            $isPlain = $isBlock -and $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Equals
             $isAppend = $node.Operator -eq [System.Management.Automation.Language.TokenKind]::PlusEquals
-            if ($node.Left -isnot [System.Management.Automation.Language.ArrayLiteralAst]) { & $define $node.Left $node.Right $node $node.Parent $isPlain $isAppend $false; continue }
-            # $a, $b = 'x', 'y'
-            $sources = if ($node.Right -is [System.Management.Automation.Language.CommandExpressionAst]) { $node.Right.Expression -as [System.Management.Automation.Language.ArrayLiteralAst] }
-            for ($i = 0; $i -lt $node.Left.Elements.Count; $i++) {
-                $source = if ($sources -and $sources.Elements.Count -eq $node.Left.Elements.Count) { $sources.Elements[$i] } else { $node.Right }
-                & $define $node.Left.Elements[$i] $source $node $node.Parent $isPlain $false $false
-            }
+            $isDirect = ($isAppend -or $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Equals) -and
+                ($node.Parent -is [System.Management.Automation.Language.StatementBlockAst] -or $node.Parent -is [System.Management.Automation.Language.NamedBlockAst])
+            # $a, $b = ...: die Werte gelten als unbekannt
+            if ($node.Left -is [System.Management.Automation.Language.ArrayLiteralAst]) { foreach ($target in $node.Left.Elements) { & $define $target $null $node $node.Parent $isDirect $false $false } }
+            else { & $define $node.Left $node.Right $node $node.Parent $isDirect $isAppend $false }
         } elseif ($node -is [System.Management.Automation.Language.ForEachStatementAst]) {
             & $define $node.Variable $node.Condition $node $node.Body $true $false $true
         } elseif ($node -is [System.Management.Automation.Language.VariableExpressionAst] -or $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -or
-            $node -is [System.Management.Automation.Language.UsingExpressionAst] -or
-            ($node -is [System.Management.Automation.Language.BinaryExpressionAst] -and $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus)) { $reads.Add($node) }
+            $node -is [System.Management.Automation.Language.UsingExpressionAst] -or $node -is [System.Management.Automation.Language.IndexExpressionAst]) { $node }
+        # Von a + b + c nur die ganze Summe
+        elseif ((& $isPlus $node) -and -not ((& $isPlus $node.Parent) -and $node.Parent.Left -eq $node)) { $node }
     }
+    $State.Reads = @($reads | Where-Object { -not $written.Contains($_) -and $_.Parent -isnot [System.Management.Automation.Language.ParameterAst] } |
+            Sort-Object { $_.Extent.StartOffset }, { - $_.Extent.EndOffset })
+}
 
-    $sites = [System.Collections.Generic.List[object]]::new()
+function Expand-PowerShellConstant {
+    <#
+    .SYNOPSIS
+        Liefert die geprueften Befehle eines PowerShell-Textes noch einmal mit eingesetzten festen Werten, nichts ohne solche Werte.
+    .DESCRIPTION
+        Bei mehreren moeglichen Werten kommt der Befehl einmal mit allen als Liste und je Wert einzeln (hoechstens acht):
+        git $s --hard braucht den Wert einzeln. Text mit Leerraum wird nur eingesetzt, wenn er ein geschuetzter Ordner ist. Anderen hat
+        die Pruefung des urspruenglichen Befehls schon bewertet, hier waere er nur ein Fehlalarm. Ausnahme: Text, den iex oder
+        eine Shell ausfuehrt.
+        An der Grenze der Aufloesung setzt die Funktion State.IsCapped und hoert auf.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [Parameter(Mandatory)][hashtable]$State)
+
+    # Sehr tief verschachtelt: Schutz vor Stapelueberlauf im Parser
+    $nesting = 0
+    foreach ($bracket in ($Command -replace '[^(){}\[\]]', '').ToCharArray()) {
+        if ($bracket -in '(', '{', '[') { $nesting++; if ($nesting -gt 150) { throw [System.FormatException]::new('Zu tief verschachtelt') } } elseif ($nesting -gt 0) { $nesting-- }
+    }
+    $tokens = $null; $parseErrors = $null
+    Read-ConstantSource -State $State -Ast ([System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors))
+
+    # Je Befehl (aeusserste Pipeline im selben Block) die Stellen mit festen Werten
+    $targets = [System.Collections.Generic.Dictionary[object, object]]::new()
     $end = 0
-    $length = 0
-    foreach ($read in ($reads | Sort-Object { $_.Extent.StartOffset }, { - $_.Extent.EndOffset })) {
-        if ($read.Extent.StartOffset -lt $end -or $written.Contains($read) -or $read.Parent -is [System.Management.Automation.Language.ParameterAst]) { continue }
+    foreach ($read in $State.Reads) {
+        if ($read.Extent.StartOffset -lt $end) { continue }
         $isSplat = $read -is [System.Management.Automation.Language.VariableExpressionAst] -and $read.Splatted
         if ($read -is [System.Management.Automation.Language.VariableExpressionAst] -and -not $isSplat -and $read.VariablePath.UserPath -match $script:KnownVariablePattern) { continue }
-        $texts = [System.Collections.Generic.List[string]]::new()
-        $isCode = $false
-        for ($node = $read.Parent; $node; $node = $node.Parent) {
-            if ($node -is [System.Management.Automation.Language.CommandAst]) { $isCode = Test-ExecutesTextName -Name "$($node.GetCommandName())"; break }
-            if ($node -is [System.Management.Automation.Language.StatementBlockAst]) { break }
+        $pipeline = $null; $call = $null
+        for ($node = $read.Parent; $node -and $node -isnot [System.Management.Automation.Language.NamedBlockAst]; $node = $node.Parent) {
+            if ($node -is [System.Management.Automation.Language.StatementBlockAst] -and $node.Parent -isnot [System.Management.Automation.Language.SubExpressionAst] -and
+                $node.Parent -isnot [System.Management.Automation.Language.ArrayExpressionAst]) { break }
+            if ($node -is [System.Management.Automation.Language.PipelineAst]) { $pipeline = $node }
+            elseif (-not $call -and $node -is [System.Management.Automation.Language.CommandAst]) { $call = $node }
         }
-        foreach ($value in (Get-ConstantValue -State $state -Ast $read)) {
-            if ($value.Table) { if ($isSplat) { $texts.Add($value.Table) }; continue }
+        if (-not $pipeline) { continue }
+        if (-not $targets.ContainsKey($pipeline)) {
+            $targets[$pipeline] = $null
+            if ($pipeline.Extent.Text -match $script:ConstantTargetPattern) { $targets[$pipeline] = [System.Collections.Generic.List[object]]::new() }
+        }
+        if ($null -eq $targets[$pipeline]) { continue }
+
+        $isCode = $call -and (Test-ExecutesTextName -Name "$($call.GetCommandName())")
+        $separator = if ($isSplat) { ' ' } else { ',' }
+        $texts = [System.Collections.Generic.HashSet[string]]::new()
+        foreach ($value in (Get-ConstantValue -State $State -Ast $read)) {
+            if ($value.Table) { if ($isSplat) { $null = $texts.Add($value.Table) }; continue }
+            $State.Work += $value.Items.Count
             $items = [string[]]@(foreach ($item in $value.Items) {
                     if ($item.Length -le $script:ConstantLimit.ItemLength -and ($isCode -or $item -notmatch '\s' -or (Test-RootPathText -Path $item))) { $item }
                 })
-            if ($items.Count -gt 0) { $texts.Add((ConvertTo-ConstantText -Items $items -Separator $(if ($isSplat) { ' ' } else { ',' }))) }
+            if ($items.Count -gt 0) { $null = $texts.Add((ConvertTo-ConstantText -Items $items -Separator $separator)) }
         }
+        if ($State.IsCapped) { break }
+        # $d[1] ohne bekannten Eintrag: nicht die ganze Liste einsetzen
+        if ($read -is [System.Management.Automation.Language.IndexExpressionAst]) { $end = $read.Extent.EndOffset }
         if ($texts.Count -eq 0) { continue }
-        $all = [string[]]@($texts | Select-Object -Unique)
-        $site = [pscustomobject]@{ Start = $read.Extent.StartOffset; End = $read.Extent.EndOffset; Texts = $all; All = $all -join $(if ($isSplat) { ' ' } else { ',' }) }
-        $length += $site.All.Length
-        if ($length -gt $script:ConstantLimit.TextLength) { break }
-        $sites.Add($site)
-        $end = $site.End
+        $end = $read.Extent.EndOffset
+        $targets[$pipeline].Add([pscustomobject]@{ Start = $read.Extent.StartOffset; End = $end; Texts = [string[]]@($texts); All = @($texts) -join $separator })
     }
-    if ($sites.Count -eq 0) { return }
 
-    $count = [math]::Min($script:ConstantLimit.Variants, ($sites | ForEach-Object { $_.Texts.Count } | Measure-Object -Maximum).Maximum)
-    # Sehr lange Befehle nur einmal pruefen: dort reicht die Liste aller Werte
-    if ($count -gt 1 -and $Command.Length + $length -gt $script:MaximumParseLength) { $count = 0 }
-    for ($variant = if ($count -eq 1) { 0 } else { -1 }; $variant -lt $count; $variant++) {
-        $result = [System.Text.StringBuilder]::new()
-        $position = 0
-        foreach ($site in $sites) {
-            $null = $result.Append($Command.Substring($position, $site.Start - $position)).Append($(if ($variant -lt 0) { $site.All } else { $site.Texts[$variant % $site.Texts.Count] }))
-            $position = $site.End
+    $commands = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($pipeline in $targets.Keys) {
+        $sites = $targets[$pipeline]
+        if (-not $sites -or $sites.Count -eq 0) { continue }
+        $count = [math]::Min($script:ConstantLimit.Variants, ($sites | ForEach-Object { $_.Texts.Count } | Measure-Object -Maximum).Maximum)
+        for ($variant = if ($count -eq 1) { 0 } else { -1 }; $variant -lt $count; $variant++) {
+            $result = [System.Text.StringBuilder]::new()
+            $position = $pipeline.Extent.StartOffset
+            foreach ($site in $sites) {
+                $null = $result.Append($Command.Substring($position, $site.Start - $position)).Append($(if ($variant -lt 0) { $site.All } else { $site.Texts[$variant % $site.Texts.Count] }))
+                $position = $site.End
+            }
+            $null = $commands.Add($result.Append($Command.Substring($position, $pipeline.Extent.EndOffset - $position)).ToString())
         }
-        $result.Append($Command.Substring($position)).ToString()
     }
+    # In Stuecken: ueber MaximumParseLength liefe nur noch die grobe Pruefung
+    $chunk = [System.Text.StringBuilder]::new()
+    foreach ($text in $commands) {
+        if ($chunk.Length -gt 0 -and $chunk.Length + $text.Length -gt $script:ConstantLimit.TextLength) { $chunk.ToString(); $null = $chunk.Clear() }
+        $null = $chunk.Append($text).Append("`n")
+    }
+    if ($chunk.Length -gt 0) { $chunk.ToString() }
 }
 
 function Find-ConstantCommand {
     <#
     .SYNOPSIS
         Prueft einen PowerShell-Befehl mit eingesetzten festen Werten. Liefert den Musternamen oder ''.
+    .PARAMETER State
+        Zaehler Work, gemeinsam fuer alle Texte eines Befehls.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [hashtable]$State = @{ Work = 0 })
 
-    foreach ($text in (Expand-PowerShellConstant -Command $Command)) {
+    $State.IsCapped = $false
+    $State.All = @{}
+    $State.Definitions = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($text in (Expand-PowerShellConstant -Command $Command -State $State)) {
         $name = Get-DestructivePattern -Command $text -PowerShell -Expanded
         if ($name) { return $name }
     }
+    if ($State.IsCapped) { return $script:ConstantLimitName }
     ''
 }
 
@@ -732,10 +778,12 @@ function Find-DestructiveCommand {
         Sucht ein destruktives Kommando in einem Shell-Befehl und liefert den Musternamen oder ''.
     .PARAMETER RootDelete
         Test-PowerShellRootDelete hat den Befehl schon erkannt. Nur nachweislich geschriebener Text hebt das auf.
+    .PARAMETER Expanded
+        Feste Werte sind schon eingesetzt (Find-ConstantCommand): nicht noch einmal, auch nicht in Text fuer pwsh -c.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell, [switch]$RootDelete)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell, [switch]$RootDelete, [switch]$Expanded)
 
     $text = $Command.Replace("`r`n", "`n")
     $result = if ($text.Length -le $script:MaximumParseLength) { Get-ExecutedCommand -Command $text -PowerShell:$PowerShell }
@@ -758,9 +806,10 @@ function Find-DestructiveCommand {
             foreach ($script in $scripts) { if (Test-PowerShellRootDelete -Command $script) { return $script:RootDeleteName } }
         }
         # Text in pwsh -c, iex oder einem Heredoc: auch dort stehen Ziele in Variablen (#315)
+        $constants = @{ Work = 0 }
         foreach ($script in $result.Scripts) {
             if (Test-PowerShellRootDelete -Command $script) { return $script:RootDeleteName }
-            if (Test-ConstantHint -Command $script) { $name = Find-ConstantCommand -Command $script; if ($name) { return $name } }
+            if (-not $Expanded -and (Test-ConstantHint -Command $script)) { $name = Find-ConstantCommand -Command $script -State $constants; if ($name) { return $name } }
         }
         if ($result.Complete) { return '' }
     }

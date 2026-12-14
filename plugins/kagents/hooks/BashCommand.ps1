@@ -55,8 +55,6 @@ $script:ExecutorCommands = '.', 'source', 'su', 'watch', 'parallel', 'at', 'batc
 $script:InterpreterPattern = '^(?:python[\d.]*|py|node|perl|ruby|php)$'
 # python -c "print('...')" gibt nur festen Text aus. Bewusst eng: jeder andere Code koennte etwas ausfuehren (#315)
 $script:PrintOnlyPattern = '^\s*print\(\s*(?:''[^''\\$`\n]*''|"[^"\\$`\n]*")\s*\)\s*;?\s*$'
-# Frage an claude: beginnt mit einem Fragewort und endet mit einem Fragezeichen. "Kannst du ... ausfuehren?" ist eine Aufforderung (#315)
-$script:QuestionPattern = '^\s*(?:was|wie|wieso|weshalb|warum|wozu|wann|welche[mnrs]?|what|how|why|when|which)\s[^\r\n]*\?\s*$'
 $script:ScriptExecutePattern = '\bsystem\b|popen|spawn|subprocess|child_process|exec|\beval\b|\bpty\b'
 
 # Vorangestellte Befehle, Schluesselwoerter und Befehle, die Text in eine Variable legen
@@ -786,11 +784,7 @@ function Get-CommandKind {
 function Get-PlainTextIndex {
     <#
     .SYNOPSIS
-        Liefert die Stelle eines Arguments, das ein Programm nur als Text liest, sonst -1 (#315).
-    .DESCRIPTION
-        dotnet test --filter "..." ist ein Suchausdruck, claude -p "Was ...?" ohne weitere Optionen eine Frage. Eine Aufforderung
-        an claude und jede weitere Option (--dangerously-skip-permissions) zaehlen nicht dazu: der Assistent koennte den
-        Befehl aus dem Text ausfuehren.
+        Liefert die Stelle des Suchausdrucks in dotnet test --filter "...", sonst -1 (#315). Er ist nur Text.
     .PARAMETER Words
         Name und Argumente mit Value und Dynamic.
     #>
@@ -799,8 +793,7 @@ function Get-PlainTextIndex {
     param([AllowEmptyCollection()][object[]]$Words)
 
     $index = -1
-    if ($Words.Count -eq 3 -and $Words[0].Value -ceq 'claude' -and $Words[1].Value -cin '-p', '--print' -and $Words[2].Value -match $script:QuestionPattern) { $index = 2 }
-    elseif ($Words.Count -gt 3 -and $Words[0].Value -ceq 'dotnet' -and $Words[1].Value -ceq 'test') {
+    if ($Words.Count -gt 3 -and $Words[0].Value -ceq 'dotnet' -and $Words[1].Value -ceq 'test') {
         for ($i = 2; $i + 1 -lt $Words.Count -and $Words[$i].Value -cne '--'; $i++) { if ($Words[$i].Value -ceq '--filter') { $index = $i + 1; break } }
     }
     if ($index -ge 0 -and ($Words[$index].Dynamic -or $Words[$index].Value -match '[$`]')) { return -1 }
@@ -1218,7 +1211,7 @@ function Get-PowerShellScan {
         }
         $unknown = @(foreach ($call in $order) { if ($calls[$call] -eq 'unknown') { $call } })
         # Nur, wenn der Aufruf fuer sich steht: keine Pipe, Umleitung, Zuweisung oder Klammer
-        if ($unknown.Count -eq 1 -and "$($unknown[0].GetCommandName())" -cin 'dotnet', 'claude' -and $unknown[0].Redirections.Count -eq 0 -and
+        if ($unknown.Count -eq 1 -and "$($unknown[0].GetCommandName())" -ceq 'dotnet' -and $unknown[0].Redirections.Count -eq 0 -and
             $unknown[0].Parent.PipelineElements.Count -eq 1 -and $unknown[0].Parent.Parent -is [System.Management.Automation.Language.NamedBlockAst]) {
             $elements = $unknown[0].CommandElements
             $index = Get-PlainTextIndex -Words @(foreach ($el in $elements) {
@@ -1254,7 +1247,7 @@ function Get-BashScan {
     $fill = [char]'_'
     foreach ($comment in $parsed.Comments) { Hide-TextRange $chars $comment[0] $comment[1] $null ' ' }
     foreach ($segment in $parsed.Segments) {
-        if ($segment.Info.Kind -eq 'unknown' -and $segment.Info.Name -cin 'dotnet', 'claude') {
+        if ($segment.Info.Kind -eq 'unknown' -and $segment.Info.Name -ceq 'dotnet') {
             $words = @(foreach ($word in $segment.Words) { if (-not $word.Redirect) { $word } })
             $index = Get-PlainTextIndex -Words $words
             # Nur neben Datenbefehlen und nur, wenn die Ausgabe nicht in eine Datei, Gruppe oder Ersetzung geht
