@@ -167,6 +167,20 @@ Describe 'releaseflow-guardrail: Branch aus dem Push-Befehl (#315)' {
         @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "refs/heads/*:refs/heads/*"' }
         @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "feature/*"' }
         @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin :' }
+        # Muster mit Quelle und Ziel: es zaehlt der feste Anfang, auch ohne passenden lokalen Branch
+        @{ From = 'feature/x'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/z'; Block = 'feature/'; Cmd = 'git push origin "+refs/heads/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
+        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/feature/*"' }
+        @{ From = 'fix/z'; Block = 'feature/'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "refs/heads/*:refs/heads/release/*"' }
+        @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "refs/heads/*:refs/heads/release/*"' }
+        @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/fix/*"' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin "refs/heads/$A/*:refs/heads/$B/*"' }
+        # Die letzte der beiden Optionen gilt, geprueft mit git 2.56 gegen ein lokales Repo
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin --delete --no-delete feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin -d --no-del feature/x' }
+        @{ From = 'fix/y'; Block = ''; Cmd = 'git push origin --no-delete --delete feature/x' }
         @{ From = 'fix/z'; Block = ''; Cmd = 'git push --all' }
         @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "feature/*"' }
         @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push --all' }
@@ -207,6 +221,8 @@ Describe 'releaseflow-guardrail: Branch aus dem Push-Befehl (#315)' {
         @{ From = 'master'; Block = ''; Cmd = 'git push origin --delete feature/x' }
         @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin :feature/alt' }
         @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin fix/y feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
+        @{ From = 'fix/y'; Block = 'fix/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/release/*"' }
         @{ From = 'feature/x'; Block = 'fix/y'; Cmd = 'git push origin fix/y' }
         @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin main' }
         @{ From = 'master'; Block = ''; Cmd = 'git push' }

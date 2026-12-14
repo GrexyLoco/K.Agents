@@ -346,14 +346,14 @@ function Hide-WrittenText {
 # Regeln. Ein Wert ist hier ein Objekt mit Items (Zeichenketten), IsList und Table (Parameter beim Splatting einer Hashtable).
 
 # Grenzen gegen lange Laufzeit: Ein Hook ueber dem Zeitlimit laesst den Aufruf ungeprueft durch. Work zaehlt jeden ausgewerteten
-# Ausdruck und jeden erzeugten Wert. Bleibt ein Wert deshalb offen, gilt sein Befehl als gefaehrlich.
-$script:ConstantLimit = @{ Work = 50000; Values = 2000; Depth = 100; Definitions = 50; Variants = 8; ItemLength = 1000; TextLength = 10000 }
+# Ausdruck, jeden erzeugten Wert und je zwei Zeichen des Textes, den die Regeln danach lesen. Bleibt ein Wert deshalb offen, gilt sein Befehl als gefaehrlich.
+$script:ConstantLimit = @{ Work = 50000; Values = 2500; Depth = 100; Definitions = 50; Variants = 8; ItemLength = 1000; TextLength = 10000 }
 $script:ConstantLimitName = 'feste Werte nicht aufloesbar, Grenze erreicht'
 # Variablen mit bekannter Bedeutung bleiben als Text stehen, Get-RootDeleteTarget kennt sie
 $script:KnownVariablePattern = '^(?:HOME|PWD|env:.+|true|false|null|PSScriptRoot)$'
 # Nur Variablen in diesen Befehlen zaehlen: gepruefte Befehle, Befehle aus einer Variable und Text, der ausgefuehrt wird
-$script:ConstantTargetPattern = '\b(?:remove-item|rm|ri|del|rd|rmdir|erase|chmod|find|format-volume|iex|invoke-expression|pwsh|powershell|cmd|bash|sh)\b|' +
-    'directory\]::\s*["'']?delete|\bgit\b(?!(?:\.exe)?\s+(?:-C\s+\S+\s+)?commit\b)|^\s*[&.]\s*[$(]'
+$script:ConstantTargetPattern = '\b(?:remove-item|rm|ri|del|rd|rmdir|erase|chmod|find|format-volume|iex|invoke-expression|icm|invoke-command|pwsh|powershell|cmd|bash|sh|zsh|ssh|wsl)\b|' +
+    'scriptblock\]::create|directory\]::\s*["'']?delete|\bgit\b(?!(?:\.exe)?\s+(?:-C\s+\S+\s+)?commit\b)|(?:^|\|)\s*[&.]\s*"?[$(]'
 
 function New-ConstantValue {
     <#
@@ -686,6 +686,7 @@ function Expand-PowerShellConstant {
 
     # Je Befehl (aeusserste Pipeline im selben Block) die Stellen mit festen Werten
     $targets = [System.Collections.Generic.Dictionary[object, object]]::new()
+    $commands = [System.Collections.Generic.HashSet[string]]::new()
     $end = 0
     foreach ($read in $State.Reads) {
         if ($read.Extent.StartOffset -lt $end) { continue }
@@ -705,7 +706,10 @@ function Expand-PowerShellConstant {
         }
         if ($null -eq $targets[$pipeline]) { continue }
 
-        $isCode = $call -and (Test-ExecutesTextName -Name "$($call.GetCommandName())")
+        # Text, der ausgefuehrt wird: iex $b, ssh host $b, $b | iex, [scriptblock]::Create($b)
+        $isScript = $pipeline.Extent.Text -match 'scriptblock\]::create'
+        $isCode = $isScript -or ($call -and (Test-ExecutesTextName -Name "$($call.GetCommandName())")) -or
+            (-not $call -and @($pipeline.PipelineElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandAst] -and (Test-ExecutesTextName -Name "$($_.GetCommandName())") }).Count -gt 0)
         $separator = if ($isSplat) { ' ' } else { ',' }
         $texts = [System.Collections.Generic.HashSet[string]]::new()
         foreach ($value in (Get-ConstantValue -State $State -Ast $read)) {
@@ -715,6 +719,8 @@ function Expand-PowerShellConstant {
                     if ($item.Length -le $script:ConstantLimit.ItemLength -and ($isCode -or $item -notmatch '\s' -or (Test-RootPathText -Path $item))) { $item }
                 })
             if ($items.Count -gt 0) { $null = $texts.Add((ConvertTo-ConstantText -Items $items -Separator $separator)) }
+            # Die Regeln lesen den Text in Create('...') nicht als Befehl: er kommt zusaetzlich fuer sich
+            if ($isScript) { foreach ($item in $items) { if ($commands.Add($item)) { $State.Work += $item.Length / 2 } } }
         }
         if ($State.IsCapped) { break }
         # $d[1] ohne bekannten Eintrag: nicht die ganze Liste einsetzen
@@ -724,7 +730,6 @@ function Expand-PowerShellConstant {
         $targets[$pipeline].Add([pscustomobject]@{ Start = $read.Extent.StartOffset; End = $end; Texts = [string[]]@($texts); All = @($texts) -join $separator })
     }
 
-    $commands = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($pipeline in $targets.Keys) {
         $sites = $targets[$pipeline]
         if (-not $sites -or $sites.Count -eq 0) { continue }
@@ -736,8 +741,11 @@ function Expand-PowerShellConstant {
                 $null = $result.Append($Command.Substring($position, $site.Start - $position)).Append($(if ($variant -lt 0) { $site.All } else { $site.Texts[$variant % $site.Texts.Count] }))
                 $position = $site.End
             }
-            $null = $commands.Add($result.Append($Command.Substring($position, $pipeline.Extent.EndOffset - $position)).ToString())
+            $text = $result.Append($Command.Substring($position, $pipeline.Extent.EndOffset - $position)).ToString()
+            if ($commands.Add($text)) { $State.Work += $text.Length / 2 }
+            if ($State.Work -gt $script:ConstantLimit.Work) { $State.IsCapped = $true; break }
         }
+        if ($State.IsCapped) { break }
     }
     # In Stuecken: ueber MaximumParseLength liefe nur noch die grobe Pruefung
     $chunk = [System.Text.StringBuilder]::new()

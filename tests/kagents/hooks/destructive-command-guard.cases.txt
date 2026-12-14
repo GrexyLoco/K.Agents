@@ -411,6 +411,20 @@ $p = 'C:\Windows'; Get-ChildItem $p | Remove-Item -Recurse -Force
 $p = 'C:\Windows'; [IO.Directory]::Delete($p, $true)
 $p = 'C:\Windows'; iex "Remove-Item $p -Recurse -Force"
 $c = 'Remove-Item'; & $c C:\Windows -Recurse -Force
+## Befehl oder ausgefuehrter Text steht selbst in einer Variable
+$g='git'; & "$g" push --force
+$c='Remove-Item'; & "$c" C:\Windows -Recurse -Force
+$c='Remove-Item'; 'C:\Windows' | & $c -Recurse -Force
+$c='Remove-Item'; 'C:\Windows' | & "$c" -Recurse -Force
+$p='C:\Windows'; $b="Remove-Item $p -Recurse -Force"; $b | iex
+$p='C:\Windows'; $b="Remove-Item $p -Recurse -Force"; iex $b
+$p='C:\Windows'; $b="Remove-Item $p -Recurse -Force"; & ([scriptblock]::Create($b))
+$p='C:\Windows'; $b="Remove-Item $p -Recurse -Force"; [scriptblock]::Create($b).Invoke()
+$p='C:\Windows'; $b="Remove-Item $p -Recurse -Force"; Invoke-Command -ScriptBlock ([scriptblock]::Create($b))
+$p='C:\Windows'; $b="Remove-Item $p -Recurse -Force"; icm ([scriptblock]::Create($b))
+$p='/'; $b="rm -rf $p"; ssh host $b
+$p='/'; $b="rm -rf $p"; wsl $b
+$p='/'; $b="rm -rf $p"; zsh -c $b
 $p = 'C:\Windows'<NL>function Clear-It { Remove-Item $p -Recurse -Force }<NL>Clear-It
 pwsh -c '$p="C:\Windows"; Remove-Item $p -Recurse -Force'
 $f = '-f'; git push $f origin main
@@ -560,6 +574,11 @@ chmod -R u=rwx,g=rx,o=rx /srv/x
 chmod a=rwx,o-w x
 [ps-allow]
 $p='./bin'; Remove-Item $p -Recurse -Force
+$p='C:\Temp\x'; $b="Remove-Item $p -Recurse -Force"; $b | iex
+$p='/tmp/x'; $b="rm -rf $p"; ssh host $b
+$c='Remove-Item'; & "$c" ./bin -Recurse -Force
+foreach ($c in 'Debug','Release') { foreach ($t in 'net8.0','net9.0','net10.0') { foreach ($r in 'win-x64','linux-x64','osx-x64') { foreach ($p in 'App','Core','Web') { Remove-Item "./$p/bin/$c/$t/$r" -Recurse -Force } } } }
+foreach ($a in 1..50) { foreach ($b in 1..50) { Remove-Item "./out/$a/$b" -Recurse -Force } }
 ## Wert nicht bekannt
 Remove-Item $p -Recurse -Force
 $p = Get-Content x; Remove-Item $p -Recurse -Force

@@ -281,7 +281,8 @@ ist kein Push.
 > GitHub-Ruleset schützen.
 
 `gh pr merge` wird im selben Repo geprüft, das auch `gh` nähme: `--repo` vor `GH_REPO` (aus der Umgebung oder im Befehl
-gesetzt) vor dem Repo im Arbeitsordner.
+gesetzt) vor dem Repo im Arbeitsordner. Kann der Guardrail den Wert nicht lesen (Variable, Zuweisung in einem `if`), blockiert
+der Merge; mit festem `--repo owner/name` passiert das nicht.
 
 Text blockiert nicht: Suchmuster (`rg "gh pr create"`), Commit-Nachrichten, `--body` und `--title`, Heredocs, Kommentare.
 Zwei Ausnahmen, in denen wie früher der ganze Text zählt: Der Befehl ist nicht sicher lesbar (offene Anführungszeichen,

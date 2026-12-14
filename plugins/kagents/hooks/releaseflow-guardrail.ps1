@@ -201,7 +201,7 @@ function Get-PushedBranch {
         ein Name mit * fuer alle lokalen Branches, auf die er passt.
     .DESCRIPTION
         Es zaehlt das Ziel jeder Angabe: x, +x, quelle:ziel, refs/heads/x. --all, --mirror und ':' meinen alle lokalen Branches.
-        Loeschen (--delete x, :x) schiebt nichts und liefert nichts. Nimmt das Ziel nicht an Check 0 teil (HEAD:master), zaehlt die Quelle: sonst kaeme ein
+        Loeschen (--delete x, :x) schiebt nichts und liefert nichts. Bei quelle:ziel mit * zaehlt der feste Anfang. Nimmt das Ziel nicht an Check 0 teil (HEAD:master), zaehlt die Quelle: sonst kaeme ein
         feature/* im Freeze auf diesem Weg in den Zug. Was eine Variable offen laesst, zaehlt wie ohne Angabe.
     #>
     [CmdletBinding()]
@@ -209,7 +209,8 @@ function Get-PushedBranch {
     param([AllowEmptyCollection()][object[]]$Arguments)
 
     $push = Read-GitPushArgument -Words $Arguments
-    if (@($push.Options) -ccontains 'delete') { return }
+    # Wie bei git gilt die letzte der beiden Optionen
+    if ((@($push.Options) -cmatch '^(?:no-)?delete$' | Select-Object -Last 1) -ceq 'delete') { return }
     if (@($push.Options) -cmatch '^(?:all|branches|mirror)$') { 'HEAD'; '*'; return }
     # Das erste Wort ist das Ziel-Repo. Eine Variable dort kann auch Branches enthalten.
     if ($push.Arguments.Count -lt 2 -or $push.Arguments[0].Dynamic) { 'HEAD' }
@@ -224,8 +225,14 @@ function Get-PushedBranch {
         $source = if ($cut -ge 0) { $value.Substring(0, $cut) } else { $value }
         $target = if ($cut -ge 0) { $value.Substring($cut + 1) } else { $value }
         $names = @(foreach ($name in $target, $source) { $name -replace '^(?:refs/)?heads/', '' -replace '^(?:@|head)$', 'HEAD' })
-        if ($names[0] -match $script:TrainBranchPattern -or $names[0] -eq 'HEAD' -or $names[0].Contains('*')) { $names[0] }
+        if ($cut -ge 0 -and $value.Contains('*')) {
+            $names = @($names[0], ($names[1] -replace '^refs/remotes/[^/]+/', ''))
+            # feature/* steht hier als 'feature/', ein Name mit * meint nur die lokalen Branches
+            $fixed = @($names -match $script:TrainBranchPattern)
+            if ($fixed.Count -gt 0) { $fixed[0] -replace '\*.*$', '' } elseif ($word.Dynamic) { 'HEAD' } else { $names }
+        } elseif ($names[0] -match $script:TrainBranchPattern -or $names[0] -eq 'HEAD') { $names[0] }
         elseif ($word.Dynamic) { 'HEAD' }
+        elseif ($names[0].Contains('*')) { $names[0] }
         elseif ($cut -lt 0) { continue }
         # HEAD~1, @{u} und Commit-Nummern stammen meist vom ausgecheckten Branch
         elseif ($names[1] -match '^(?:HEAD|@)(?![\w/-])|^[0-9a-f]{7,64}$') { 'HEAD' }

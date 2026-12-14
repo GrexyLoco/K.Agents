@@ -293,6 +293,23 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
         Get-DestructivePattern -Command $loops -PowerShell | Should -Match 'Grenze'
         Get-DestructivePattern -Command "$loops; git reset --hard" -PowerShell | Should -Be 'git reset --hard'
     }
+    It 'laesst uebliche Schleifen ueber feste Werte frei: <Name> (#315)' -TestCases @(
+        @{ Name = '12 x 31'; First = 12; Second = 31 }
+        @{ Name = '50 x 50'; First = 50; Second = 50 }
+    ) {
+        $list = { param($Prefix, $Count) (1..$Count | ForEach-Object { "'$Prefix$_'" }) -join ',' }
+        $command = "foreach (`$a in $(& $list 'a' $First)) { foreach (`$b in $(& $list 'b' $Second)) { Remove-Item `"./logs/`$a/`$b`" -Recurse -Force } }"
+        Get-DestructivePattern -Command $command -PowerShell | Should -BeNullOrEmpty
+    }
+    It 'laesst 200 eigene Schleifen frei (#315)' {
+        $command = -join (1..200 | ForEach-Object { "foreach (`$d in 'bin','obj') { Remove-Item `"./p$_/`$d`" -Recurse -Force }; " })
+        Get-DestructivePattern -Command $command -PowerShell | Should -BeNullOrEmpty
+    }
+    It 'zaehlt auch den erzeugten Text zum Aufwand (#315)' {
+        $values = (1..8 | ForEach-Object { "'./verzeichnis/unterordner/$_'" }) -join ','
+        $pairs = -join (1..300 | ForEach-Object { "git clean -n -fdx `"`$d/a$_`"; Remove-Item `"`$d/b$_`" -Recurse -Force; " })
+        Get-DestructivePattern -Command "foreach (`$d in $values) { $pairs }" -PowerShell | Should -Match 'Grenze'
+    }
     It 'prueft tief verschachtelten Text mit Variablen nur begrenzt oft (#315)' {
         $text = '$p = "./x"; Remove-Item $p -Recurse -Force'
         foreach ($i in 1..4) { $text = "`$p = './x'; Remove-Item `$p -Recurse -Force; iex '$($text.Replace("'", "''"))'" }
