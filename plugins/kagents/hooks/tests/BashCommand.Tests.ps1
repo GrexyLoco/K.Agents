@@ -115,7 +115,8 @@ Describe 'Laufzeit' {
     ) {
         $measure = {
             param([int]$Factor)
-            $cmd = $Head + ($Unit * ($Count * $Factor)) + $Tail
+            # Der Kommentar macht jeden Text neu: derselbe Text kaeme aus dem Zwischenspeicher (#306)
+            $cmd = $Head + ($Unit * ($Count * $Factor)) + $Tail + "`n# $(New-Guid)"
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             Find-DestructiveShellCommand -Command $cmd | Should -BeNullOrEmpty
             $sw.Elapsed.TotalMilliseconds

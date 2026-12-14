@@ -106,6 +106,14 @@ pwsh -c 'ri -r -fo ~/source/repos'
 pwsh -c 'Get-ChildItem ~/Documents | Remove-Item -Recurse -Force'
 git commit -m "$(git push origin main --force)"
 [ps-block]
+## Text in einer Datei, die git danach ausfuehrt (#306)
+Set-Content .githooks/pre-commit 'git push --force'; git add .; git commit -m "x"
+Set-Content git-hooks/pre-commit 'git push --force'; git add .; git commit -m "x"
+cd .husky; Set-Content pre-commit 'git reset --hard'; git commit -m x
+Set-Location .git/hooks; Set-Content post-checkout 'git reset --hard'; git checkout x
+Push-Location .githooks; 'git reset --hard' | Set-Content pre-push; git push
+Set-Location hooks; 'git reset --hard' | Set-Content neu; git commit -m x
+'git reset --hard' > tools/hooks/neu.sh; git commit -m x
 Format-Volume -DriveLetter D
 Format-Volume -DriveLetter D -Confirm:$false
 Get-Volume | Format-Volume
@@ -279,6 +287,9 @@ ssh host 'find ~/source/repos -type d \( -name bin -o -name obj \) -prune -exec 
 git push origin main | tee -a x.log
 # git push origin main --force<NL>ls
 [ps-allow]
+## Namen, die nur so aehnlich aussehen wie ein Hook (#306)
+'DROP TABLE x' | Set-Content docs/webhooks.md; git add .; git commit -m "docs: update"
+'DROP TABLE x' | Set-Content .github/notiz.md; git add .gitignore; git commit -m x
 'Hinweis: DROP TABLE ist verboten' | Set-Content notiz.md
 '… DROP TABLE …' | Set-Content notiz.md
 '… DROP TABLE …' | Set-Content -Path notiz.md -Encoding utf8

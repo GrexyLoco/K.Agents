@@ -234,7 +234,11 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 
 #### Guards (PreToolUse)
 
-| Guard | Matcher | Prüft | Break-Glass |
+`hooks.json` hat dafür genau einen Eintrag ohne Matcher: `pre_tool_use.ps1`. Er führt alle Prüfungen in **einem** PowerShell-Prozess aus, entscheidet nach dem Werkzeug, welche Guards prüfen, und gibt höchstens eine Antwort (bei mehreren Blockaden mit allen Begründungen). Jeder Guard bleibt eine eigene Datei und lässt sich weiterhin allein starten. Ein Befehl im Werkzeug `Monitor` wird wie `Bash` geprüft.
+
+Kann ein Guard nicht prüfen (Datei fehlt oder ist defekt, Fehler, nicht lesbare Eingabe), blockiert der Aufruf mit Angabe des Grunds; die übrigen Guards prüfen trotzdem.
+
+| Guard | Werkzeuge | Prüft | Break-Glass |
 |-------|---------|-------|-------------|
 | `secret-scanner.ps1` | — (alle Tools) | Secrets/Tokens im Tool-Input (API-Keys, GitHub-Token der Präfixe `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` auch im langen App-Token-Format, Passwörter, Zertifikate; in den Shell-Werkzeugen zusätzlich Hexfolgen ab 40 Zeichen. Genau 40 oder 64 Zeichen sind erlaubt, wenn sie erkennbar eine Commit-Nummer oder Prüfsumme sind: in `git`- und `gh`-Befehlen, hinter `sha=`, `ref=`, `sha256:` u. ä., in Pfaden wie `owner/repo@…` und `/commit/…`, bei `sha256sum` und `Get-FileHash`. `token=…`, `--token …`, `Authorization: Bearer …` und `https://user:…@host` blockieren immer) | `KAGENTS_SECRET_BYPASS=1` |
 | `destructive-command-guard.ps1` | `Bash\|PowerShell` | Destruktive Shell-Kommandos (`rm -rf` auf Wurzel, Laufwerk, Heimat-, persönliche und Systemordner, `git push --force` auch als `-f` oder `+branch`, `git reset --hard` auch mit `git -C`, `git clean -f` und `find -delete` auf geschützte Ordner, `chmod 777`, `Format-Volume`, `DROP TABLE` etc.; Text von Datenbefehlen wie `grep`, `echo`, `git commit` oder `gh` zählt nicht, außer der Befehl enthält etwas, das Text ausführt (`bash`, `eval`, `ssh`, Skriptdatei …), oder gibt ihn an ein anderes Programm weiter; im PowerShell-Werkzeug zusätzlich `Remove-Item -Recurse -Force` auf dieselben Ordner; Text, der dort nur in eine Datei geschrieben wird, zählt nicht) | `KAGENTS_DESTRUCTIVE_BYPASS=1` |
@@ -249,7 +253,7 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 | `session_start.ps1` | `SessionStart` | Löscht Protokolle, die älter als `log_retention_days` sind (ohne `CLAUDE_PLUGIN_DATA` passiert nichts) |
 | `post_tool_call.ps1` | `PostToolUse` (`Bash\|PowerShell\|Write\|Edit\|NotebookEdit`) | Loggt Erfolg- (`post_tool_use`) und Fehler-Events (`post_tool_use_failure`); VS-Code-kompatibel |
 
-**Break-Glass:** Bypass-Variable in der Shell setzen und den Agenten neu starten. Der Bypass wird ins Log geschrieben.
+**Break-Glass:** Bypass-Variable in der Shell setzen und den Agenten neu starten. Jede Variable schaltet nur ihren eigenen Guard ab. Der Bypass wird ins Log geschrieben.
 
 **Log-Format:** JSONL (ein JSON-Objekt pro Zeile), eine Datei pro Tag.
 **Log-Pfad:** `${CLAUDE_PLUGIN_DATA}/logs/` (überlebt Plugin-Updates; ohne `CLAUDE_PLUGIN_DATA` wird nichts protokolliert). Das Protokoll jedes Werkzeugaufrufs ist per Plugin-Einstellung `tool_logging` zuschaltbar (Standard: aus); Blockaden und Umgehungen werden immer ohne Befehlstext notiert. Aufbewahrung: `log_retention_days` (Standard 14 Tage), Aufräumen beim Sitzungsstart.
@@ -257,6 +261,8 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 **Hinweis:** Hooks, die über `Install-Hooks.ps1` registriert werden, bekommen kein `CLAUDE_PLUGIN_DATA` und protokollieren daher nichts (auch keine Blockaden). Das Protokoll gibt es nur bei Installation als Plugin.
 
 Die Hooks sind in `plugins/kagents/hooks/hooks.json` (Claude Code Format) definiert. Die Datei verwendet `${CLAUDE_PLUGIN_ROOT}` Token-Syntax und OS-spezifische Command-Overrides.
+
+**Warum nach jedem Aufruf PowerShell startet, auch ohne Protokoll:** Eine Bedingung auf `tool_logging` gibt es in `hooks.json` nicht (`matcher` und `if` sehen nur Werkzeug und Eingabe). Eine Abfrage im Befehl selbst wäre nicht überall gültig: Claude Code führt `command` je nach Rechner in `sh`, Git Bash oder PowerShell aus, Copilot nimmt die Schlüssel `windows`, `linux` und `osx`. `post_tool_call.ps1` endet deshalb ohne Protokoll sofort, ohne weitere Dateien zu laden oder die Eingabe zu lesen. Quellen: [Claude Code Hooks](https://code.claude.com/docs/en/hooks), [Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference).
 
 **VS Code:** Hooks werden automatisch beim Plugin-Start aktiviert — keine manuelle Konfiguration nötig.
 **Claude Code:** Mit installiertem Plugin kommen die Hooks automatisch über `hooks.json`; `Install-Hooks.ps1` ist nur für die Nutzung **ohne** das Plugin gedacht (sonst laufen die Hooks doppelt).

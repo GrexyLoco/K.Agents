@@ -26,6 +26,14 @@ Set-StrictMode -Version Latest
     - Schutz gegen Versehen, keine Sandbox gegen absichtliche Verschleierung.
 #>
 
+# Zuletzt zerlegter Befehl (Get-ParsedBashCommand) und seine Pruefung (Get-BashScan)
+$script:ParsedBash = $null
+$script:ScannedBash = $null
+# Lueckenlose Folge einfacher Teile: Umleitung (1) mit Wort (2), Wort (2) oder Trenner (3). Ein einfaches Wort steht ohne
+# Anfuehrungszeichen, ganz in "..." oder ganz in '...', hat hoechstens $NAME darin und dahinter Leerraum oder einen Trenner.
+$script:SimpleTokenPattern = [regex]('\G[ \t]*(?:(?:\d*(>>|>&|>|<&|<)[ \t]*)?((?>(?:[A-Za-z0-9_./:=,@%+~^*?\[\]!-]|\$[A-Za-z_])+|"(?:[^"\\$`\n]|\$[A-Za-z_])*"|' +
+    '''[^''\n]*''))(?=[ \t\n;|&)]|\z)|(&&|\|\||;|\n|\|(?![|&])|&(?![&>])))')
+
 # --- Listen ------------------------------------------------------------------
 
 # Befehle, die ihren Text nachweislich nicht ausfuehren
@@ -50,7 +58,22 @@ $script:ScriptExecutePattern = '\bsystem\b|popen|spawn|subprocess|child_process|
 # Vorangestellte Befehle, Schluesselwoerter und Befehle, die Text in eine Variable legen
 $script:WrapperCommands = 'sudo', 'nohup', 'time', 'command', 'builtin', 'exec', 'env', 'nice', 'setsid', 'timeout'
 $script:KeywordPattern = '^(?:!|\{|\}|if|then|else|elif|fi|do|done|while|until|esac)$'
+# Ein Name, der weder Schluesselwort noch vorangestellter Befehl ist (auch nicht in ExecutedCommand.ps1): das erste Wort ist
+# der Befehl. Spart je Segment die Suche danach.
+$script:PlainCommandPattern = '^(?!(?:if|then|else|elif|fi|do|done|while|until|esac|sudo|doas|nohup|time|command|builtin|exec|env|nice|ionice|setsid|timeout|' +
+    'stdbuf|xargs|winpty)$)[a-z][a-z0-9_-]*$'
+# DataCommands zum Nachschlagen, Schreibweise zaehlt ($false)
+$script:DataCommandTable = [System.Collections.Specialized.HybridDictionary]::new(100, $false)
+foreach ($dataCommand in $script:DataCommands) { $script:DataCommandTable[$dataCommand] = $true }
 $script:AssigningCommands = 'for', 'read', 'export', 'local', 'declare', 'set', 'printf'
+# Fuer Set-PlainSegmentInfo: Datenbefehle, deren Argumente nichts aendern. Nicht tee (schreibt Dateien) und sort (startet mit
+# --compress-program ein Programm). Bei git gehen alle Argumente, die eine Regel treffen koennte, den genauen Weg.
+$script:PlainDataTable = [System.Collections.Specialized.HybridDictionary]::new(100, $false)
+foreach ($dataCommand in $script:DataCommands) {
+    if ($dataCommand -cmatch '^(?:[a-z0-9]+|\[|\[\[)$' -and $dataCommand -cnotin $script:AssigningCommands -and $dataCommand -cnotin 'tee', 'sort', 'rg', 'case') { $script:PlainDataTable[$dataCommand] = $true }
+}
+$script:GitSpecialPattern = '^-[cuxO]|^-\w*x|^--(?:exe|open-files|extcmd|upload-pack|receive-pack|config|to-cmd|cc-cmd|header-cmd|sendmail-cmd|smtp-server|browser|httpd)|^ext::|' +
+    '^(?:foreach|config|filter-branch|filter-repo|bisect|difftool|mergetool|daemon|clone|rebase)$'
 
 # Ziele einer Umleitung, aus denen kein Programm Befehle liest
 $script:HarmlessFilePattern = '^(?:-|\d+|/dev/(?:null|stdout|stderr|tty)|.*\.(?:md|txt|log|csv))$'
@@ -192,6 +215,7 @@ function Read-BashWord {
     .OUTPUTS
         PSCustomObject mit Value, Start, End, Quoted, Subs (Bereiche mit ausgefuehrten Befehlen), Redirect,
         Dynamic (enthaelt Variable, Ersetzung o. ae.: der Wert steht nicht fest) und HereString (Text hinter <<<).
+        Block und Computed gibt es nur in PowerShell, hier immer $false: so braucht Get-ExecutedCommand keine Kopie.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -239,7 +263,7 @@ function Read-BashWord {
     }
     $dynamic = $Context.Dynamic
     $Context.Dynamic = $outerDynamic
-    [pscustomobject]@{ Value = $value.ToString(); Start = $start; End = $Context.Pos; Quoted = $quoted; Subs = $subs; Redirect = $Redirect; Dynamic = $dynamic; HereString = $false }
+    [pscustomobject]@{ Value = $value.ToString(); Start = $start; End = $Context.Pos; Quoted = $quoted; Subs = $subs; Redirect = $Redirect; Dynamic = $dynamic; HereString = $false; Block = $false; Computed = $false }
 }
 
 function Read-BashHeredoc {
@@ -283,11 +307,28 @@ function Read-BashHeredoc {
                 if ($Context.Pos -gt $bodyEnd) { throw [System.FormatException]::new('Ersetzung endet nicht im Heredoc') }
             }
         }
+        if ($doc.Segment.Heredocs.Count -eq 0) { $doc.Segment.Heredocs = [System.Collections.Generic.List[pscustomobject]]::new() }
         $doc.Segment.Heredocs.Add([pscustomobject]@{ Start = $bodyStart; End = $bodyEnd; Subs = $subs; Dynamic = $Context.Dynamic })
         $Context.Dynamic = $outerDynamic
         $Context.Pos = $after
     }
     $Pending.Clear()
+}
+
+function Add-BashWord {
+    <#
+    .SYNOPSIS
+        Haengt ein Wort an ein Segment. Ab 100 Woertern wird das Feld zur Liste, damit der Aufwand linear bleibt.
+    #>
+    param($Segment, $Word)
+
+    if ($Segment.Words.Count -lt 100) { $Segment.Words += $Word; return }
+    if ($Segment.Words -is [array]) {
+        $list = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in $Segment.Words) { $list.Add($item) }
+        $Segment.Words = $list
+    }
+    $Segment.Words.Add($Word)
 }
 
 function Read-BashList {
@@ -303,19 +344,67 @@ function Read-BashList {
     $pending = [System.Collections.Generic.List[pscustomobject]]::new()
     # Der Befehl, in dessen $(...) diese Liste steht
     $owner = $Context.Owner
-    $newSegment = { [pscustomobject]@{ Words = [System.Collections.Generic.List[pscustomobject]]::new(); Heredocs = [System.Collections.Generic.List[pscustomobject]]::new(); PipeTo = $null; Owner = $owner; Info = $null; Safe = $false; Exempt = $false } }
+    $newSegment = { [pscustomobject]@{ Words = @(); Heredocs = $Context.NoDocs; PipeTo = $null; PipeFrom = $null; Owner = $owner; Info = $null; IsPlain = $false; PlainIndex = 0; Safe = $false; Exempt = $false } }
     $segment = & $newSegment
     $afterPipe = $false
     while ($true) {
         while ($Context.Pos -lt $text.Length -and $text[$Context.Pos] -in ' ', "`t") { $Context.Pos++ }
         $start = $Context.Pos
         $end = $start -ge $text.Length
+
+        # Schneller Weg (#306): einfache Woerter, Trenner und Umleitungen aus einem einzigen Regex-Aufruf. Methodenaufrufe sind
+        # in PowerShell teuer, der genaue Weg darunter braucht viele je Wort. Was das Muster nicht kennt, liest er wie bisher.
+        if (-not $end -and $start -ge $Context.SlowUntil) {
+            $length = $text.Length - $start
+            if ($length -gt 4000) { $length = 4000 }
+            $isLast = $start + $length -eq $text.Length
+            $position = 0
+            foreach ($token in $Context.Simple.Matches($text.Substring($start, $length))) {
+                $next = $token.Index + $token.Length
+                # Am Rand des Ausschnitts koennte das Wort oder der Trenner weitergehen
+                if ($next -ge $length -and -not $isLast) { break }
+                $separator = $token.Groups[3]
+                if ($separator.Success) {
+                    $separator = $separator.Value
+                    if ($separator -eq "`n" -and $pending.Count -gt 0) { break }
+                    $position = $next
+                    $source = $null
+                    if ($segment.Words.Count -gt 0) {
+                        $source = $segment
+                        $Context.Segments[$Context.SegmentCount++] = $segment
+                        $segment = [pscustomobject]@{ Words = @(); Heredocs = $Context.NoDocs; PipeTo = $null; PipeFrom = $null; Owner = $owner; Info = $null; IsPlain = $false; PlainIndex = 0; Safe = $false; Exempt = $false }
+                    }
+                    if ($separator -eq '|') {
+                        if ($source) { $source.PipeTo = $segment; $segment.PipeFrom = $source } else { $Context.GroupPipe = $true }
+                        $afterPipe = $true
+                    }
+                    continue
+                }
+                $capture = $token.Groups[2]
+                $value = $capture.Value
+                if ($Closer -and $value -ceq 'case') { throw [System.FormatException]::new('case in einer Ersetzung') }
+                $first = $value[0]
+                $quoted = $first -eq '"' -or $first -eq "'"
+                $redirect = $token.Groups[1].Value
+                $word = [pscustomobject]@{
+                    Value = if ($quoted) { $value -replace '^.|.$' } else { $value }; Start = $start + $capture.Index; End = $start + $next; Quoted = $quoted
+                    Subs = $Context.NoSubs; Redirect = $redirect; Dynamic = $first -ne "'" -and $value -match '\$'; HereString = $false; Block = $false; Computed = $false
+                }
+                # Anhaengen an ein kleines Feld ist billiger als List.Add, bei vielen Woertern waere es quadratisch
+                if ($segment.Words.Count -lt 100) { $segment.Words += $word } else { Add-BashWord -Segment $segment -Word $word }
+                $position = $next
+                if (-not $redirect) { $afterPipe = $false }
+            }
+            if ($position -gt 0) { $Context.Pos = $start + $position; continue }
+            # Dieselbe Stelle nicht noch einmal versuchen
+            $Context.SlowUntil = $start + 1
+        }
         $c = if ($end) { [char]0 } else { $text[$start] }
         $closes = -not $end -and $Closer -and "$c" -eq $Closer
 
         # Ende eines Segments
         if ($end -or $closes -or $c -in "`n", ';', ')') {
-            if ($segment.Words.Count -gt 0) { $Context.Segments.Add($segment); $segment = & $newSegment }
+            if ($segment.Words.Count -gt 0) { $Context.Segments[$Context.SegmentCount++] = $segment; $segment = & $newSegment }
             if ($end -or $closes) {
                 if ($end -and $Closer) { throw [System.FormatException]::new('Offene Ersetzung oder Untershell') }
                 if ($pending.Count -gt 0) { throw [System.FormatException]::new('Heredoc ohne Text') }
@@ -345,7 +434,7 @@ function Read-BashList {
                 $Context.Owner = $segment
                 Read-BashList $Context ')' ($Depth + 1)
                 $Context.Owner = $owner
-                $segment.Words.Add([pscustomobject]@{ Value = '$()'; Start = $start; End = $start; Quoted = $false; Subs = [System.Collections.Generic.List[int[]]]::new(); Redirect = ''; Dynamic = $true; HereString = $false })
+                Add-BashWord -Segment $segment -Word ([pscustomobject]@{ Value = '$()'; Start = $start; End = $start; Quoted = $false; Subs = [System.Collections.Generic.List[int[]]]::new(); Redirect = ''; Dynamic = $true; HereString = $false; Block = $false; Computed = $false })
             } elseif ($operator -in '<<', '<<-') {
                 $delimiter = $Context.Delimiter.Match((Get-TextWindow $text $Context.Pos 200))
                 if (-not $delimiter.Success) { throw [System.FormatException]::new('Heredoc ohne Kennung') }
@@ -354,7 +443,7 @@ function Read-BashList {
                 $name = $raw -replace '[''"\\]', ''
                 $pending.Add([pscustomobject]@{ Delimiter = $name; Literal = $name -cne $raw; StripTabs = $operator -eq '<<-'; Segment = $segment })
                 # Ein Segment nur aus einem Heredoc soll trotzdem zaehlen
-                $segment.Words.Add([pscustomobject]@{ Value = $name; Start = $start; End = $start; Quoted = $false; Subs = [System.Collections.Generic.List[int[]]]::new(); Redirect = $operator; Dynamic = $false; HereString = $false })
+                Add-BashWord -Segment $segment -Word ([pscustomobject]@{ Value = $name; Start = $start; End = $start; Quoted = $false; Subs = [System.Collections.Generic.List[int[]]]::new(); Redirect = $operator; Dynamic = $false; HereString = $false; Block = $false; Computed = $false })
                 continue
             } else {
                 while ($Context.Pos -lt $text.Length -and $text[$Context.Pos] -in ' ', "`t") { $Context.Pos++ }
@@ -364,22 +453,22 @@ function Read-BashList {
                 $Context.Owner = $owner
                 $word.HereString = $operator -eq '<<<'
                 if ($word.End -eq $word.Start) { throw [System.FormatException]::new('Umleitung ohne Ziel') }
-                $segment.Words.Add($word)
+                Add-BashWord -Segment $segment -Word $word
             }
         } elseif ($c -in '&', '|') {
             $double = $start + 1 -lt $text.Length -and $text[$start + 1] -eq $c
             $source = $null
-            if ($segment.Words.Count -gt 0) { $source = $segment; $Context.Segments.Add($segment); $segment = & $newSegment }
+            if ($segment.Words.Count -gt 0) { $source = $segment; $Context.Segments[$Context.SegmentCount++] = $segment; $segment = & $newSegment }
             if ($c -eq '|' -and -not $double) {
                 # Ohne Quelle davor endet hier eine Untershell: (...) | x
-                if ($source) { $source.PipeTo = $segment } else { $Context.GroupPipe = $true }
+                if ($source) { $source.PipeTo = $segment; $segment.PipeFrom = $source } else { $Context.GroupPipe = $true }
                 $afterPipe = $true
                 if ($start + 1 -lt $text.Length -and $text[$start + 1] -eq '&') { $Context.Pos++ }
             }
             $Context.Pos += if ($double) { 2 } else { 1 }
             continue
         } elseif ($c -eq '(') {
-            if ($segment.Words.Count -gt 0) { $Context.Segments.Add($segment); $segment = & $newSegment }
+            if ($segment.Words.Count -gt 0) { $Context.Segments[$Context.SegmentCount++] = $segment; $segment = & $newSegment }
             $Context.Pos++
             if ($afterPipe) { $Context.GroupPipe = $true }
             Read-BashList $Context ')' ($Depth + 1)
@@ -390,7 +479,7 @@ function Read-BashList {
             if ($word.End -eq $word.Start) { throw [System.FormatException]::new('Unerwartetes Zeichen') }
             # case ... in a) ...: die Klammer wuerde die Ersetzung zu frueh beenden
             if ($Closer -and $word.Value -ceq 'case') { throw [System.FormatException]::new('case in einer Ersetzung') }
-            $segment.Words.Add($word)
+            Add-BashWord -Segment $segment -Word $word
             $afterPipe = $false
         }
         if ($pending.Count -gt 0 -and $text.IndexOf([char]10, $start, $Context.Pos - $start) -ge 0) {
@@ -404,7 +493,7 @@ function Split-BashCommand {
     .SYNOPSIS
         Zerlegt einen Bash-Befehl in Segmente. Wirft eine Ausnahme, wenn der Text nicht sicher zerlegbar ist.
     .OUTPUTS
-        PSCustomObject mit Segments (Words, Heredocs, PipeTo = Empfaenger der Ausgabe, Owner = umgebender Befehl),
+        PSCustomObject mit Segments (Words, Heredocs, PipeTo = Empfaenger und PipeFrom = Quelle der Pipe, Owner = umgebender Befehl),
         Comments (Bereiche als Start/Ende) und GroupPipe (Pipe an oder aus einer Untershell).
     #>
     [CmdletBinding()]
@@ -418,15 +507,98 @@ function Split-BashCommand {
         Dynamic    = $false
         Owner      = $null
         GroupPipe  = $false
-        Segments   = [System.Collections.Generic.List[pscustomobject]]::new()
+        Segments   = @{}
+        SegmentCount = 0
         Comments   = [System.Collections.Generic.List[int[]]]::new()
         WordStops  = [char[]]" `t`n;&|<>()'`"\`$``"
         Redirect   = [regex]'\G(?:\d+|\{\w+\})?(?<op>&>>?|<<<|<<-?|<&|<>|>>|>&|>\||[<>]\(|[<>])'
         Delimiter  = [regex]'\G[ \t]*(?<word>(?:[^\s;&|<>()''"\\`$]|\\.|''[^''\n]*''|"[^"\n]*")+)'
+        Simple     = $script:SimpleTokenPattern
+        SlowUntil  = 0
+        # Gemeinsame leere Listen: die meisten Woerter und Befehle haben keine Ersetzungen und Heredocs
+        NoSubs     = [System.Collections.Generic.List[int[]]]::new()
+        NoDocs     = [System.Collections.Generic.List[pscustomobject]]::new()
         Arithmetic = [regex]'\G\$\(\([^()''"`;\n]*\)\)'
     }
     Read-BashList $context '' 0
-    [pscustomobject]@{ Segments = $context.Segments; Comments = $context.Comments; GroupPipe = $context.GroupPipe }
+    $segments = @(for ($i = 0; $i -lt $context.SegmentCount; $i++) { $context.Segments[$i] })
+    [pscustomobject]@{ Segments = $segments; Comments = $context.Comments; GroupPipe = $context.GroupPipe }
+}
+
+function Set-PlainSegmentInfo {
+    <#
+    .SYNOPSIS
+        Setzt Info und IsPlain fuer einfache Datenbefehle (cat, cp, echo, git add ...) ohne Aufruf je Segment (#306).
+    .DESCRIPTION
+        Nur eine Abkuerzung: Get-BashSegmentInfo und Get-ExecutedKind kaemen zum selben Ergebnis. Einfach ist ein Segment,
+        dessen erstes Wort hinter if, then, do usw. der Befehl ist (PlainIndex, -1 = nur fi oder done), ohne Heredoc und
+        Here-String, und dessen Argumente nichts an der Einordnung als Datenbefehl aendern. Alles andere bleibt unberuehrt
+        und geht den genauen Weg.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Aendert nur Objekte im Speicher')]
+    param([AllowEmptyCollection()][object[]]$Segments)
+
+    $known = @{}
+    foreach ($segment in $Segments) {
+        $words = $segment.Words
+        if ($words.Count -eq 0 -or $segment.Heredocs.Count -gt 0) { continue }
+        $first = $words[0]
+        if ($first.Redirect -or $first.HereString -or $first.Quoted) { continue }
+        $index = 0
+        $name = $first.Value
+        if ($name -cin 'fi', 'done') {
+            if ($words.Count -gt 1) { continue }
+            $index = -1
+            $name = ''
+        } else {
+            while ($name -cin 'if', 'then', 'else', 'elif', 'do', 'while', 'until' -and $index + 1 -lt $words.Count) {
+                $index++
+                $name = if ($words[$index].Redirect -or $words[$index].HereString -or $words[$index].Quoted) { '' } else { $words[$index].Value }
+            }
+            if ($name -cne 'git' -and -not $script:PlainDataTable[$name]) { continue }
+        }
+        $isGit = $name -ceq 'git'
+        $isPlain = $true
+        $writes = $false
+        foreach ($word in $words) {
+            if ($word.HereString) { $isPlain = $false; break }
+            if ($word.Redirect) {
+                if ($word.Redirect -like '*>*' -and $word.Value -notmatch $script:HarmlessFilePattern) { $writes = $true }
+            } elseif (($word.Quoted -and $word.Value -match '=') -or ($isGit -and $word.Value -match $script:GitSpecialPattern)) { $isPlain = $false; break }
+        }
+        if (-not $isPlain) { continue }
+        $opens = $first.Value -cin 'if', 'while', 'until'
+        $key = "$name $writes $opens"
+        if (-not $known[$key]) {
+            $known[$key] = [pscustomobject]@{ Kind = 'data'; Name = $name; WritesFile = $writes; Assigns = $index -lt 0; Exports = $false; Closes = $index -lt 0; Opens = $opens }
+        }
+        $segment.Info = $known[$key]
+        $segment.IsPlain = $true
+        $segment.PlainIndex = $index
+    }
+}
+
+function Get-ParsedBashCommand {
+    <#
+    .SYNOPSIS
+        Wie Split-BashCommand, merkt sich aber den zuletzt zerlegten Text samt Fehler. Mehrere Pruefungen desselben
+        Befehls zerlegen ihn so nur einmal (#306). Fuer den ganzen Befehl, nicht fuer Text darin.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command)
+
+    if ($null -eq $script:ParsedBash -or $script:ParsedBash.Text -cne $Command) {
+        $entry = @{ Text = $Command; Result = $null; Failure = '' }
+        try {
+            $entry.Result = Split-BashCommand -Command $Command
+            Set-PlainSegmentInfo -Segments $entry.Result.Segments
+        } catch { $entry.Failure = "$($_.Exception.Message)" }
+        $script:ParsedBash = $entry
+    }
+    if ($null -eq $script:ParsedBash.Result) { throw [System.FormatException]::new($script:ParsedBash.Failure) }
+    $script:ParsedBash.Result
 }
 
 # --- Loeschziele --------------------------------------------------------------
@@ -564,7 +736,7 @@ function Get-CommandKind {
     [OutputType([string])]
     param([AllowEmptyString()][string]$Name, [AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments)
 
-    if (-not $Name -or $Name.Contains('$')) { return 'executor' }
+    if (-not $Name -or $Name -match '\$') { return 'executor' }
     $leaf = $Name -replace '^/(?:usr/)?(?:local/)?bin/', ''
     if ($leaf -match '[\\/]') {
         # Ein Pfad zu einer .exe ist ein Programm, jeder andere eine Skriptdatei
@@ -610,17 +782,14 @@ function Get-BashSegmentInfo {
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
-    param([Parameter(Mandatory)][pscustomobject]$Segment, [Parameter(Mandatory)][string]$Text)
+    param([Parameter(Mandatory)]$Segment, [Parameter(Mandatory)][string]$Text)
 
-    $words = [System.Collections.Generic.List[object]]::new()
-    $files = [System.Collections.Generic.List[string]]::new()
-    foreach ($word in $Segment.Words) {
-        if (-not $word.Redirect) { $words.Add($word) } elseif ($word.Redirect.Contains('>')) { $files.Add($word.Value) }
-    }
-    $index = Get-BashCommandIndex -Words $words.ToArray()
+    $words = @(foreach ($word in $Segment.Words) { if (-not $word.Redirect) { $word } })
+    $files = @(foreach ($word in $Segment.Words) { if ($word.Redirect -like '*>*') { $word.Value } })
+    $index = if ($words.Count -gt 0 -and $words[0].Value -cmatch $script:PlainCommandPattern) { 0 } else { Get-BashCommandIndex -Words $words }
     $name = if ($index -ge 0) { $words[$index].Value } else { '' }
     $arguments = [string[]]@(if ($index -ge 0) { for ($i = $index + 1; $i -lt $words.Count; $i++) { $words[$i].Value } })
-    $kind = if ($index -lt 0) { 'data' } else { Get-CommandKind -Name $name -Arguments $arguments }
+    $kind = if ($index -lt 0 -or $script:DataCommandTable[$name]) { 'data' } else { Get-CommandKind -Name $name -Arguments $arguments }
 
     if ($kind -eq 'executor' -and $name -match $script:InterpreterPattern -and $Segment.Heredocs.Count -gt 0 -and
         (($arguments -join ' ') -cmatch '^(?:(?:-[uBIEsSq]+|-\d[\d.]*|-[XW] ?[\w:=.]+|--input-type[= ]\w+)(?: |$))*(?:-(?: |$)|$)')) {
@@ -637,14 +806,14 @@ function Get-BashSegmentInfo {
             if ($i -lt $index -or $words[$i].Value -match '^(?:GIT_\w+|\w*(?:EDITOR|PAGER|COMMAND))=') { $kind = 'unknown' }
         }
     }
-    if ($name -ceq 'tee') { foreach ($argument in $arguments) { if (-not $argument.StartsWith('-')) { $files.Add($argument) } } }
+    if ($name -ceq 'tee') { foreach ($argument in $arguments) { if (-not $argument.StartsWith('-')) { $files += $argument } } }
     if ($name -ceq 'sed' -and ($arguments -cmatch '^(?:-[a-zA-Z]*i|--in-place)')) {
         # sed -i schreibt in seine Dateien. Ohne -e ist das erste Argument das Skript.
         $hasScript = [bool]($arguments -cmatch '^(?:-[a-zA-Z]*e$|--expression)')
         for ($i = 0; $i -lt $arguments.Count; $i++) {
             if ($arguments[$i] -cmatch '^(?:-[a-zA-Z]*e|--expression)$') { $i++; continue }
             if (-not $arguments[$i] -or $arguments[$i].StartsWith('-')) { continue }
-            if ($hasScript) { $files.Add($arguments[$i]) } else { $hasScript = $true }
+            if ($hasScript) { $files += $arguments[$i] } else { $hasScript = $true }
         }
     }
     $writes = $false
@@ -676,8 +845,8 @@ function Set-BashDataFlag {
     $segments = $Parsed.Segments
     $hasExecutor = $false; $hasUnknown = $false; $usesVariable = $false; $groupFlow = $Parsed.GroupPipe
     foreach ($segment in $segments) {
-        $info = Get-BashSegmentInfo -Segment $segment -Text $Text
-        $segment.Info = $info
+        if (-not $segment.Info) { $segment.Info = Get-BashSegmentInfo -Segment $segment -Text $Text }
+        $info = $segment.Info
         if ($info.Kind -eq 'executor') { $hasExecutor = $true }
         if ($info.Kind -eq 'unknown') {
             $hasUnknown = $true
@@ -832,7 +1001,7 @@ function Get-RevisionCommandRange {
     }
 
     $belongs = [System.Collections.Generic.Dictionary[object, int]]::new()
-    $segments = (Split-BashCommand -Command $Command).Segments
+    $segments = (Get-ParsedBashCommand -Command $Command).Segments
     $parts = foreach ($segment in $segments) {
         $words = @(foreach ($word in $segment.Words) { if (-not $word.Redirect) { $word } })
         $index = Get-BashCommandIndex -Words $words
@@ -914,8 +1083,12 @@ function Find-SegmentRootDelete {
     param([AllowEmptyCollection()][object[]]$Segments, [AllowEmptyString()][string]$Text, [int]$Depth = 0)
 
     foreach ($segment in $Segments) {
-        $name = Find-RootDelete -Words @(foreach ($word in $segment.Words) { if (-not $word.Redirect) { $word.Value } })
-        if ($name) { return $name }
+        $hasRemove = $false
+        foreach ($word in $segment.Words) { if ($word.Value.Length -lt 2) { continue }; if ($word.Value -match 'rm(?:\.exe)?$') { $hasRemove = $true; break } }
+        if ($hasRemove) {
+            $name = Find-RootDelete -Words @(foreach ($word in $segment.Words) { if (-not $word.Redirect) { $word.Value } })
+            if ($name) { return $name }
+        }
         if (-not $segment.Info) { $segment.Info = Get-BashSegmentInfo -Segment $segment -Text $Text }
     }
     foreach ($segment in $Segments) {
@@ -1020,23 +1193,31 @@ function Get-BashScan {
     [OutputType([pscustomobject])]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Command)
 
-    $parsed = Split-BashCommand -Command $Command
+    if ($script:ScannedBash -and $script:ScannedBash.Text -ceq $Command) { return $script:ScannedBash.Result }
+    $parsed = Get-ParsedBashCommand -Command $Command
     Set-BashDataFlag -Parsed $parsed -Text $Command
     $name = Find-SegmentRootDelete -Segments $parsed.Segments -Text $Command
     if ($name) { return [pscustomobject]@{ Name = $name; Text = $Command } }
 
     $chars = $Command.ToCharArray()
+    $lineFeed = [char]10
+    $fill = [char]'_'
     foreach ($comment in $parsed.Comments) { Hide-TextRange $chars $comment[0] $comment[1] $null ' ' }
     foreach ($segment in $parsed.Segments) {
         # Ziele von rm mit Leerraum sind oben als Wort geprueft. Im Text zerfielen sie in falsche Ziele.
         $isRemove = $segment.Info.Name -ceq 'rm'
         if (-not $segment.Exempt -and -not $isRemove) { continue }
         foreach ($word in $segment.Words) {
-            if ($word.Quoted -and ($segment.Exempt -or $word.Value -match '\s')) { Hide-TextRange $chars $word.Start $word.End $word.Subs '_' }
+            if (-not $word.Quoted -or -not ($segment.Exempt -or $word.Value -match '\s')) { continue }
+            if ($word.Subs.Count -gt 0) { Hide-TextRange $chars $word.Start $word.End $word.Subs '_'; continue }
+            # Wie Hide-TextRange, ohne Aufruf je Wort
+            $stop = $word.End
+            for ($i = $word.Start; $i -lt $stop; $i++) { if ($chars[$i] -ne $lineFeed) { $chars[$i] = $fill } }
         }
         if ($segment.Exempt) { foreach ($doc in $segment.Heredocs) { Hide-TextRange $chars $doc.Start $doc.End $doc.Subs '_' } }
     }
-    [pscustomobject]@{ Name = ''; Text = [string]::new($chars) }
+    $script:ScannedBash = @{ Text = $Command; Result = [pscustomobject]@{ Name = ''; Text = [string]::new($chars) } }
+    $script:ScannedBash.Result
 }
 
 function Find-DestructiveShellCommand {

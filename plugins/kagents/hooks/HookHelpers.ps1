@@ -7,14 +7,16 @@ $ErrorActionPreference = 'Stop'
     Gemeinsame Hilfsfunktionen fuer K.Agents Claude Code Hooks.
 
 .DESCRIPTION
-    Wird per dot-sourcing in pre_tool_call und post_tool_call eingebunden.
-    Stellt Funktionen bereit fuer stdin-Lesen, Log-Initialisierung, Korrelations-IDs
-    und Input-Vorschau.
+    Wird per dot-sourcing in pre_tool_use, den einzelnen Waechtern und den Protokoll-Hooks eingebunden.
+    Stellt Funktionen bereit fuer stdin-Lesen, Antwort, Log-Initialisierung, Korrelations-IDs,
+    Input-Vorschau und die gemeinsamen Pruefungen.
 #>
 
 # Zwischenspeicher fuer Get-SecretPatternMap und Get-HexPattern
 $script:SecretPatternMap = $null
 $script:HexPattern = $null
+# Schon geladene Dateien der Zerlegung (Import-HookLibrary)
+$script:LoadedLibrary = [System.Collections.Generic.HashSet[string]]::new()
 
 function Read-HookStdin {
     <#
@@ -31,6 +33,42 @@ function Read-HookStdin {
     if ($rawInput.Trim()) {
         try { $rawInput | ConvertFrom-Json -AsHashtable } catch { @{} }
     } else { @{} }
+}
+
+function Write-BlockAnswer {
+    <#
+    .SYNOPSIS
+        Schreibt die Begruendung eines Waechters als Block-Antwort im Hooks-Protokoll auf stdout.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(ValueFromPipeline)][AllowNull()][AllowEmptyString()][string]$Reason)
+
+    process { if ($Reason) { ConvertTo-Json ([ordered]@{ decision = 'block'; reason = $Reason }) -Compress } }
+}
+
+function Import-HookLibrary {
+    <#
+    .SYNOPSIS
+        Laedt Dateien der Zerlegung (BashCommand.ps1, ExecutedCommand.ps1, DestructiveCommand.ps1) hoechstens einmal je Prozess.
+    .DESCRIPTION
+        Dot-Sourcing in einer Funktion legt Funktionen nur fuer deren Dauer an. Damit der naechste Waechter sie nicht neu
+        laden muss, kommen sie hier in den Gueltigkeitsbereich des Skripts. Wirft, wenn eine Datei fehlt oder defekt ist.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string[]]$LibraryName)
+
+    # Die Dateien laufen in diesem Gueltigkeitsbereich: eigene Namen, sonst erbt ein foreach ($name ...) darin den Typ string[]
+    foreach ($libraryFile in $LibraryName) {
+        if ($script:LoadedLibrary.Contains($libraryFile)) { continue }
+        . (Join-Path $PSScriptRoot $libraryFile)
+        foreach ($libraryFunction in (Get-ChildItem Function:)) {
+            if ($libraryFunction.ScriptBlock.File -and [System.IO.Path]::GetFileName($libraryFunction.ScriptBlock.File) -eq $libraryFile) {
+                Set-Item -LiteralPath "Function:script:$($libraryFunction.Name)" -Value $libraryFunction.ScriptBlock
+            }
+        }
+        $null = $script:LoadedLibrary.Add($libraryFile)
+    }
 }
 
 function Get-HookLogDir {
@@ -266,17 +304,21 @@ function Test-DestructiveHint {
     .SYNOPSIS
         Billige Vorpruefung: kommt ein Wort vor, ohne das kein Muster des destructive-command-guard greifen kann?
         Muss breiter sein als alle Muster. Nur dann laedt der Waechter die Zerlegung (Get-DestructivePattern).
+    .PARAMETER PowerShell
+        Auch die Namen von Remove-Item und jeder verschachtelte Aufruf zaehlen. Get-DestructivePattern prueft sie dort
+        genauer (Test-PowerShellRootDelete).
     #>
     [CmdletBinding()]
     [OutputType([bool])]
-    param([AllowNull()][AllowEmptyString()][string]$Command)
+    param([AllowNull()][AllowEmptyString()][string]$Command, [switch]$PowerShell)
 
     if ($Command -match '(?i)rm\b|rm["''\\]|drop|truncate|777|rwx|mkfs|\bdd\b|/dev/|--force|--ha|push[\s"''\\]+-f|-delete\b|format-volume') { return $true }
     # Ein Schalter -f oder ein + vor dem Branch irgendwo hinter push
     if ($Command -match '\bpush\b' -and $Command -cmatch '\s["''\\]*(?:-[a-zA-Z]*f|\+["''\w$])') { return $true }
     if ($Command -match '\bgit\b' -and $Command -match '\bclean\b') { return $true }
+    if ($PowerShell -and $Command -match 'pwsh|powershell|\biex\b|invoke-expression') { return $true }
     # Remove-Item in pwsh -c "..." (im PowerShell-Werkzeug prueft es Test-PowerShellRootDelete auch ohne Hinweis)
-    $Command -match 'pwsh|powershell' -and $Command -match '\b(?:remove-item|ri|del|rd|rmdir|erase)\b'
+    ($PowerShell -or $Command -match 'pwsh|powershell') -and $Command -match '\b(?:remove-item|ri|del|rd|rmdir|erase)\b'
 }
 
 function Get-DestructivePattern {
@@ -295,7 +337,7 @@ function Get-DestructivePattern {
     if ($PowerShell) { $rootDelete = try { Test-PowerShellRootDelete -Command $Command } catch { Test-PowerShellRootDeleteText -Command $Command } }
     if (-not $rootDelete -and -not (Test-DestructiveHint -Command $Command)) { return '' }
     try {
-        foreach ($file in 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1') { . (Join-Path $PSScriptRoot $file) }
+        Import-HookLibrary -LibraryName 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1'
         Find-DestructiveCommand -Command $Command -PowerShell:$PowerShell -RootDelete:$rootDelete
     } catch {
         if ($rootDelete) { return 'Remove-Item -Recurse -Force (Wurzelpfad)' }
@@ -1250,7 +1292,7 @@ function Get-HexSecretRange {
     $ranges = @()
     if ((Test-IsShellTool -ToolName $ToolName) -and $Text.Length -le 100000) {
         try {
-            . (Join-Path $PSScriptRoot 'BashCommand.ps1')
+            Import-HookLibrary -LibraryName 'BashCommand.ps1'
             $ranges = @(Get-RevisionCommandRange -Command $Text -PowerShell:($ToolName -eq 'PowerShell') | Sort-Object -Property Start)
         } catch {
             $ranges = @()

@@ -1,7 +1,4 @@
 #Requires -Version 7.4
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-
 <#
 .SYNOPSIS
     K.Agents PreToolUse-Hook: Scannt tool_input aller Tools auf Secret-Patterns.
@@ -62,6 +59,9 @@ $ErrorActionPreference = 'Stop'
 
             Remove-Item Env:KAGENTS_SECRET_BYPASS
 
+.PARAMETER DefineOnly
+    Nur die Funktionen laden, nichts pruefen. So bindet pre_tool_use.ps1 diese Datei ein (#306).
+
 .NOTES
     Gibt JSON via stdout aus, um den Tool-Aufruf in Claude Code zu blockieren:
         {"decision":"block","reason":"..."}
@@ -70,27 +70,37 @@ $ErrorActionPreference = 'Stop'
 
     Issue #26 — PreToolUse ohne Matcher (alle Tools).
 #>
+param([switch]$DefineOnly)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Invoke-SecretScannerGuard {
+    <#
+    .SYNOPSIS
+        Prueft einen Werkzeugaufruf auf Geheimnisse. Liefert die Begruendung der Blockade oder nichts.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$HookData)
+
+    # --- Break-Glass: KAGENTS_SECRET_BYPASS=1 (VOR allem anderen) ---
+    if ($env:KAGENTS_SECRET_BYPASS -eq '1') {
+        Write-GuardEvent -EventName 'secret_scanner_bypass' -HookData $HookData
+        return
+    }
+
+    # --- tool_input pruefen: Zeichenketten vor der JSON-Umwandlung und JSON-Text (HookHelpers.ps1) ---
+    # Scheitert die Pruefung selbst, wird blockiert: Exit-Code 1 liesse den Aufruf durch. Der Fehlertext bleibt ungenannt,
+    # er koennte Teile der Eingabe enthalten.
+    $patternName = try { Find-SecretPattern -ToolName "$($HookData['tool_name'])" -ToolInput $HookData['tool_input'] } catch { 'Pruefung fehlgeschlagen' }
+    if (-not $patternName) { return }
+    "Secret Scanner: Pattern '$patternName' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
+    Write-GuardEvent -EventName 'secret_scanner_block' -HookData $HookData -PatternName $patternName
+}
+
+if ($DefineOnly) { return }
 
 . (Join-Path $PSScriptRoot 'HookHelpers.ps1')
-$hookData = Read-HookStdin
-
-# --- Break-Glass: KAGENTS_SECRET_BYPASS=1 (VOR allem anderen) ---
-if ($env:KAGENTS_SECRET_BYPASS -eq '1') {
-    Write-GuardEvent -EventName 'secret_scanner_bypass' -HookData $hookData
-    exit 0
-}
-
-# --- tool_input pruefen: Zeichenketten vor der JSON-Umwandlung und JSON-Text (HookHelpers.ps1) ---
-# Scheitert die Pruefung selbst, wird blockiert: Exit-Code 1 liesse den Aufruf durch. Der Fehlertext bleibt ungenannt,
-# er koennte Teile der Eingabe enthalten.
-$patternName = try { Find-SecretPattern -ToolName "$($hookData['tool_name'])" -ToolInput $hookData['tool_input'] } catch { 'Pruefung fehlgeschlagen' }
-if ($patternName) {
-    Write-GuardEvent -EventName 'secret_scanner_block' -HookData $hookData -PatternName $patternName
-    Write-Output (ConvertTo-Json ([ordered]@{
-        decision = 'block'
-        reason   = "Secret Scanner: Pattern '$patternName' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
-    }) -Compress)
-}
-
-# Kein Match → kein Output, exit 0
+Invoke-SecretScannerGuard -HookData (Read-HookStdin) | Write-BlockAnswer
 exit 0
