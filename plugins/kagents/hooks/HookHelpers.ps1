@@ -17,6 +17,8 @@ $script:SecretPatternMap = $null
 $script:HexPattern = $null
 # Schon geladene Dateien der Zerlegung (Import-HookLibrary)
 $script:LoadedLibrary = [System.Collections.Generic.HashSet[string]]::new()
+# Dateien der Zerlegung, die sich nicht laden liessen: Name und Grund
+$script:FailedLibrary = [ordered]@{}
 
 function Read-HookStdin {
     <#
@@ -53,7 +55,8 @@ function Import-HookLibrary {
         Laedt Dateien der Zerlegung (BashCommand.ps1, ExecutedCommand.ps1, DestructiveCommand.ps1) hoechstens einmal je Prozess.
     .DESCRIPTION
         Dot-Sourcing in einer Funktion legt Funktionen nur fuer deren Dauer an. Damit der naechste Waechter sie nicht neu
-        laden muss, kommen sie hier in den Gueltigkeitsbereich des Skripts. Wirft, wenn eine Datei fehlt oder defekt ist.
+        laden muss, kommen sie hier in den Gueltigkeitsbereich des Skripts. Wirft, wenn eine Datei fehlt, defekt oder leer
+        ist, und merkt sie sich in $FailedLibrary fuer die Begruendung (#308).
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string[]]$LibraryName)
@@ -61,11 +64,19 @@ function Import-HookLibrary {
     # Die Dateien laufen in diesem Gueltigkeitsbereich: eigene Namen, sonst erbt ein foreach ($name ...) darin den Typ string[]
     foreach ($libraryFile in $LibraryName) {
         if ($script:LoadedLibrary.Contains($libraryFile)) { continue }
-        . (Join-Path $PSScriptRoot $libraryFile)
-        foreach ($libraryFunction in (Get-ChildItem Function:)) {
-            if ($libraryFunction.ScriptBlock.File -and [System.IO.Path]::GetFileName($libraryFunction.ScriptBlock.File) -eq $libraryFile) {
-                Set-Item -LiteralPath "Function:script:$($libraryFunction.Name)" -Value $libraryFunction.ScriptBlock
+        $libraryFunctionCount = 0
+        try {
+            . (Join-Path $PSScriptRoot $libraryFile)
+            foreach ($libraryFunction in (Get-ChildItem Function:)) {
+                if ($libraryFunction.ScriptBlock.File -and [System.IO.Path]::GetFileName($libraryFunction.ScriptBlock.File) -eq $libraryFile) {
+                    Set-Item -LiteralPath "Function:script:$($libraryFunction.Name)" -Value $libraryFunction.ScriptBlock
+                    $libraryFunctionCount++
+                }
             }
+            if ($libraryFunctionCount -eq 0) { throw [System.InvalidOperationException]::new('keine Funktionen') }
+        } catch {
+            $script:FailedLibrary[$libraryFile] = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $libraryFile)) { "defekt, $($_.Exception.GetType().Name)" } else { 'fehlt' }
+            throw
         }
         $null = $script:LoadedLibrary.Add($libraryFile)
     }
@@ -342,7 +353,8 @@ function Get-DestructivePattern {
     } catch {
         if ($rootDelete) { return 'Remove-Item -Recurse -Force (Wurzelpfad)' }
         # Ohne Zerlegung ist nicht zu entscheiden, ob das Wort aus der Vorpruefung harmlos ist
-        "$(Find-DestructiveText -Text $Command) (riskantes Wort, genaue Pruefung nicht verfuegbar: $($_.Exception.GetType().Name))".Trim()
+        $cause = if ($script:FailedLibrary.Count) { @($script:FailedLibrary.Keys | ForEach-Object { "hooks/$_ $($script:FailedLibrary[$_])" }) -join '; ' } else { $_.Exception.GetType().Name }
+        "$(Find-DestructiveText -Text $Command) (riskantes Wort, genaue Pruefung nicht verfuegbar: $cause)".Trim()
     }
 }
 

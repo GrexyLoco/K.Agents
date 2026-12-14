@@ -2,7 +2,8 @@
 Set-StrictMode -Version Latest
 # Gemeinsame Vorbereitung fuer pre_tool_use.Tests.ps1 und pre_tool_use-failure.Tests.ps1 (#306): Temp-Ordner, gh-Attrappe,
 # Test-Repo und Hilfsfunktionen. Wird per Dot-Sourcing in BeforeAll geladen. Danach Clear-HookTest aufrufen.
-$script:HooksDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+$script:HooksDir = (Resolve-Path (Join-Path $script:KAgentsPlugin 'hooks')).Path
 $script:Pwsh = (Get-Process -Id $PID).Path
 $script:EnvNames = 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_PLUGIN_OPTION_TOOL_LOGGING', 'HOME', 'USERPROFILE', 'PATH',
     'KAGENTS_SECRET_BYPASS', 'KAGENTS_DESTRUCTIVE_BYPASS', 'KAGENTS_LINT_BYPASS', 'KAGENTS_LINT_FULL', 'RELEASEFLOW_BYPASS', 'KAGENTS_TEST_TRACE'

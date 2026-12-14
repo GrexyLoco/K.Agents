@@ -13,8 +13,9 @@ Set-StrictMode -Version Latest
 #>
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' '..' 'PluginPath.ps1')
     # Dot-source: laedt Funktionen ohne gh-Aufrufe auszuloesen
-    . (Join-Path $PSScriptRoot '..' 'Get-ReleaseTrain.ps1')
+    . (Join-Path $script:KAgentsPlugin 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1')
 }
 
 Describe 'Get-PhaseFromTag' {
@@ -29,6 +30,10 @@ Describe 'Get-PhaseFromTag' {
 
     It 'v1.15.0-freeze → Freeze' {
         Get-PhaseFromTag 'v1.15.0-freeze' | Should -Be 'Freeze'
+    }
+
+    It 'v1.15.0-beta.1 → Beta' {
+        Get-PhaseFromTag 'v1.15.0-beta.1' | Should -Be 'Beta'
     }
 
     It 'v1.15.0-beta1 → Beta' {
@@ -145,12 +150,16 @@ Describe 'Invoke-GetReleaseTrain' {
             Mock gh {
                 $joined = $args -join ' '
 
-                # release list: ZWEI Pre-Release-Tags des Trains gleichzeitig vorhanden.
-                # Unguenstige Reihenfolge: -freeze an Index 0, -beta1 an Index 1.
-                # Naives [0] wuerde faelschlich Freeze liefern; korrekt ist Beta (fortgeschrittener).
+                # Der Freeze ist nur ein Tag und steht nicht in der Release-Liste
                 if ($joined -match 'release list') {
                     $script:LASTEXITCODE = 0
-                    return '[{"tagName":"v1.19.0-freeze","isDraft":false,"isPrerelease":true},{"tagName":"v1.19.0-beta1","isDraft":false,"isPrerelease":true}]'
+                    return '[{"tagName":"v1.19.0-beta1","isDraft":false,"isPrerelease":true}]'
+                }
+
+                # Tags des Trains, nach Namen sortiert: der erste ergaebe Alpha, der letzte Freeze; richtig ist Beta
+                if ($joined -match 'matching-refs/tags/v1\.19\.0-') {
+                    $script:LASTEXITCODE = 0
+                    return '[{"ref":"refs/tags/v1.19.0-alpha1"},{"ref":"refs/tags/v1.19.0-beta1"},{"ref":"refs/tags/v1.19.0-freeze"}]'
                 }
 
                 # Draft-Release (Intent) des Trains: Pflicht fuer einen aktiven Train (#285)
@@ -201,7 +210,7 @@ Describe 'Invoke-GetReleaseTrain' {
             }
         }
 
-        It 'Phase ist Beta (fortgeschrittenste Phase, nicht Freeze an Index 0)' {
+        It 'Phase ist Beta (fortgeschrittenste Phase, nicht der letzte Tag)' {
             $result = Invoke-GetReleaseTrain -Repo 'Owner/Repo'
             $result.Phase | Should -Be 'Beta'
         }
@@ -376,6 +385,7 @@ Describe 'Get-ActiveReleaseTrain (#285)' {
                 $script:LASTEXITCODE = 1
                 return 'gh: Not Found (HTTP 404)'
             }
+            if ($joined -match 'api .*/git/matching-refs/tags/(.+)$') { $script:LASTEXITCODE = 0; return "[{""ref"":""refs/tags/$($Matches[1])alpha1""}]" }
             if ($joined -match 'jq .permissions\.push') { $script:LASTEXITCODE = 0; return "$($f.Push)".ToLowerInvariant() }
             $script:LASTEXITCODE = 1
             return 'unerwartet'
@@ -447,10 +457,10 @@ Describe 'Get-ActiveReleaseTrain (#285)' {
         (Get-ActiveReleaseTrain -Repo '').State | Should -Be 'Unknown'
     }
 
-    It 'fragt Milestones und Releases mit per_page=100 ab und braucht bei aktivem Train 4 Aufrufe' {
+    It 'fragt Milestones und Releases mit per_page=100 ab und braucht bei aktivem Train 5 Aufrufe' {
         New-Fake @('v1.22.0') @('v1.22.0') @('dev/v1.22.0', 'release/v1.22.0')
         Get-ActiveReleaseTrain -Repo 'Owner/Repo' | Out-Null
-        $script:GhCalls.Count | Should -Be 4
+        $script:GhCalls.Count | Should -Be 5
         @($script:GhCalls | Where-Object { $_ -match 'per_page=100' }).Count | Should -Be 2
     }
 

@@ -6,8 +6,9 @@ Set-StrictMode -Version Latest
 # Einstellung zuschaltbar, Guard-Ereignisse ohne Befehlstext, Aufbewahrung beim Sitzungsstart.
 
 BeforeAll {
-    $script:HooksDir = Join-Path $PSScriptRoot '..'
-    $script:PluginDir = Join-Path $PSScriptRoot '..' '..'
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:HooksDir = Join-Path $script:KAgentsPlugin 'hooks'
+    $script:PluginDir = $script:KAgentsPlugin
     $script:Today = Get-Date -Format 'yyyy-MM-dd'
     $script:EnvNames = 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_PLUGIN_OPTION_TOOL_LOGGING',
         'CLAUDE_PLUGIN_OPTION_LOG_RETENTION_DAYS', 'KAGENTS_SECRET_BYPASS', 'KAGENTS_DESTRUCTIVE_BYPASS',

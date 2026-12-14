@@ -16,11 +16,13 @@ BeforeDiscovery {
 }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    . (Join-Path $PSScriptRoot '..' 'Growth.ps1')
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
-    $script:GuardPath = Join-Path $PSScriptRoot '..' 'secret-scanner.ps1'
+    $script:GuardPath = Join-Path $script:KAgentsPlugin 'hooks' 'secret-scanner.ps1'
     Remove-Item Env:KAGENTS_SECRET_BYPASS -ErrorAction SilentlyContinue
 
     function script:Invoke-Guard([hashtable]$HookData) {
@@ -226,16 +228,16 @@ Describe 'Find-SecretPattern' {
         Find-SecretPattern -ToolName 'Write' -ToolInput @{ content = 'my' + (Expand-Case '<GHSN>') } | Should -BeNullOrEmpty
     }
     It 'bleibt linear: <Name>' -TestCases @(
-        @{ Name = 'ghs_ ohne Ziffer und Grossbuchstaben'; Unit = 'ghs_' + ('a' * 40) + '-'; Small = 500000; Tool = 'Write' }
-        @{ Name = 'wiederholtes ghs_'; Unit = 'ghs_-'; Small = 500000; Tool = 'Write' }
-        @{ Name = 'ghs_ mit Punkt und Strich'; Unit = 'ghs_.a-'; Small = 500000; Tool = 'Write' }
-        @{ Name = 'ghp_ mit Rest'; Unit = 'ghp_' + ('b' * 35) + ' '; Small = 500000; Tool = 'Write' }
-        @{ Name = 'wiederholtes eyJ'; Unit = 'ey' + 'J'; Small = 500000; Tool = 'Write' }
-        @{ Name = 'Punkt und eyJ'; Unit = '.ey' + 'J'; Small = 500000; Tool = 'Write' }
-        @{ Name = 'Commit-Nummern mit Kennung'; Unit = 'sha=<H40> '; Small = 500000; Tool = 'Bash' }
-        @{ Name = 'Leerraum vor Hex'; Unit = 'sha=' + (' ' * 39) + '<H40>g'; Small = 250000; Tool = 'Bash' }
-        @{ Name = 'Schluesselwoerter vor Hex'; Unit = '-token-key-auth-token-key-auth-token-key-auth.sha1:<H40>g '; Small = 250000; Tool = 'Bash' }
-        @{ Name = 'Befehle mit Commit-Nummer'; Unit = 'git show <H40>; '; Small = 24000; Tool = 'Bash' }
+        @{ Name = 'ghs_ ohne Ziffer und Grossbuchstaben'; Unit = 'ghs_' + ('a' * 40) + '-'; Small = 100000; Tool = 'Write' }
+        @{ Name = 'wiederholtes ghs_'; Unit = 'ghs_-'; Small = 100000; Tool = 'Write' }
+        @{ Name = 'ghs_ mit Punkt und Strich'; Unit = 'ghs_.a-'; Small = 100000; Tool = 'Write' }
+        @{ Name = 'ghp_ mit Rest'; Unit = 'ghp_' + ('b' * 35) + ' '; Small = 100000; Tool = 'Write' }
+        @{ Name = 'wiederholtes eyJ'; Unit = 'ey' + 'J'; Small = 100000; Tool = 'Write' }
+        @{ Name = 'Punkt und eyJ'; Unit = '.ey' + 'J'; Small = 100000; Tool = 'Write' }
+        @{ Name = 'Commit-Nummern mit Kennung'; Unit = 'sha=<H40> '; Small = 100000; Tool = 'Bash' }
+        @{ Name = 'Leerraum vor Hex'; Unit = 'sha=' + (' ' * 39) + '<H40>g'; Small = 50000; Tool = 'Bash' }
+        @{ Name = 'Schluesselwoerter vor Hex'; Unit = '-token-key-auth-token-key-auth-token-key-auth.sha1:<H40>g '; Small = 50000; Tool = 'Bash' }
+        @{ Name = 'Befehle mit Commit-Nummer'; Unit = 'git show <H40>; '; Small = 6000; Tool = 'Bash' }
     ) {
         $unit = Expand-Case $Unit
         $measure = {
@@ -246,11 +248,6 @@ Describe 'Find-SecretPattern' {
             $null = Hide-SecretText -Text $text -ToolName $Tool
             $sw.Elapsed.TotalMilliseconds
         }
-        $null = & $measure $Small
-        $one = & $measure $Small
-        $four = & $measure ($Small * 4)
-        Write-Information "${Name}: $([int]$one) ms, vierfache Menge $([int]$four) ms" -InformationAction Continue
-        # Vierfache Menge: linear etwa 4, quadratisch etwa 16. Sehr kurze Zeiten schwanken, daher die Untergrenze.
-        ($four / [math]::Max($one, 25)) | Should -BeLessThan 10
+        Measure-Growth -Run $measure -Count $Small | Should -BeLessThan 8
     }
 }

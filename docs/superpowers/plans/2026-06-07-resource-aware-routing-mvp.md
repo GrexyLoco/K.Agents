@@ -16,7 +16,7 @@
 
 ## Konventionen (für jeden ausführenden Subagenten)
 
-- **Arbeitsverzeichnis-Anker:** Repo-Root `c:\Users\gkump\source\repos\1d70f\K.Agents`. Switchboard-Projekt: `k.switchboard.net/src/K.Switchboard/`. Tests: `k.switchboard.net/tests/K.Switchboard.Tests/`.
+- **Arbeitsverzeichnis-Anker:** Repo-Root `<repo-root>`. Switchboard-Projekt: `k.switchboard.net/src/K.Switchboard/`. Tests: `k.switchboard.net/tests/K.Switchboard.Tests/`.
 - **Build/Test:** Aus `k.switchboard.net/`:
   - Build: `dotnet build`
   - Einzeltest: `dotnet test --filter "FullyQualifiedName~<TestName>"`

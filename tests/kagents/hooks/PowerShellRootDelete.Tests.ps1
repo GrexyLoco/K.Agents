@@ -24,7 +24,8 @@ BeforeDiscovery {
 }
 
 BeforeAll {
-    $script:Helpers = Join-Path $PSScriptRoot '..' 'HookHelpers.ps1'
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:Helpers = Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1'
     $script:Work = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-psrd-$(New-Guid)"
     $null = New-Item -ItemType Directory -Path $script:Work
 

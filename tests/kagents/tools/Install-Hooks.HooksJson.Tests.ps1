@@ -6,10 +6,11 @@ Set-StrictMode -Version Latest
 # Alles laeuft gegen Testdateien in einem Temp-Ordner.
 
 BeforeAll {
-    $script:ToolsDir        = $PSScriptRoot
-    $script:HooksDir        = (Resolve-Path (Join-Path $PSScriptRoot '..' 'hooks')).Path
-    $script:InstallScript   = Join-Path $PSScriptRoot 'Install-Hooks.ps1'
-    $script:UninstallScript = Join-Path $PSScriptRoot 'Uninstall-Hooks.ps1'
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:ToolsDir        = Join-Path $script:KAgentsPlugin 'tools'
+    $script:HooksDir        = (Resolve-Path (Join-Path $script:KAgentsPlugin 'hooks')).Path
+    $script:InstallScript   = Join-Path $script:KAgentsPlugin 'tools' 'Install-Hooks.ps1'
+    $script:UninstallScript = Join-Path $script:KAgentsPlugin 'tools' 'Uninstall-Hooks.ps1'
 
     $script:TmpHome = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-hooksjson-test-$(New-Guid)"
     $script:SettingsPath  = Join-Path $script:TmpHome '.claude' 'settings.json'
@@ -48,7 +49,7 @@ BeforeAll {
         param([string]$Name = 'copy', [string]$HooksJson)
         $root = Join-Path $script:TmpHome "p-$(New-Guid)" $Name
         New-Item -ItemType Directory -Path (Join-Path $root 'tools'), (Join-Path $root 'hooks') -Force | Out-Null
-        Get-ChildItem -LiteralPath $script:ToolsDir -Filter '*.ps1' -File | Where-Object Name -NotLike '*.Tests.ps1' |
+        Get-ChildItem -LiteralPath $script:ToolsDir -Filter '*.ps1' -File |
             ForEach-Object { [System.IO.File]::Copy($_.FullName, (Join-Path $root 'tools' $_.Name)) }
         Get-ChildItem -LiteralPath $script:HooksDir -File |
             ForEach-Object { [System.IO.File]::Copy($_.FullName, (Join-Path $root 'hooks' $_.Name)) }

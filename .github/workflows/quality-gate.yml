@@ -38,8 +38,16 @@ jobs:
           # Wird von scripts/tests/Test-PluginFrontmatter.Tests.ps1 benoetigt
           Install-Module powershell-yaml -Force -Scope CurrentUser -SkipPublisherCheck -MinimumVersion 0.4.0 -MaximumVersion 0.4.99
           $env:CLAUDE_PLUGIN_ROOT = (Join-Path ([System.IO.Path]::GetTempPath()) 'kagents-ci')
+          $paths = 'tests/kagents', 'scripts/tests'
+          # Ein falscher Pfad darf keine Tests still weglassen
+          foreach ($path in $paths) {
+            if (-not (Get-ChildItem $path -Recurse -Filter '*.Tests.ps1' -ErrorAction SilentlyContinue)) {
+              Write-Output "::error::Keine Testdateien unter '$path'."
+              exit 1
+            }
+          }
           $result = Invoke-Pester `
-            -Path plugins/kagents, scripts/tests `
+            -Path $paths `
             -PassThru `
             -Output Detailed
 
@@ -77,11 +85,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -SkipPublisherCheck
-          $results = Invoke-ScriptAnalyzer `
-            -Path plugins/kagents `
-            -Recurse `
-            -Severity Error,Warning `
-            -ExcludeRule PSAvoidUsingWriteHost,PSUseShouldProcessForStateChangingFunctions
+          $results = foreach ($path in 'plugins/kagents', 'tests/kagents', 'evals/kagents') {
+            Invoke-ScriptAnalyzer `
+              -Path $path `
+              -Recurse `
+              -Severity Error,Warning `
+              -ExcludeRule PSAvoidUsingWriteHost,PSUseShouldProcessForStateChangingFunctions
+          }
 
           if ($results) {
             $results | Format-Table -AutoSize | Out-String | Write-Output
@@ -181,9 +191,9 @@ jobs:
             echo ""
             echo "| Check | Status |"
             echo "|-------|--------|"
-            echo "| PSScriptAnalyzer (plugins/kagents) | ${{ job.status }} |"
+            echo "| PSScriptAnalyzer (plugins/kagents, tests/kagents, evals/kagents) | ${{ job.status }} |"
             echo "| Plugin-Manifest-Validation | ${{ job.status }} |"
             echo "| Skill- und Agent-Frontmatter | ${{ job.status }} |"
             echo "| Plugin-Version (nur Release-PR gegen master/main) | ${{ job.status }} |"
-            echo "| Pester Unit-Tests (plugins/kagents, scripts/tests) | ${{ needs.unit-tests.result }} |"
+            echo "| Pester Unit-Tests (tests/kagents, scripts/tests) | ${{ needs.unit-tests.result }} |"
           } >> "$GITHUB_STEP_SUMMARY"

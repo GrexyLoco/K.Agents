@@ -11,6 +11,7 @@ Set-StrictMode -Version Latest
 #>
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-train-$(New-Guid)"
@@ -19,7 +20,7 @@ BeforeAll {
     $env:CLAUDE_PLUGIN_DATA = Join-Path $script:TempRoot 'plugin-data'
     Remove-Item Env:RELEASEFLOW_BYPASS -ErrorAction SilentlyContinue
 
-    $script:HooksDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    $script:HooksDir = (Resolve-Path (Join-Path $script:KAgentsPlugin 'hooks')).Path
     $script:GuardPath = Join-Path $script:HooksDir 'releaseflow-guardrail.ps1'
     $script:TrainTool = Join-Path $script:HooksDir '..' 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1'
 
@@ -104,11 +105,11 @@ Describe 'Check 0: git push und Zug-Erkennung (#285)' {
 
     Context 'Guardrail-Entscheidung' {
         # Bash laeuft in 'Konsistenz' ueber alle Szenarien; hier PowerShell (haelt die Laufzeit kurz)
-        It 'PowerShell, Szenario <Name>: Block nur wenn kein Zug laeuft' -ForEach (. (Join-Path $PSScriptRoot 'train-scenarios.ps1')) {
+        It 'PowerShell, Szenario <Name>: Block ohne Zug und fuer feature/* ab dem Freeze' -ForEach (. (Join-Path $PSScriptRoot 'train-scenarios.ps1')) {
             $blocked = Use-FakeGh $Data {
                 Test-Blocked (Invoke-Guard 'git push -u origin feature/x' 'PowerShell')
             }
-            $blocked | Should -Be ($Expect -eq 'None')
+            $blocked | Should -Be ($Expect -eq 'None' -or $Name -match '^(Freeze|Beta)')
         }
     }
 
@@ -123,23 +124,63 @@ Describe 'Check 0: git push und Zug-Erkennung (#285)' {
         }
     }
 
+    Context 'Nach dem Freeze (#308)' {
+        It '<Scenario>: feature/* wird blockiert, fix/* nicht' -TestCases @(
+            @{ Scenario = 'Freeze' }, @{ Scenario = 'Beta (Freeze- und Beta-Tag)' }, @{ Scenario = 'Beta mit Punkt im Tag' }
+        ) {
+            $data = ($script:Scenarios | Where-Object { $_.Name -eq $Scenario }).Data
+            $out = Use-FakeGh $data { Invoke-Guard 'git push origin feature/x' }
+            $out | Should -Not -BeNullOrEmpty
+            $reason = ($out | ConvertFrom-Json).reason
+            $reason | Should -Match "Branch 'feature/x'"
+            $reason | Should -Match 'fix/\*'
+            $reason | Should -Match 'RELEASEFLOW_BYPASS'
+            git -C $script:Repo checkout -B 'fix/x' --quiet 2>$null | Out-Null
+            try { Use-FakeGh $data { Invoke-Guard 'git push origin fix/x' } | Should -BeNullOrEmpty }
+            finally { git -C $script:Repo checkout 'feature/x' --quiet 2>$null | Out-Null }
+        }
+        It 'Get-ReleaseTrain.ps1 erlaubt im Freeze den Push und grenzt auf fix/* ein' {
+            $answer = Use-FakeGh ($script:Scenarios | Where-Object { $_.Name -eq 'Freeze' }).Data { Get-TrainAnswer }
+            $answer.Phase | Should -Be 'Freeze'
+            $answer.PushAllowed | Should -Be 'YES'
+            $answer.AllowedBranches | Should -Be 'fix/* only'
+            $answer.AllowedTarget | Should -Be 'release/v1.22.0'
+        }
+        It '<Scenario>: Phase <Phase>' -TestCases @(
+            @{ Scenario = 'Alpha'; Phase = 'Alpha' }
+            @{ Scenario = 'Beta (Freeze- und Beta-Tag)'; Phase = 'Beta' }
+            @{ Scenario = 'Beta mit Punkt im Tag'; Phase = 'Beta' }
+            @{ Scenario = 'API-Fehler bei Tags'; Phase = 'Unknown' }
+        ) {
+            (Use-FakeGh ($script:Scenarios | Where-Object { $_.Name -eq $Scenario }).Data { Get-TrainAnswer }).Phase | Should -Be $Phase
+        }
+    }
+
     Context 'Aufrufe der GitHub-API pro Push-Pruefung' {
-        It 'braucht bei aktivem Zug hoechstens 4 Aufrufe' {
+        It 'braucht bei aktivem Zug genau 5 Aufrufe' {
             $calls = @(Use-FakeGh $script:Scenarios[0].Data {
                 param($callsFile)
                 Invoke-Guard 'git push origin feature/x' | Out-Null
                 @(Get-Content -LiteralPath $callsFile)
             })
-            $calls.Count | Should -BeLessOrEqual 4
-            $calls.Count | Should -BeGreaterThan 0
+            $calls.Count | Should -Be 5
+            @($calls -match 'matching-refs').Count | Should -Be 1
         }
-        It 'braucht ohne Zug hoechstens 4 Aufrufe' {
+        It 'braucht ohne Zug genau 3 Aufrufe' {
             $calls = @(Use-FakeGh $script:Scenarios[4].Data {
                 param($callsFile)
                 Invoke-Guard 'git push origin feature/x' | Out-Null
                 @(Get-Content -LiteralPath $callsFile)
             })
-            $calls.Count | Should -BeLessOrEqual 4
+            $calls.Count | Should -Be 3
+        }
+        It 'fragt bei einem harmlosen Befehl nichts ab' {
+            $calls = @(Use-FakeGh $script:Scenarios[0].Data {
+                param($callsFile)
+                Invoke-Guard 'git status' | Out-Null
+                if (Test-Path -LiteralPath $callsFile) { Get-Content -LiteralPath $callsFile }
+            })
+            $calls.Count | Should -Be 0
         }
     }
 
@@ -185,8 +226,8 @@ Describe 'Check 0: git push und Zug-Erkennung (#285)' {
             $t = $answers.Train
             $t | Should -Not -BeNullOrEmpty -Because 'Get-ReleaseTrain.ps1 darf nie werfen'
             $t.TrainState | Should -Be $expect
-            # Guardrail blockiert genau dann, wenn kein Zug laeuft
-            $answers.Blocked | Should -Be ($t.TrainState -eq 'None')
+            # feature/x: blockiert genau dann, wenn kein Zug laeuft oder er nur noch fix/* annimmt
+            $answers.Blocked | Should -Be ($t.TrainState -eq 'None' -or $t.AllowedBranches -eq 'fix/* only')
             switch ($t.TrainState) {
                 'None' {
                     # Blockiert <=> PushAllowed NO; None nie mit YES, Ziel oder Phase Alpha
@@ -203,8 +244,9 @@ Describe 'Check 0: git push und Zug-Erkennung (#285)' {
                     $t.Phase | Should -Be 'Unknown'
                 }
                 'Active' {
-                    $answers.Blocked | Should -BeFalse
-                    $t.PushAllowed | Should -BeIn @('YES', 'NO')
+                    # Ein laufender Zug nimmt immer etwas an, AllowedBranches sagt was
+                    $t.PushAllowed | Should -Be 'YES'
+                    $t.AllowedBranches | Should -BeIn @('feature/*, fix/*', 'fix/* only')
                     $t.AllowedTarget | Should -Not -BeNullOrEmpty
                 }
             }

@@ -144,7 +144,7 @@ K.Agents bringt einen vorkonfigurierten MCP-Server mit. Bei Plugin-Installation 
 
 | MCP | Typ | Funktion | Genutzt von |
 |-----|-----|----------|-------------|
-| **Microsoft Learn** | HTTP | Offizielle MS/Azure Dokumentation, Code-Samples | `app-architect`, `dotnet-developer`, `azure-specialist`, `documentation` |
+| **Microsoft Learn** | HTTP | Offizielle MS/Azure Dokumentation, Code-Samples | `azure-specialist`, `database-engineer`, `dotnet-developer`, `powershell-engineer` |
 
 Einen GitHub-MCP liefert das Plugin nicht mit. Für GitHub (Issues, PRs, Workflows) nutzen die Agents die `gh`-CLI.
 
@@ -189,7 +189,7 @@ Vollstaendige Anleitung, auch fuer VS Code: [INSTALLATION.md](../../INSTALLATION
 
 K.Agents notiert Blockaden und Umgehungen der Schutz-Hooks immer (ohne Befehlstext: nur Zeit, Sitzung, Ereignis, Werkzeug, Mustername). Das Protokoll jedes Werkzeugaufrufs ist standardmäßig aus und per Plugin-Einstellung `tool_logging` zuschaltbar. Ohne `CLAUDE_PLUGIN_DATA` (z. B. Copilot) wird nichts protokolliert.
 
-Alle Prüfungen vor einem Aufruf laufen in einem PowerShell-Prozess (`hooks/pre_tool_use.ps1`); kann eine davon nicht prüfen, blockiert der Aufruf mit Angabe des Grunds. Läuft der Hook in sein Zeitlimit (in Claude Code standardmäßig 600 Sekunden), bricht Claude Code ihn ab, verwirft seine Antwort und führt den Aufruf ohne diese Prüfung weiter ([Quelle](https://code.claude.com/docs/en/hooks#timeouts)).
+Alle Prüfungen vor einem Aufruf laufen in einem PowerShell-Prozess (`hooks/pre_tool_use.ps1`). Kann der `secret-scanner` nicht prüfen, blockiert er jeden Aufruf. Die übrigen Wächter blockieren dann nur, wenn ihre schnelle Vorprüfung anschlägt (riskantes Wort im Befehl, `git push` oder `gh pr …`, Schreiben einer `.ps1`-Datei). Die Antwort nennt den Grund. Fehlt `pwsh` oder ist `pre_tool_use.ps1` selbst nicht vorhanden oder defekt, läuft **keine** Prüfung, und der Aufruf geht ungeprüft durch. Läuft der Hook in sein Zeitlimit (in Claude Code standardmäßig 600 Sekunden), bricht Claude Code ihn ab, verwirft seine Antwort und führt den Aufruf ohne diese Prüfung weiter ([Quelle](https://code.claude.com/docs/en/hooks#timeouts)).
 
 ### 1.9.1 Log-Verzeichnis
 
@@ -260,8 +260,8 @@ Branching-Prozess umgehen wuerden.
 |----------|----------|---------|
 | `gh pr create --base master` | Head-Branch muss `release/v*` sein | Nur Stable-PRs |
 | `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen (nur in Repos ohne `auto-pr.yml`, auf Befehl des Users) |
-| `gh pr merge` | Head-Branch muss `release/v*` sein | Nur von release-Branches |
-| `git push` auf `feature/*` oder `fix/*` | Es muss ein aktiver Release-Train existieren | Nur mit aktivem Train |
+| `gh pr merge` | Ziel des PR (Nummer, URL oder Branch, sonst der PR des aktuellen Branches) | Ziel nicht `master`/`main`, oder Aufruf von `release/v*`. Steht das Ziel in einer Variable oder ist es nicht abfragbar, blockiert der Aufruf |
+| `git push` auf `feature/*` oder `fix/*` | Es muss ein aktiver Release-Train existieren | Nur mit aktivem Train; nach dem Freeze nur `fix/*` |
 
 > **Hinweis:** In ReleaseFlow-Repos legt `auto-pr.yml` den PR fuer `feature/*` und `fix/*` beim Push an
 > (Retry: `gh workflow run auto-pr.yml --ref <branch>`). `gh pr create` ist nur die Ausnahme fuer Repos
@@ -290,6 +290,8 @@ Der Guardrail ist nur aktiv in Repos, die ReleaseFlow verwenden. Erkennungs-Mark
 - `releaseflow.json` Datei im Repo-Root oder `.github/releaseflow.json`
 - `action.yml` mit `K.Actions.ReleaseFlow`-Referenz
 - `.github/workflows/*.yml` mit `K.Actions.ReleaseFlow`-Referenz
+
+Der Arbeitsordner darf ein Unterordner sein, es zählt der Stammordner des Repos.
 
 ### 1.10.4 Break-Glass
 

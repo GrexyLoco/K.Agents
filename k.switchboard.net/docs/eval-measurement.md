@@ -34,8 +34,8 @@ das Qualitätskriterium ≥ 70 % A/B erfüllt. Die Messwerte dienen als Referenz
 ### 2.1 Skript
 
 ```text
-plugins/kagents/evals/commit-messenger/run-evals.ps1
-plugins/kagents/evals/code-reviewer/run-evals.ps1
+evals/kagents/commit-messenger/run-evals.ps1
+evals/kagents/code-reviewer/run-evals.ps1
 ```
 
 Beide Skripte sind unabhängig (kein gemeinsamer Include); die Hilfsfunktionen
@@ -211,13 +211,13 @@ CPU-only; GPU-Pfad ist mock-verifiziert, nicht auf echter GPU-Hardware gemessen.
 
 ```powershell
 # commit-messenger — alle Inputs, nur llama3.2:3b
-./plugins/kagents/evals/commit-messenger/run-evals.ps1 -Models 'llama3.2:3b'
+./evals/kagents/commit-messenger/run-evals.ps1 -Models 'llama3.2:3b'
 
 # Defensiver Schnelllauf (2 Inputs)
-./plugins/kagents/evals/commit-messenger/run-evals.ps1 -Models 'llama3.2:3b' -MaxInputs 2
+./evals/kagents/commit-messenger/run-evals.ps1 -Models 'llama3.2:3b' -MaxInputs 2
 
 # code-reviewer — 7b (Timeout explizit, da CPU-only lange dauert)
-./plugins/kagents/evals/code-reviewer/run-evals.ps1 -Models 'qwen2.5-coder:7b' -TimeoutSec 1800
+./evals/kagents/code-reviewer/run-evals.ps1 -Models 'qwen2.5-coder:7b' -TimeoutSec 1800
 ```
 
 Ergebnisse landen in `runs/<yyyy-MM-dd>/`. Scores und P50-Latenz manuell in

@@ -18,11 +18,12 @@ BeforeDiscovery {
 }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
-    $script:GuardPath = Join-Path $PSScriptRoot '..' 'destructive-command-guard.ps1'
+    $script:GuardPath = Join-Path $script:KAgentsPlugin 'hooks' 'destructive-command-guard.ps1'
     Remove-Item Env:KAGENTS_DESTRUCTIVE_BYPASS -ErrorAction SilentlyContinue
 
     function script:Invoke-Guard([string]$Command, [string]$ToolName = 'Bash') {
@@ -162,7 +163,7 @@ Describe 'destructive-command-guard' {
             $copy = Join-Path $env:CLAUDE_PLUGIN_ROOT 'ohne-zerlegung'
             $null = New-Item -ItemType Directory -Path $copy -Force
             foreach ($f in 'destructive-command-guard.ps1', 'HookHelpers.ps1') {
-                Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' $f) -Destination $copy
+                Copy-Item -LiteralPath (Join-Path $script:KAgentsPlugin 'hooks' $f) -Destination $copy
             }
             $prev = $script:GuardPath
             $script:GuardPath = Join-Path $copy 'destructive-command-guard.ps1'
@@ -177,7 +178,7 @@ Describe 'destructive-command-guard' {
             $copy = Join-Path $env:CLAUDE_PLUGIN_ROOT 'defekt'
             $null = New-Item -ItemType Directory -Path $copy -Force
             Copy-Item -LiteralPath $script:GuardPath -Destination $copy
-            $helpers = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1') -Raw
+            $helpers = Get-Content -LiteralPath (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1') -Raw
             Set-Content -LiteralPath (Join-Path $copy 'HookHelpers.ps1') -Value ($helpers + "`nfunction Test-DestructiveHint { throw 'Testfehler' }")
             $prev = $script:GuardPath
             $script:GuardPath = Join-Path $copy 'destructive-command-guard.ps1'
@@ -193,7 +194,7 @@ Describe 'destructive-command-guard' {
         ) {
             $copy = Join-Path $env:CLAUDE_PLUGIN_ROOT "ohne-$(New-Guid)"
             $null = New-Item -ItemType Directory -Path $copy -Force
-            Copy-Item (Join-Path $PSScriptRoot '..' '*.ps1') $copy
+            Copy-Item (Join-Path $script:KAgentsPlugin 'hooks' '*.ps1') $copy
             $broken = Join-Path $copy $File
             if ($State -eq 'fehlt') { Remove-Item -LiteralPath $broken } else { Set-Content -LiteralPath $broken -Value 'function defekt {' }
             $guard = Join-Path $copy 'destructive-command-guard.ps1'
@@ -219,6 +220,7 @@ Describe 'destructive-command-guard' {
                 $answer = $result.Out | ConvertFrom-Json
                 $answer.decision | Should -Be 'block' -Because $result.Cmd
                 $answer.reason | Should -Match 'nicht verfuegbar' -Because $result.Cmd
+                $answer.reason | Should -Match ([regex]::Escape($File)) -Because $result.Cmd
             }
         }
         It 'beachtet Break-Glass auch ohne HookHelpers.ps1' {
@@ -247,7 +249,7 @@ Describe 'destructive-command-guard' {
 }
 
 Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
-    BeforeAll { . (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1') }
+    BeforeAll { . (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1') }
     It '<Tool>, blockiert=<Block>: <Cmd>' -ForEach $script:Cases {
         # Dieselbe Entscheidung wie im Hook, samt Vorpruefung, aber ohne einen pwsh-Start je Fall
         $name = Get-DestructivePattern -Command $Cmd -PowerShell:($Tool -eq 'PowerShell')
@@ -268,7 +270,7 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
         Get-DestructivePattern -Command ($long + 'git push origin main') | Should -BeNullOrEmpty
     }
     It 'laesst bei einem Fehler in der Zerlegung nichts ungeprueft durch' {
-        foreach ($file in 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1') { . (Join-Path $PSScriptRoot '..' $file) }
+        foreach ($file in 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1') { . (Join-Path $script:KAgentsPlugin 'hooks' $file) }
         Mock Split-BashCommand { throw 'Testfehler' }
         Mock Hide-WrittenText { throw 'Testfehler' }
         Find-DestructiveCommand -Command 'git push origin main --force' | Should -Be 'git push --force'

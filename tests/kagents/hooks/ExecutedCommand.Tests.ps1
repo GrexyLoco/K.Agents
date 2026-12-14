@@ -5,9 +5,11 @@ Set-StrictMode -Version Latest
 # Tests fuer Get-ExecutedCommand (ExecutedCommand.ps1, #304). Es werden nur Zeichenketten geprueft, nie Befehle ausgefuehrt.
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1')
-    . (Join-Path $PSScriptRoot '..' 'BashCommand.ps1')
-    . (Join-Path $PSScriptRoot '..' 'ExecutedCommand.ps1')
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    . (Join-Path $PSScriptRoot '..' 'Growth.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'BashCommand.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'ExecutedCommand.ps1')
 
     # Ein Befehl je Zeile: Name und Argumente, dynamische Woerter mit * davor
     function script:Format-Result($Result) {
@@ -172,17 +174,13 @@ Describe 'Get-ExecutedCommand' {
         @{ Name = 'PowerShell-Pipeline'; Unit = ' | cat'; Head = 'ls'; Count = 400; PowerShell = $true }
     ) {
         $measure = {
-            param([int]$Factor)
+            param([int]$Size)
             # Der Kommentar macht jeden Text neu: derselbe Text kaeme aus dem Zwischenspeicher (#306)
-            $text = $Head + ($Unit * ($Count * $Factor)) + "`n# $(New-Guid)"
+            $text = $Head + ($Unit * $Size) + "`n# $(New-Guid)"
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             $null = Get-ExecutedCommand -Command $text -PowerShell:$PowerShell
             $watch.Elapsed.TotalMilliseconds
         }
-        $null = & $measure 1
-        $small = & $measure 1
-        $large = & $measure 4
-        # Vierfache Menge: linear etwa 4, quadratisch etwa 16
-        ($large / $small) | Should -BeLessThan 10
+        Measure-Growth -Run $measure -Count $Count | Should -BeLessThan 8
     }
 }

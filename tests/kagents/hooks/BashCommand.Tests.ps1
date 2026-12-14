@@ -19,8 +19,10 @@ BeforeDiscovery {
 }
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1')
-    . (Join-Path $PSScriptRoot '..' 'BashCommand.ps1')
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    . (Join-Path $PSScriptRoot '..' 'Growth.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'BashCommand.ps1')
 }
 
 Describe 'Find-DestructiveShellCommand' {
@@ -114,18 +116,13 @@ Describe 'Laufzeit' {
         @{ Name = 'Heredoc-Zeilen'; Head = "cat <<'EOF'`n"; Unit = "rm -rf /`n"; Tail = 'EOF'; Count = 5000 }
     ) {
         $measure = {
-            param([int]$Factor)
+            param([int]$Size)
             # Der Kommentar macht jeden Text neu: derselbe Text kaeme aus dem Zwischenspeicher (#306)
-            $cmd = $Head + ($Unit * ($Count * $Factor)) + $Tail + "`n# $(New-Guid)"
+            $cmd = $Head + ($Unit * $Size) + $Tail + "`n# $(New-Guid)"
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             Find-DestructiveShellCommand -Command $cmd | Should -BeNullOrEmpty
             $sw.Elapsed.TotalMilliseconds
         }
-        $null = & $measure 1
-        $small = & $measure 1
-        $large = & $measure 4
-        Write-Information "${Name}: $([int]$small) ms, vierfache Menge $([int]$large) ms" -InformationAction Continue
-        # Vierfache Menge: linear etwa 4, quadratisch etwa 16
-        ($large / $small) | Should -BeLessThan 10
+        Measure-Growth -Run $measure -Count $Count | Should -BeLessThan 8
     }
 }

@@ -14,6 +14,11 @@ Describe 'ConvertTo-VS2026AgentContent' {
             Should -BeExactly "---`nname: X`ntools: ['search', 'read', 'edit', 'execute', 'web']`n---`n# Body`n"
     }
 
+    It 'entfernt MCP-Werkzeuge in Claude-Code-Schreibweise (#308)' {
+        ConvertTo-VS2026AgentContent -Content "---`nname: X`ntools: ['read', 'Read', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_docs_fetch']`n---`n" |
+            Should -BeExactly "---`nname: X`ntools: ['read']`n---`n"
+    }
+
     It 'entfernt die Modellzeile nur aus dem Kopf (Zeilenende <Name>)' -ForEach @(
         @{ Name = 'LF'; Nl = "`n" }
         @{ Name = 'CRLF'; Nl = "`r`n" }

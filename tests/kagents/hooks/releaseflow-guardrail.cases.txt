@@ -281,3 +281,25 @@ Invoke-Pester -FullNameFilter '*gh pr create*'
 Import-Module Pester; git commit -m 'git push'
 Set-Content notiz.md 'git push'; Invoke-Pester ./tests
 iex "git status $b"; Write-Output 'git push'
+## Nicht sicher lesbar (Anfuehrungszeichen offen): die Textsuche findet das Ziel auch vor einem Trennzeichen (#308)
+[block]
+gh pr create --base master; $X; echo "a
+gh pr create --base master&& x; $X; echo "a
+gh pr create --base master|| x; $X; echo "a
+gh pr create --base master| x; $X; echo "a
+gh pr create --base master) ; $X; echo "a
+gh pr create --base master`; $X; echo "a
+gh pr create --base master>x; $X; echo "a
+gh pr create --base master\<NL>; $X; echo "a
+gh pr create --base=main; $X; echo "a
+gh pr create --base dev/v1.0.0; gh pr create --base master; $X; echo "a
+gh pr create -t x --base dev/v1.0.0; gh pr create -B master; $X; echo "a
+## Nur das --base des Aufrufs selbst zaehlt, bis zum naechsten Trennzeichen (#308)
+gh pr create; git rev-list --base=x; $X; echo "a
+git rev-list --base=x; gh pr create; $X; echo "a
+gh pr create --base dev/v1.0.0; gh pr create; $X; echo "a
+gh pr create && foo --base dev/v1.0.0; $X; echo "a
+gh pr create<NL>foo --base dev/v1.0.0; $X; echo "a
+bash -c "gh pr create"; git rev-list --base=x; $X; echo "a
+gh pr create -t "a; b" --base master; $X; echo "a
+gh pr create \<NL> --base master; $X; echo "a

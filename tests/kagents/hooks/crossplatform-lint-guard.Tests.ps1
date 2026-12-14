@@ -3,11 +3,12 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
-    $script:GuardPath = Join-Path $PSScriptRoot '..' 'crossplatform-lint-guard.ps1'
+    $script:GuardPath = Join-Path $script:KAgentsPlugin 'hooks' 'crossplatform-lint-guard.ps1'
     Remove-Item Env:KAGENTS_LINT_BYPASS  -ErrorAction SilentlyContinue
     Remove-Item Env:KAGENTS_LINT_FULL    -ErrorAction SilentlyContinue
 
