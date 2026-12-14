@@ -393,7 +393,7 @@ $guards = @(
 
     It 'ein Teil ohne Punkte ist fehlgeschlagen' {
         $copy = New-PluginCopy
-        Remove-Item -LiteralPath (Join-Path $copy '.mcp.json')
+        Remove-Item -LiteralPath (Join-Path $copy '.mcp.json') -Force
         Remove-Item -LiteralPath (Join-Path $copy 'skills') -Recurse
         $run = Invoke-SessionTest -Arguments '-PluginRoot', $copy, '-Part', 'Mcp,Skills'
         $run.ExitCode | Should -Be 1 -Because $run.Text
