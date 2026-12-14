@@ -118,6 +118,29 @@ Describe 'Fehler in einem Waechter (#306)' {
         $reason | Should -Match 'ReleaseFlow-Guardrail'
         Invoke-Shell 'ls -la' 'Bash' $hooks | Should -BeNullOrEmpty
     }
+    It 'schreibt ein Waechter direkt auf die Konsole, bleibt die Antwort gueltig: <_>' -ForEach @(
+        "[Console]::WriteLine('Muell')"
+        "[Console]::Out.Write('Muell')"
+        "`$Host.UI.WriteLine('Muell')"
+        "'Muell' | Out-Host"
+        "[Console]::WriteLine('Muell'); throw 1"
+        "[Console]::WriteLine('Muell'); exit 1"
+    ) {
+        $hooks = New-Plugin
+        Set-Content -LiteralPath (Join-Path $hooks 'secret-scanner.ps1') -Value "param([switch]`$DefineOnly)`nfunction Invoke-SecretScannerGuard { param(`$HookData) $_ }"
+        $result = Invoke-Hook (ConvertTo-HookInput 'Bash' @{ command = 'git reset --hard' }) $hooks
+        $result.Out | Should -Not -Match 'Muell'
+        Get-Reason $result | Should -MatchExactly 'Destructive Command Guard'
+    }
+    It 'schreibt das Protokoll direkt auf die Konsole, bleibt die Antwort gueltig' {
+        $hooks = New-Plugin
+        Set-Content -LiteralPath (Join-Path $hooks 'pre_tool_call.ps1') -Value "param([switch]`$DefineOnly)`nfunction Write-PreToolLog { param(`$HookData) [Console]::WriteLine('Muell') }"
+        $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = 'true'
+        try {
+            Invoke-Shell 'git reset --hard' 'Bash' $hooks | Should -MatchExactly 'Destructive Command Guard'
+            (Invoke-Hook (ConvertTo-HookInput 'Bash' @{ command = 'ls' }) $hooks).Out | Should -BeNullOrEmpty
+        } finally { $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = $null }
+    }
 }
 
 Describe 'Unlesbare Eingabe (#306)' {
@@ -176,6 +199,16 @@ function Invoke-DestructiveCommandGuard {
         } finally { Pop-Location }
         $reason | Should -Match ([regex]::Escape("[ort=$expected][eap=Stop][strict=an][env=][bypass=]"))
         $reason | Should -Match 'ReleaseFlow-Guardrail'
+    }
+    It 'globale Funktionen und Aliase eines Waechters wirken nicht auf die anderen: <_>' -ForEach @(
+        'function global:git { $global:LASTEXITCODE = 1 }'
+        'Set-Alias -Name git -Value Get-Date -Scope Global'
+        "function global:Get-ShellToolCommand { '' }; function script:Get-ShellToolCommand { '' }"
+    ) {
+        # Ohne Trennung faende der releaseflow-guardrail keinen Branch oder keinen Befehl
+        $hooks = New-Plugin
+        Set-Content -LiteralPath (Join-Path $hooks 'secret-scanner.ps1') -Value "param([switch]`$DefineOnly)`nfunction Invoke-SecretScannerGuard { param(`$HookData) $_ }"
+        Invoke-Shell 'git push' 'Bash' $hooks | Should -Match "Branch 'feature/x'"
     }
     It 'laedt jede Datei der Zerlegung hoechstens einmal und nur bei Bedarf' {
         $hooks = New-Plugin

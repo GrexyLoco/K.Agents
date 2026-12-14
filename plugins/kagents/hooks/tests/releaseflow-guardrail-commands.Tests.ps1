@@ -141,6 +141,9 @@ Describe 'releaseflow-guardrail: echter Prozess' {
 }
 
 Describe 'releaseflow-guardrail: Ziel und Repo' {
+    It 'spricht die gh-Attrappe an, keine uebrig gebliebene Funktion einer anderen Testdatei' {
+        (Get-Command gh).Source | Should -BeLike "$script:FakeBin*"
+    }
     It 'prueft bei git -C das genannte Repo, nicht den Arbeitsordner' {
         $target = $script:Other.Replace('\', '/')
         Invoke-Guard "git -C '$target' push" 'Bash' $script:Master | Should -Match "Branch 'feature/y'"

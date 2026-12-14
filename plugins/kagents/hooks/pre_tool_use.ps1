@@ -17,7 +17,8 @@
 
     Die Waechter bleiben eigene Dateien mit einer Funktion, die die Begruendung einer Blockade liefert. Mit -DefineOnly
     geladen pruefen sie nichts, allein gestartet arbeiten sie wie bisher. Jeder laeuft in einem eigenen
-    Gueltigkeitsbereich mit eigenen Eingabedaten. Ordner und Umgebung werden danach zurueckgesetzt.
+    Gueltigkeitsbereich mit eigenen Eingabedaten. Ordner, Umgebung, Funktionen und Aliase werden danach zurueckgesetzt.
+    Was ein Waechter an PowerShell vorbei auf die Konsole schreibt, wird verworfen: auf stdout steht nur die Antwort.
 
     Fehler enden nie still in "erlaubt": Fehlt ein Waechter, ist er defekt, wirft er oder ruft er exit auf, blockiert der
     Aufruf, wenn dieser Waechter etwas zu pruefen gehabt haette. Die uebrigen pruefen trotzdem. Nicht lesbare Eingabe
@@ -142,8 +143,7 @@ function Invoke-GuardQueue {
         # destructive-command-guard (er prueft dort auch ohne Hinweis) und nicht mit gesetzter Umgehung (er notiert sie).
         $isHinted = $guard.Name -eq 'releaseflow-guardrail' -or ($guard.Name -eq 'destructive-command-guard' -and $tool -ne 'PowerShell')
         if ($isHinted -and [Environment]::GetEnvironmentVariable($guard.Bypass) -ne '1' -and -not (Test-GuardNeeded -Name $guard.Name)) { continue }
-        $location = Get-Location
-        $environment = [Environment]::GetEnvironmentVariables()
+        $saved = Get-HookState
         $before = $state.Reasons.Count
         $isDone = $false
         try {
@@ -154,10 +154,10 @@ function Invoke-GuardQueue {
         } catch {
             $cause = $_.Exception.GetType().Name
             $isDone = $true
-            Restore-HookState -Location $location -Environment $environment
+            Restore-HookState -State $saved
             if ($state.Reasons.Count -eq $before) { Add-GuardFailure -Guard $guard -Cause $cause }
         } finally {
-            Restore-HookState -Location $location -Environment $environment
+            Restore-HookState -State $saved
             if (-not $isDone) {
                 # exit, break und continue kommen nicht im catch an und wuerden auch diese Schleife verlassen
                 if ($state.Reasons.Count -eq $before) { Add-GuardFailure -Guard $guard -Cause 'vorzeitig beendet' }
@@ -167,21 +167,59 @@ function Invoke-GuardQueue {
     }
 }
 
+function Get-HookState {
+    <#
+    .SYNOPSIS
+        Merkt sich Arbeitsordner, Umgebungsvariablen, Funktionen und Aliase vor einem Waechter.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
+    $commands = @{ Function = @{}; Alias = @{} }
+    foreach ($item in (Get-ChildItem -Path Function:)) { $commands.Function[$item.Name] = $item.ScriptBlock }
+    foreach ($item in (Get-ChildItem -Path Alias:)) { $commands.Alias[$item.Name] = $item.Definition }
+    @{ Location = (Get-Location).Path; Environment = [Environment]::GetEnvironmentVariables(); Commands = $commands }
+}
+
 function Restore-HookState {
     <#
     .SYNOPSIS
-        Setzt Arbeitsordner und Umgebungsvariablen auf den Stand vor einem Waechter zurueck.
+        Setzt den Stand aus Get-HookState wieder her.
+    .DESCRIPTION
+        Eine globale Funktion oder ein Alias namens git oder gh wuerde sonst dem naechsten Waechter falsche Antworten geben.
+        Nur die Funktionen der Zerlegung bleiben (Import-HookLibrary), damit sie nicht noch einmal geladen wird.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Location, [Parameter(Mandatory)][System.Collections.IDictionary]$Environment)
+    param([Parameter(Mandatory)][hashtable]$State)
 
-    try { Set-Location -LiteralPath $Location.Path } catch { $null = $_ }
+    try { Set-Location -LiteralPath $State.Location } catch { $null = $_ }
+    $environment = $State.Environment
     $now = [Environment]::GetEnvironmentVariables()
-    foreach ($name in $now.Keys) { if (-not $Environment.Contains($name)) { [Environment]::SetEnvironmentVariable($name, $null) } }
-    foreach ($name in $Environment.Keys) { if ($now[$name] -cne $Environment[$name]) { [Environment]::SetEnvironmentVariable($name, $Environment[$name]) } }
+    foreach ($name in $now.Keys) { if (-not $environment.Contains($name)) { [Environment]::SetEnvironmentVariable($name, $null) } }
+    foreach ($name in $environment.Keys) { if ($now[$name] -cne $environment[$name]) { [Environment]::SetEnvironmentVariable($name, $environment[$name]) } }
+
+    foreach ($kind in 'Alias', 'Function') {
+        $before = $State.Commands[$kind]
+        $property = if ($kind -eq 'Alias') { 'Definition' } else { 'ScriptBlock' }
+        $changed = [System.Collections.Generic.HashSet[string]]::new([string[]]@($before.Keys), [System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($item in (Get-ChildItem -Path "${kind}:")) {
+            if ($before[$item.Name] -eq $item.$property) { $null = $changed.Remove($item.Name); continue }
+            $file = if ($kind -eq 'Function') { $item.ScriptBlock.File }
+            if (-not $before.ContainsKey($item.Name) -and $file -and [System.IO.Path]::GetFileName($file) -in 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1') { continue }
+            $null = $changed.Add($item.Name)
+        }
+        foreach ($name in $changed) {
+            $path = "${kind}:$name"
+            # Derselbe Name kann im Skript und global angelegt sein
+            for ($i = 0; $i -lt 3 -and (Test-Path -LiteralPath $path); $i++) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+            if ($before.ContainsKey($name)) { Set-Item -LiteralPath "${kind}:script:$name" -Value $before[$name] }
+        }
+    }
 }
 
 # Nach der Antwort kommt nur noch das Protokoll. finally laeuft auch nach exit in einem Waechter oder im Protokoll.
+$console = [Console]::Out
 try {
     $tool = ''
     try {
@@ -199,11 +237,13 @@ try {
         # Fehlt die Datei oder ist sie defekt, melden es die Waechter, die sie brauchen
         try { . (Join-Path $PSScriptRoot 'HookHelpers.ps1') } catch { $null = $_ }
         foreach ($entry in $guards) { if ($entry.Tools.Count -eq 0 -or $tool -in $entry.Tools) { $state.Queue.Enqueue($entry) } }
+        [Console]::SetOut([System.IO.TextWriter]::Null)
         Invoke-GuardQueue
     }
 } catch {
     $state.Reasons.Add("K.Agents: Pruefung vor dem Aufruf fehlgeschlagen ($($_.Exception.GetType().Name)), deshalb ist der Aufruf blockiert.")
 } finally {
+    [Console]::SetOut($console)
     if ($state.Reasons.Count -gt 0) {
         # Nur ASCII: die Antwort haengt so nicht von der Codepage der Konsole ab
         $answer = ConvertTo-Json ([ordered]@{ decision = 'block'; reason = $state.Reasons -join "`n`n" }) -Compress -EscapeHandling EscapeNonAscii
@@ -211,6 +251,7 @@ try {
         [Console]::Out.Flush()
     }
     try {
+        [Console]::SetOut([System.IO.TextWriter]::Null)
         if ($tool -and $tool -in ($shellTools + $writeTools) -and (Test-ToolLoggingEnabled)) {
             . (Join-Path $PSScriptRoot 'pre_tool_call.ps1') -DefineOnly
             Write-PreToolLog -HookData (ConvertFrom-HookJson -Json $state.Json -Shell) *>&1 | Out-Null
