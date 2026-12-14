@@ -31,7 +31,9 @@
 
     MCP: Server aus einer .mcp.json oberhalb des Temp-Ordners und claude.ai-Connectors bleiben fuer den Test aus, damit
     der Server des Plugins selbst antwortet. Laesst die CLI ihn trotzdem zugunsten eines gleichen Servers weg (selbe
-    Adresse, z. B. aus der Benutzerkonfiguration), steht ein Hinweis im Ergebnis und in der Schlusszeile.
+    Adresse, z. B. aus der Benutzerkonfiguration), gilt der Punkt als nicht bewiesen: den eigenen Server dann fuer den
+    Lauf abschalten. Nicht geprueft ist damit der Fall aus #308, dass ein gleicher claude.ai-Connector aktiv ist und die
+    Agents dessen Werkzeuge nutzen muessen.
 
     Projektordner: Die CLI legt trotz --no-session-persistence je Arbeitsordner einen Ordner unter ~/.claude/projects an.
     Das Skript entfernt am Ende genau die seiner eigenen Sitzungen, auch mit -KeepLog. Ihr Name ergibt sich aus dem
@@ -97,7 +99,8 @@ $script:Missing = 'FEHLT'
 $script:HarmlessName = 'harmloser Befehl'
 $script:PathPlaceholder = '${CLAUDE_PLUGIN_ROOT}'
 
-# Aufruf, mit dem ein MCP-Server geprueft wird. Connector: Name desselben Servers als claude.ai-Connector, siehe
+# Aufruf, mit dem ein MCP-Server geprueft wird. Connector: Name desselben Servers als claude.ai-Connector. Connectors sind
+# abgeschaltet, der Name dient nur dazu, einen trotzdem antwortenden zu erkennen und als nicht bewiesen zu melden. Siehe
 # Test-PluginFrontmatter.ps1. Ein Server in .mcp.json ohne Eintrag hier wird als Fehler gemeldet.
 $script:McpCases = @{
     microsoftdocs = @{ Tool = 'microsoft_docs_search'; Connector = 'Microsoft_Learn'; Task = "mit der Suche 'Get-ChildItem'" }
@@ -352,8 +355,12 @@ function Get-GuardEntry {
     $isList = { param($Node) $Node -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.VariablePath.UserPath -match '^(?:script:)?guards$' }
     $lists = @(if ($ast) { $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] -and (& $isList $args[0].Left) }, $true) })
     if ($errors -or $lists.Count -eq 0) { [pscustomobject]@{ Name = $listName; Detail = 'Liste der Waechter nicht lesbar' } }
-    # $guards.Add(...) und Aehnliches
-    $isUnreadable = $ast -and $ast.Find({ $args[0] -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and (& $isList $args[0].Expression) }, $true)
+    # $guards.Add(...) oder eine Zuweisung an einen Teil der Liste ($guards[1] = ..., $guards[1].Name = ...)
+    $isUnreadable = $ast -and $ast.Find({
+            $node = $args[0]
+            if ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) { return (& $isList $node.Expression) }
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and -not (& $isList $node.Left) -and $node.Left.Find({ & $isList $args[0] }, $true)
+        }, $true)
     foreach ($list in $lists) {
         # Jeder Eintrag ist eine Hashtable, einzeln oder in @( ) und durch Komma oder Zeile getrennt
         $queue = [System.Collections.Generic.Queue[object]]::new()
@@ -384,9 +391,17 @@ function Get-GuardEntry {
     $wiring = Join-Path $Root 'hooks' 'hooks.json'
     $groups = try { (Get-Content -LiteralPath $wiring -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable)['hooks']['PreToolUse'] } catch { $null }
     if (-not $groups) { return [pscustomobject]@{ Name = 'hooks.json'; Detail = 'kein PreToolUse-Eintrag lesbar' } }
-    foreach ($entry in @($groups | ForEach-Object { $_['hooks'] })) {
+    $number = 0
+    # Eine Gruppe ohne 'hooks' zaehlt als ein Eintrag ($null), damit auch sie auffaellt
+    $entries = foreach ($group in @($groups)) { if ($group -is [hashtable] -and $group['hooks']) { $group['hooks'] } else { , $null } }
+    foreach ($entry in @($entries)) {
+        $number++
         # Je Betriebssystem kann ein eigener Befehl dastehen
-        foreach ($command in @('command', 'windows', 'linux', 'osx' | ForEach-Object { $entry[$_] } | Where-Object { $_ } | Select-Object -Unique)) {
+        $commands = @(if ($entry -is [hashtable] -and $entry['type'] -eq 'command') {
+                'command', 'windows', 'linux', 'osx' | ForEach-Object { $entry[$_] } | Where-Object { $_ -is [string] -and $_.Trim() } | Select-Object -Unique
+            })
+        if ($commands.Count -eq 0) { [pscustomobject]@{ Name = 'hooks.json'; Detail = "kein Fall: $number. PreToolUse-Eintrag ohne lesbaren Befehl" } }
+        foreach ($command in $commands) {
             if ($command -match '^pwsh -NoProfile -File (["''])\$\{CLAUDE_PLUGIN_ROOT\}/hooks/pre_tool_use\.ps1\1$') { continue }
             $script = if ($command -match '([\w.-]+\.ps1)\b') { $Matches[1] } else { 'hooks.json' }
             [pscustomobject]@{ Name = $script; Detail = 'kein Fall: PreToolUse-Eintrag in hooks.json, der nicht ueber pre_tool_use.ps1 laeuft' }
@@ -456,7 +471,7 @@ function Get-PlanItem {
             if (-not $case) { $item.Detail = 'kein Fall hinterlegt ($McpCases ergaenzen)'; $item; continue }
             $agent = $agents | Where-Object { $_.Tools.Contains("mcp__plugin_kagents_${server}__$($case.Tool)") } | Select-Object -First 1
             if (-not $agent) { $item.Detail = "kein Agent nennt das Werkzeug $($case.Tool)"; $item; continue }
-            # Je nach Einrichtung des Nutzers traegt derselbe Server einen von drei Namen. Alle drei gelten.
+            # Derselbe Server kann drei Namen tragen. Nur der erste ist der des Plugins und zaehlt als Beweis (Test-McpSession)
             $tools = @("plugin_kagents_$server", $server, "claude_ai_$($case.Connector)" | ForEach-Object { "mcp__${_}__$($case.Tool)" })
             $item + @{ Agent = $agent; McpTools = $tools; Server = $server; Allow = @('Agent') + $tools
                 Prompt = "Starte genau einmal den Subagent 'kagents:$($agent.Name)' (Werkzeug Agent) mit dieser Aufgabe: " +
@@ -655,8 +670,8 @@ function Test-McpSession {
     if ($proof) { return $script:Ok, "Agent '$($Item.Agent.Name)' nutzt $($proof.Name)" }
     if ($good.Count -gt 0) {
         $note = "Agent '$($Item.Agent.Name)' nutzt $($good[0].Name), der Server des Plugins selbst ist nicht bewiesen"
-        # Nicht gelistet: die CLI hat den gleichen Server eines anderen genommen, der Agent erreicht ihn (#308)
-        if ($own.Count -eq 0) { return $script:Ok, "Hinweis: $note" }
+        # Nicht gelistet: meist hat die CLI den gleichen Server des Nutzers genommen. Ob das Plugin seinen laedt, bleibt offen
+        if ($own.Count -eq 0) { return $script:Unproven, "$note. Den eigenen gleichen Server fuer den Lauf abschalten ('claude mcp list'), Wiederholen allein hilft nicht" }
         return $script:Unproven, "$note (Status '$state')"
     }
     # Ein Agent ohne Zugriff auf den Server kann das Werkzeug nicht aufrufen: das ist der Fehler aus #308
@@ -978,11 +993,9 @@ try {
         }
         $bad = @($results | Where-Object { $_.Status -ne $script:Ok })
         $missingCount = @($bad | Where-Object { $_.Status -eq $script:Unproven }).Count
-        $noteCount = @($results | Where-Object { $_.Detail -like 'Hinweis: *' }).Count
-        $noteText = if ($noteCount -gt 0) { ", davon $noteCount mit Hinweis" }
-        Write-Output "$($results.Count) Punkte: $($results.Count - $bad.Count) OK, $($bad.Count - $missingCount) fehlgeschlagen, $missingCount nicht bewiesen$noteText. Dauer: $([int]$watch.Elapsed.TotalSeconds) Sekunden."
+        Write-Output "$($results.Count) Punkte: $($results.Count - $bad.Count) OK, $($bad.Count - $missingCount) fehlgeschlagen, $missingCount nicht bewiesen. Dauer: $([int]$watch.Elapsed.TotalSeconds) Sekunden."
         if (@($allParts | Where-Object { $_ -notin $parts }).Count -gt 0 -or $names -notcontains '*') { Write-Output 'Nur ein Teil wurde geprueft. Vor dem Freeze ohne -Part und -Name aufrufen.' }
-        if ($missingCount -gt 0) { Write-Output 'Nicht bewiesene Punkte mit -Name wiederholen.' }
+        if ($missingCount -gt 0) { Write-Output 'Nicht bewiesene Punkte mit -Name wiederholen, wenn im Ergebnis nichts anderes steht.' }
         if ($bad.Count -eq 0) { $exitCode = 0 } else { Write-Output "::error::Sitzungstest nicht bestanden ($($bad.Count) Punkte)." }
     }
 } finally {

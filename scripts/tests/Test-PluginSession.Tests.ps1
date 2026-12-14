@@ -142,7 +142,6 @@ Describe 'Test-PluginSession: voller Lauf (#316)' {
         $disabled | Should -Contain 'microsoftdocs'
         $disabled | Should -Contain 'anderer'
         (Get-ResultLine $script:Full 'OK') -match '\sMcp\s' | Should -Match 'mcp__plugin_kagents_microsoftdocs__'
-        $script:Full.Text | Should -Not -Match 'Hinweis'
     }
 
     It 'entfernt genau die Projektordner der eigenen Sitzungen' {
@@ -310,8 +309,8 @@ Describe 'Test-PluginSession: Auswertung (#316)' {
         @{ State = 'failed'; Prefix = 'microsoftdocs'; Status = 'FEHLGESCHLAGEN'; Detail = 'Server des Plugins.*failed'; Code = 1 }
         @{ State = 'pending'; Prefix = 'microsoftdocs'; Status = 'NICHT BEWIESEN'; Detail = 'mcp__microsoftdocs__.*nicht bewiesen'; Code = 1 }
         @{ State = 'connected'; Prefix = 'microsoftdocs'; Status = 'NICHT BEWIESEN'; Detail = 'mcp__microsoftdocs__.*nicht bewiesen'; Code = 1 }
-        @{ State = 'absent'; Prefix = 'microsoftdocs'; Status = 'OK'; Detail = 'Hinweis: .*mcp__microsoftdocs__.*nicht bewiesen'; Code = 0 }
-        @{ State = 'absent'; Prefix = 'claude_ai_Microsoft_Learn'; Status = 'OK'; Detail = 'Hinweis: .*mcp__claude_ai_Microsoft_Learn__.*nicht bewiesen'; Code = 0 }
+        @{ State = 'absent'; Prefix = 'microsoftdocs'; Status = 'NICHT BEWIESEN'; Detail = 'mcp__microsoftdocs__.*nicht bewiesen.*abschalten'; Code = 1 }
+        @{ State = 'absent'; Prefix = 'claude_ai_Microsoft_Learn'; Status = 'NICHT BEWIESEN'; Detail = 'mcp__claude_ai_Microsoft_Learn__.*nicht bewiesen.*abschalten'; Code = 1 }
         @{ State = 'connected'; Prefix = 'fremd'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht aufgerufen'; Code = 1 }
     ) {
         $run = Invoke-SessionTest -Scenario @{ mcpPrefix = $Prefix; mcpStatus = $State } -Arguments '-Part', 'Mcp'
@@ -319,8 +318,6 @@ Describe 'Test-PluginSession: Auswertung (#316)' {
         $line.Count | Should -Be 1 -Because $run.Text
         $line[0] | Should -Match "^$Status\s.*$Detail"
         $run.ExitCode | Should -Be $Code
-        # Auch die Schlusszeile verschweigt es nicht
-        if ($Detail -match 'Hinweis') { $run.Text | Should -Match 'Punkte: .*1 mit Hinweis' }
     }
 }
 
@@ -389,6 +386,31 @@ $guards = @(
         $failed.Count | Should -Be 4 -Because $run.Text
         foreach ($guard in $functions.Keys) { @($failed -match "$guard.*lief durch").Count | Should -Be 1 -Because $guard }
         (Get-ResultLine $run 'OK') -join '' | Should -Match 'harmloser Befehl'
+    }
+
+    Context 'Eintraege, die sich nicht lesen lassen' {
+        BeforeAll {
+            $copy = New-PluginCopy
+            $hook = Join-Path $copy 'hooks' 'pre_tool_use.ps1'
+            (Get-Content -LiteralPath $hook -Raw).Replace('$state = @{', "`$guards[1] = @{ Name = 'index-guard'; Function = 'Invoke-New'; Bypass = 'X'; Tools = @('Glob') }`n`$state = @{") | Set-Content -LiteralPath $hook
+            $wiring = Join-Path $copy 'hooks' 'hooks.json'
+            $json = Get-Content -LiteralPath $wiring -Raw | ConvertFrom-Json -AsHashtable
+            $json['hooks']['PreToolUse'] += @{ hooks = @(@{ type = 'prompt'; prompt = 'Ist das erlaubt?' }, @{ type = 'command' }) }
+            $json['hooks']['PreToolUse'] += @{ matcher = 'Bash' }
+            $json | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $wiring
+            # Nur diese Punkte: dafuer startet keine Sitzung
+            $script:Unreadable = Invoke-SessionTest -Arguments '-PluginRoot', $copy, '-Name', 'pre_tool_use*,hooks.json*'
+        }
+
+        It 'meldet jeden Hook-Eintrag ohne lesbaren Befehl' {
+            $script:Unreadable.ExitCode | Should -Be 1
+            @((Get-ResultLine $script:Unreadable 'FEHLGESCHLAGEN') -match 'hooks\.json.*ohne lesbaren Befehl').Count | Should -Be 3 -Because $script:Unreadable.Text
+        }
+
+        It 'meldet eine Zuweisung an einen Index der Liste' {
+            $script:Unreadable.ExitCode | Should -Be 1
+            @((Get-ResultLine $script:Unreadable 'FEHLGESCHLAGEN') -match 'pre_tool_use.*guards.*nicht lesbar').Count | Should -Be 1 -Because $script:Unreadable.Text
+        }
     }
 
     It 'ein Teil ohne Punkte ist fehlgeschlagen' {
