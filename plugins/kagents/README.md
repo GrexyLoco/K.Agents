@@ -271,9 +271,14 @@ Geprüft werden nur Befehle, die ausgeführt würden, in Bash und PowerShell: au
 `bash -c "…"` und mit Optionen davor (`gh -R owner/repo pr create`, `git -C <pfad> push`). Bei `git -C <pfad>` zählen
 Repo und Branch dieses Pfads, wenn er fest angegeben ist und existiert. `--base x`, `--base=x` und `-B x` sind gleichwertig.
 
-Bei `git push` zählen die Branches, die der Befehl auf dem Server ändern würde: `feature/x`, `HEAD:feature/x`, `+quelle:ziel`,
-auch mit `--delete`, bei `--all` und `--mirror` alle lokalen. Ohne Angabe oder mit einer Variable zählt der ausgecheckte
-Branch. Geht der Push nicht auf `feature/*` oder `fix/*` (`HEAD:release/vX.Y.Z`), zählt der Branch, aus dem er kommt.
+Bei `git push` zählen die Branches, auf die der Befehl schiebt: `feature/x`, `HEAD:feature/x`, `+quelle:ziel`, bei `--all` und
+`--mirror` alle lokalen. Ohne Angabe zählt der ausgecheckte Branch. Variablen löst der Guardrail hier nicht auf, auch nicht mit
+festem Wert (`$b = 'feature/x'; git push origin $b`): dann zählt ebenfalls der ausgecheckte. Geht der Push nicht auf `feature/*`
+oder `fix/*` (`HEAD:release/vX.Y.Z`), zählt der Branch, aus dem er kommt. Das Löschen eines Branches (`--delete`, `:feature/x`)
+ist kein Push.
+
+> **Wichtig:** Einen Push auf `master` oder `main` (`git push origin main`) hält der Guardrail nicht auf. Diese Branches muss ein
+> GitHub-Ruleset schützen.
 
 `gh pr merge` wird im selben Repo geprüft, das auch `gh` nähme: `--repo` vor `GH_REPO` (aus der Umgebung oder im Befehl
 gesetzt) vor dem Repo im Arbeitsordner.

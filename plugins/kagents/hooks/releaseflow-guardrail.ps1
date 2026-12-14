@@ -14,7 +14,9 @@
     Nur Promotion-PRs (dev/* → release/*) und Stable-PRs (release/* → master) sind erlaubt.
 
     'git push' auf feature/* und fix/* braucht einen laufenden Zug. Nach dem Freeze nimmt er nur noch fix/* an (#308).
-    Es zaehlen die Branches, die der Befehl nennt (git push origin feature/x), ohne Angabe der ausgecheckte (#315).
+    Es zaehlen die Branches, die der Befehl nennt (git push origin feature/x), ohne Angabe oder mit einer Variable der
+    ausgecheckte (#315). Das Loeschen eines Branches ist kein Push. Einen Push auf master/main haelt dieser Hook nicht auf, das
+    ist Sache der GitHub-Rulesets.
     'gh pr merge' fragt das Repo ab, das auch gh naehme: --repo vor GH_REPO vor dem Repo im Arbeitsordner (#315).
     Der Arbeitsordner darf ein Unterordner des Repos sein.
 
@@ -142,10 +144,12 @@ function Get-TextCall {
     <#
     .SYNOPSIS
         Bisherige Textsuche: findet die geschuetzten Befehle irgendwo im Text. Rueckfall, wenn die Zerlegung nicht reicht.
+    .PARAMETER DefaultRepo
+        Wert von GH_REPO fuer diesen Text, '$' fuer einen unbekannten.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
-    param([AllowEmptyString()][string]$Text, [string]$Cwd)
+    param([AllowEmptyString()][string]$Text, [string]$Cwd, [AllowEmptyString()][string]$DefaultRepo = $env:GH_REPO)
 
     if ($Text -match '\bgit\s+push\b') { [pscustomobject]@{ Kind = 'push'; Base = ''; Target = ''; Repo = ''; Path = $Cwd; Branches = @('HEAD') } }
     foreach ($match in [regex]::Matches($Text, '(?i)\bgh\s+pr\s+create\b')) {
@@ -166,10 +170,10 @@ function Get-TextCall {
         $words = @($match.Groups['rest'].Value -split '\s+' | ForEach-Object { $_.Trim('"', "'", '(', ')', '`', '}', '\') } | Where-Object { $_ })
         # Hinter einer Option ist offen, ob ein Wort ihr Wert oder das Ziel ist. Ein anderes Repo (-R) fragt die Textsuche
         # nicht ab: dieselbe Nummer im eigenen Repo waere ein anderer PR
-        $target = if (@($words -cmatch '^(?:-[a-z]*R|--repo)').Count) { $script:UnknownTarget }
+        $target = if (@($words -cmatch '^(?:-[a-z]*R|--repo)').Count -or $DefaultRepo -eq '$') { $script:UnknownTarget }
         elseif (-not @($words -notmatch '^-').Count) { '' }
         else { Get-MergeTarget -Text $words[0] }
-        [pscustomobject]@{ Kind = 'merge'; Base = ''; Target = $target; Repo = ''; EnvironmentRepo = "$env:GH_REPO"; Path = $Cwd }
+        [pscustomobject]@{ Kind = 'merge'; Base = ''; Target = $target; Repo = ''; EnvironmentRepo = $DefaultRepo; Path = $Cwd }
     }
 }
 
@@ -196,8 +200,8 @@ function Get-PushedBranch {
         Liefert die Branches, nach denen Check 0 einen Push beurteilt (#315). 'HEAD' steht fuer den ausgecheckten Branch,
         ein Name mit * fuer alle lokalen Branches, auf die er passt.
     .DESCRIPTION
-        Es zaehlt das Ziel jeder Angabe: x, +x, quelle:ziel, refs/heads/x, :x und x mit --delete. --all, --mirror und ':' meinen
-        alle lokalen Branches. Nimmt das Ziel nicht an Check 0 teil (HEAD:master), zaehlt die Quelle: sonst kaeme ein
+        Es zaehlt das Ziel jeder Angabe: x, +x, quelle:ziel, refs/heads/x. --all, --mirror und ':' meinen alle lokalen Branches.
+        Loeschen (--delete x, :x) schiebt nichts und liefert nichts. Nimmt das Ziel nicht an Check 0 teil (HEAD:master), zaehlt die Quelle: sonst kaeme ein
         feature/* im Freeze auf diesem Weg in den Zug. Was eine Variable offen laesst, zaehlt wie ohne Angabe.
     #>
     [CmdletBinding()]
@@ -205,25 +209,26 @@ function Get-PushedBranch {
     param([AllowEmptyCollection()][object[]]$Arguments)
 
     $push = Read-GitPushArgument -Words $Arguments
+    if (@($push.Options) -ccontains 'delete') { return }
     if (@($push.Options) -cmatch '^(?:all|branches|mirror)$') { 'HEAD'; '*'; return }
     # Das erste Wort ist das Ziel-Repo. Eine Variable dort kann auch Branches enthalten.
     if ($push.Arguments.Count -lt 2 -or $push.Arguments[0].Dynamic) { 'HEAD' }
-    $isDelete = @($push.Options) -ccontains 'delete'
     for ($i = 1; $i -lt $push.Arguments.Count; $i++) {
         $word = $push.Arguments[$i]
         # git push origin tag v1.0
         if ($word.Value -ceq 'tag') { $i++; continue }
         $value = $word.Value -replace '^\+', ''
         if ($value -eq ':') { '*'; continue }
+        if ($value.StartsWith(':')) { continue }
         $cut = $value.LastIndexOf(':')
         $source = if ($cut -ge 0) { $value.Substring(0, $cut) } else { $value }
         $target = if ($cut -ge 0) { $value.Substring($cut + 1) } else { $value }
-        $names = @(foreach ($name in $target, $source) { $name -creplace '^(?:refs/)?heads/', '' -creplace '^@$', 'HEAD' })
-        if ($names[0] -cmatch $script:TrainBranchPattern -or $names[0] -ceq 'HEAD' -or $names[0].Contains('*')) { $names[0] }
+        $names = @(foreach ($name in $target, $source) { $name -replace '^(?:refs/)?heads/', '' -replace '^(?:@|head)$', 'HEAD' })
+        if ($names[0] -match $script:TrainBranchPattern -or $names[0] -eq 'HEAD' -or $names[0].Contains('*')) { $names[0] }
         elseif ($word.Dynamic) { 'HEAD' }
-        elseif ($cut -lt 0 -or $isDelete) { continue }
+        elseif ($cut -lt 0) { continue }
         # HEAD~1, @{u} und Commit-Nummern stammen meist vom ausgecheckten Branch
-        elseif ($names[1] -cmatch '^(?:HEAD|@)(?![\w/-])|^[0-9a-f]{7,64}$') { 'HEAD' }
+        elseif ($names[1] -match '^(?:HEAD|@)(?![\w/-])|^[0-9a-f]{7,64}$') { 'HEAD' }
         else { $names[1] }
     }
 }
@@ -327,18 +332,6 @@ function Get-GhPrCall {
     [pscustomobject]@{ Kind = $words[1].ToLowerInvariant(); Base = "$base"; Target = $target; Repo = $repo; EnvironmentRepo = $environmentRepo; Path = $Cwd }
 }
 
-function Get-AssignedRepo {
-    <#
-    .SYNOPSIS
-        Liefert den Wert von GH_REPO aus Woertern wie GH_REPO=o/r, bei einer Variable '$', ohne Zuweisung nichts (#315).
-    #>
-    [CmdletBinding()]
-    [OutputType([string])]
-    param([AllowNull()][AllowEmptyCollection()][object[]]$Words)
-
-    foreach ($word in $Words) { if ($word -and $word.Value -cmatch '^GH_REPO=(?<repo>[\s\S]*)$') { if ($word.Dynamic) { '$' } else { $Matches['repo'] } } }
-}
-
 function Get-GuardedCall {
     <#
     .SYNOPSIS
@@ -354,20 +347,14 @@ function Get-GuardedCall {
     try {
         Import-HookLibrary -LibraryName 'BashCommand.ps1', 'ExecutedCommand.ps1'
         $result = Get-ExecutedCommand -Command $Command -PowerShell:$PowerShell
-        # GH_REPO (#315): aus der Umgebung, aus $env:GH_REPO = 'o/r' oder export im Befehl, direkt vor gh nur fuer diesen Aufruf
-        $sessionRepo = "$env:GH_REPO"
-        if ($PowerShell -and $Command -match '\$(?:\{env:GH_REPO\}|env:GH_REPO)\s*=') {
-            $assigned = @([regex]::Matches($Command, '(?i)\$\{?env:GH_REPO\}?\s*=\s*(?:([''"])(?<repo>[\w./:-]*)\1(?=\s*(?:[;\r\n}]|$)))?') | ForEach-Object { $_.Groups['repo'].Value } | Select-Object -Unique)
-            $sessionRepo = if ($assigned.Count -eq 1 -and $assigned[0]) { $assigned[0] } else { '$' }
-        }
         $calls = @(
             foreach ($item in $result.Commands) {
+                # GH_REPO (#315): im Befehl gesetzt oder entfernt, sonst aus der Umgebung. '$' steht fuer einen unbekannten Wert
+                $assigned = $item.Environment['GH_REPO']
+                $repo = if (-not $assigned) { $env:GH_REPO } elseif ($assigned.Dynamic) { '$' } else { $assigned.Value }
                 if ($item.Name -eq 'git') { Get-GitPushCall -Arguments $item.Arguments -Cwd $Cwd }
-                elseif ($item.Name -eq 'gh') {
-                    $assigned = @(Get-AssignedRepo -Words $item.Prefix)
-                    Get-GhPrCall -Arguments $item.Arguments -Cwd $Cwd -DefaultRepo $(if ($assigned.Count) { $assigned[-1] } else { $sessionRepo })
-                } elseif ($item.Name -cin 'export', 'declare', 'typeset') { $assigned = @(Get-AssignedRepo -Words $item.Arguments); if ($assigned.Count) { $sessionRepo = $assigned[-1] } }
-                if ($item.Opaque) { Get-TextCall -Text $item.Text -Cwd $Cwd }
+                elseif ($item.Name -eq 'gh') { Get-GhPrCall -Arguments $item.Arguments -Cwd $Cwd -DefaultRepo $repo }
+                if ($item.Opaque) { Get-TextCall -Text $item.Text -Cwd $Cwd -DefaultRepo $repo }
             }
             if (-not $result.Complete) { Get-TextCall -Text $Command -Cwd $Cwd }
         )
@@ -471,7 +458,7 @@ function Invoke-ReleaseFlowGuard {
         $named = @($calls | Where-Object { $_.Kind -eq 'push' -and $_.Path -eq $path } | ForEach-Object { $_.Branches } | Select-Object -Unique)
         $local = @(if ($named -like '*[*]*') { try { & git -C $path for-each-ref '--format=%(refname:lstrip=2)' refs/heads 2>$null } catch { $null = $_ } })
         $pushed = @(foreach ($name in $named) {
-                if ($name -ceq 'HEAD') { $branches[$path] } elseif ($name.Contains('*')) { $local -clike ($name -replace '([\[\]?`])', '`$1') } else { $name }
+                if ($name -ceq 'HEAD') { $branches[$path] } elseif ($name.Contains('*')) { $local -like ($name -replace '([\[\]?`])', '`$1') } else { $name }
             }) -match $script:TrainBranchPattern
         if ($pushed.Count -eq 0) { continue }
         # feature/* zuerst: nur das blockiert nach dem Freeze

@@ -348,7 +348,11 @@ function Read-BashList {
     $pending = [System.Collections.Generic.List[pscustomobject]]::new()
     # Der Befehl, in dessen $(...) diese Liste steht
     $owner = $Context.Owner
-    $newSegment = { [pscustomobject]@{ Words = @(); Heredocs = $Context.NoDocs; PipeTo = $null; PipeFrom = $null; Owner = $owner; Info = $null; IsPlain = $false; PlainIndex = 0; Safe = $false; Exempt = $false } }
+    # (...), $(...) und `...` laufen in einer eigenen Untershell
+    $outerShell = $Context.Shell
+    $shell = if ($Closer) { [pscustomobject]@{ Parent = $outerShell } } else { $outerShell }
+    $Context.Shell = $shell
+    $newSegment = { [pscustomobject]@{ Words = @(); Heredocs = $Context.NoDocs; PipeTo = $null; PipeFrom = $null; Owner = $owner; Info = $null; IsPlain = $false; PlainIndex = 0; Safe = $false; Exempt = $false; Shell = $shell } }
     $segment = & $newSegment
     $afterPipe = $false
     while ($true) {
@@ -376,7 +380,7 @@ function Read-BashList {
                     if ($segment.Words.Count -gt 0) {
                         $source = $segment
                         $Context.Segments[$Context.SegmentCount++] = $segment
-                        $segment = [pscustomobject]@{ Words = @(); Heredocs = $Context.NoDocs; PipeTo = $null; PipeFrom = $null; Owner = $owner; Info = $null; IsPlain = $false; PlainIndex = 0; Safe = $false; Exempt = $false }
+                        $segment = [pscustomobject]@{ Words = @(); Heredocs = $Context.NoDocs; PipeTo = $null; PipeFrom = $null; Owner = $owner; Info = $null; IsPlain = $false; PlainIndex = 0; Safe = $false; Exempt = $false; Shell = $shell }
                     }
                     if ($separator -eq '|') {
                         if ($source) { $source.PipeTo = $segment; $segment.PipeFrom = $source } else { $Context.GroupPipe = $true }
@@ -413,6 +417,7 @@ function Read-BashList {
                 if ($end -and $Closer) { throw [System.FormatException]::new('Offene Ersetzung oder Untershell') }
                 if ($pending.Count -gt 0) { throw [System.FormatException]::new('Heredoc ohne Text') }
                 if ($closes) { $Context.Pos++ }
+                $Context.Shell = $outerShell
                 return
             }
             if ($c -eq ')' -and $Closer) { throw [System.FormatException]::new('Unerwartete Klammer') }
@@ -497,7 +502,8 @@ function Split-BashCommand {
     .SYNOPSIS
         Zerlegt einen Bash-Befehl in Segmente. Wirft eine Ausnahme, wenn der Text nicht sicher zerlegbar ist.
     .OUTPUTS
-        PSCustomObject mit Segments (Words, Heredocs, PipeTo = Empfaenger und PipeFrom = Quelle der Pipe, Owner = umgebender Befehl),
+        PSCustomObject mit Segments (Words, Heredocs, PipeTo = Empfaenger und PipeFrom = Quelle der Pipe, Owner = umgebender Befehl, Shell = Untershell mit
+        Parent, $null = keine),
         Comments (Bereiche als Start/Ende) und GroupPipe (Pipe an oder aus einer Untershell).
     #>
     [CmdletBinding()]
@@ -510,6 +516,7 @@ function Split-BashCommand {
         InBacktick = $false
         Dynamic    = $false
         Owner      = $null
+        Shell      = $null
         GroupPipe  = $false
         Segments   = @{}
         SegmentCount = 0
