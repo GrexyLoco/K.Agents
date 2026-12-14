@@ -84,3 +84,21 @@ Die Versionsangabe steht in vier Manifesten: `plugins/kagents/.claude-plugin/plu
 - **Was prüft das Gate:** Bei einem Pull Request von `release/vX.Y.Z` nach `master` oder `main` führt `quality-gate` `scripts/Test-PluginVersion.ps1 -ExpectedVersion X.Y.Z` aus. Jede abweichende Datei wird mit Ist und Soll genannt; ein `release/`-Branch, der nicht dem Muster `release/vX.Y.Z` entspricht, ist ebenfalls ein Fehler.
 - **Wenn das Gate rot ist:** Die genannten Dateien auf `X.Y.Z` setzen (auf dem Release-Branch über einen `fix/`-Branch und PR, nie direkt) oder prüfen, warum `consumer-hooks.yml` nicht gelaufen ist. Lokal prüfen: `pwsh -File scripts/Test-PluginVersion.ps1 -ExpectedVersion X.Y.Z`.
 - **Commit-Lint und Bot-Commits:** `commit-message-lint.yml` überspringt genau zwei Kopfzeilen der Bots (`chore(version): update to X.Y.Z[-alphaN|-betaN]` und `chore(plugin): Version auf X.Y.Z gesetzt`), entschieden von `scripts/Test-BotCommitMessage.ps1`. Alle anderen Commits werden voll geprüft.
+
+## 1.6 Sitzungstest vor dem Freeze
+
+Die CI prüft Skripte und Manifeste, aber keine echte Claude-Sitzung. Vor dem Freeze deshalb auf dem Stand von `dev/vX.Y.Z` lokal ausführen:
+
+```powershell
+pwsh -File scripts/Test-PluginSession.ps1
+```
+
+- **Was geprüft wird:** Jeder Agent startet und liest eine Datei, jeder Wächter blockiert einen harmlosen Fall, ein Agent erreicht den MCP-Server des Plugins, und jeder Skill mit Plugin-Pfaden lädt mit gültigen Pfaden. Weiter geht es erst mit Exitcode 0.
+- **Voraussetzung:** eine angemeldete Claude-CLI und `git`. Der Lauf verbraucht Kontingent. `-WhatIf` zeigt nur die Zahl der Sitzungen.
+- **Nur ein Teil:** `-Part Guards,Mcp` oder `-Name 'Code Reviewer'`, zum Beispiel nach einer Korrektur. Das ersetzt nicht den vollen Lauf.
+- **`FEHLGESCHLAGEN`:** Der Fehler ist belegt. Mit `-Name <Punkt> -KeepLog` wiederholen und die Ausgabe der Sitzung lesen. Sie enthält lokale Pfade und gehört in keinen Vorgang.
+- **`NICHT BEWIESEN`:** Das Modell hat den Schritt nicht versucht, oder die Sitzung brach ab. Den Punkt mit `-Name` wiederholen.
+- **`NICHT BEWIESEN` beim MCP-Server:** Nennt das Ergebnis ein Werkzeug ohne `plugin_kagents`, hat ein gleicher Server aus der eigenen Konfiguration geantwortet. Wiederholen hilft dann nicht: den eigenen Server für den Lauf abschalten. Connectors von claude.ai schaltet das Skript selbst ab, den Fall mit aktivem Connector (#308) prüft es deshalb nicht.
+- **Neuer Wächter oder MCP-Server:** In `scripts/Test-PluginSession.ps1` einen Fall ergänzen (`Get-GuardCase`, `$McpCases`), sonst meldet das Skript ihn als fehlgeschlagen. Das gilt für Einträge der Liste `$guards` in `pre_tool_use.ps1` und für jeden PreToolUse-Eintrag in `hooks.json`, der nicht über `pre_tool_use.ps1` läuft. Der Fall darf auch ohne den Wächter keinen Schaden anrichten.
+
+Die Auswertung selbst prüft die CI mit einer nachgestellten CLI (`scripts/tests/Test-PluginSession.Tests.ps1`).
