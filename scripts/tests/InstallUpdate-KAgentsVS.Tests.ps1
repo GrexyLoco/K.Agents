@@ -14,17 +14,21 @@ Describe 'Install/Update-KAgentsVS.ps1 - Legacy-Cleanup bei aktivem Plugin' {
         $script:KnownAgentName = $script:KnownAgentNames[0]
 
         $script:OriginalUserProfile = $env:USERPROFILE
+        $script:OriginalHome = $env:HOME
     }
 
     AfterAll {
         $env:USERPROFILE = $script:OriginalUserProfile
+        $env:HOME = $script:OriginalHome
     }
 
     BeforeEach {
         $script:TmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-190-test-$(New-Guid)"
         New-Item -ItemType Directory -Path $script:TmpRoot -Force | Out-Null
 
+        # Beide Variablen umleiten: unter Linux ist nur HOME gesetzt
         $env:USERPROFILE = $script:TmpRoot
+        $env:HOME = $script:TmpRoot
 
         $script:AgentsPath = Join-Path $script:TmpRoot '.github' 'agents'
         $script:SkillsPath = Join-Path $script:TmpRoot '.github' 'skills'

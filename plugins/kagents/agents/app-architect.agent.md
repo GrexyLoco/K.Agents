@@ -7,8 +7,8 @@ skills:
   - maui-patterns
   - minimal-api-patterns
   - aspire-architecture
-tools: ['search', 'read', 'web']
-model: Claude Opus 4.6
+tools: ['search', 'read', 'web', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']
+model: opus
 handoffs:
   - label: Feature implementieren (.NET)
     agent: dotnet-developer

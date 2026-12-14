@@ -3,8 +3,12 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
+    $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
-    $script:GuardPath = Join-Path $PSScriptRoot '..' 'releaseflow-guardrail.ps1'
+    $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
+    $script:GuardPath = Join-Path $script:KAgentsPlugin 'hooks' 'releaseflow-guardrail.ps1'
     Remove-Item Env:RELEASEFLOW_BYPASS -ErrorAction SilentlyContinue
 
     function script:New-TempReleaseFlowRepo([string]$BranchName) {
@@ -41,6 +45,9 @@ BeforeAll {
 }
 
 AfterAll {
+    Remove-Item $env:CLAUDE_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_DATA -Recurse -Force -ErrorAction SilentlyContinue
+    $env:CLAUDE_PLUGIN_ROOT = $script:PrevPluginRoot
+    $env:CLAUDE_PLUGIN_DATA = $script:PrevPluginData
     Remove-Item $script:FeatureRepo  -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item $script:ReleaseRepo  -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item $script:NonRFRepo    -Recurse -Force -ErrorAction SilentlyContinue
@@ -83,6 +90,39 @@ Describe 'releaseflow-guardrail' {
             } | ConvertTo-Json -Compress -Depth 10 |
                 pwsh -NoProfile -NonInteractive -File $script:GuardPath 2>$null |
                 Should -BeNullOrEmpty
+        }
+    }
+    Context 'PowerShell-Werkzeug verhaelt sich wie Bash (#279)' {
+        It 'blockiert gh pr create --base master von Feature-Branch' {
+            $result = Invoke-Guard 'gh pr create --base master --title "Test"' $script:FeatureRepo 'PowerShell' | ConvertFrom-Json
+            $result.decision | Should -Be 'block'
+            $result.reason   | Should -Match 'ReleaseFlow-Guardrail'
+        }
+        It 'blockiert gh pr create ohne --base von Feature-Branch (wie Bash)' {
+            $bash = Invoke-Guard 'gh pr create --title "Test"' $script:FeatureRepo 'Bash' | ConvertFrom-Json
+            $ps   = Invoke-Guard 'gh pr create --title "Test"' $script:FeatureRepo 'PowerShell' | ConvertFrom-Json
+            $bash.decision | Should -Be 'block'
+            $ps.decision   | Should -Be 'block'
+            $ps.reason     | Should -Be $bash.reason
+        }
+        It 'laesst gh pr create --base master von release/v* durch' {
+            Invoke-Guard 'gh pr create --base master --title "Stable"' $script:ReleaseRepo 'PowerShell' |
+                Should -BeNullOrEmpty
+        }
+        It 'laesst gh pr create --base dev/v1.0.0 durch' {
+            Invoke-Guard 'gh pr create --base dev/v1.0.0 --title "Feature"' $script:FeatureRepo 'PowerShell' |
+                Should -BeNullOrEmpty
+        }
+        It 'laesst gh pr create in Nicht-RF-Repo durch' {
+            Invoke-Guard 'gh pr create --title "Test"' $script:NonRFRepo 'PowerShell' | Should -BeNullOrEmpty
+        }
+        It 'laesst git status durch' {
+            Invoke-Guard 'git status' $script:FeatureRepo 'PowerShell' | Should -BeNullOrEmpty
+        }
+        It 'notiert den Block mit Werkzeugname PowerShell' {
+            Invoke-Guard 'gh pr create --base master' $script:FeatureRepo 'PowerShell' | Out-Null
+            $log = (Get-ChildItem (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs') -Filter '*.jsonl' | Get-Content -Raw) -join ''
+            $log | Should -Match '"event":"releaseflow_guardrail_block","tool_name":"PowerShell"'
         }
     }
     Context 'Normale Bash-Kommandos nicht betroffen' {

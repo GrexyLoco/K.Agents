@@ -4,8 +4,8 @@ description: "PowerShell testing with Pester 5.6.x — unit tests, integration t
 skills:
   - conventional-commits
   - pester-patterns
-tools: ['search', 'read', 'edit', 'execute']
-model: Claude Sonnet 4.6
+tools: ['search', 'read', 'edit', 'execute', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell']
+model: sonnet
 handoffs:
   - label: Code Review anfordern
     agent: code-reviewer

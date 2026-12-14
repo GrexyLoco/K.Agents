@@ -23,6 +23,7 @@ jobs:
           $failed = 0
 
           $scriptPath = Join-Path $env:GITHUB_WORKSPACE 'plugins/kagents/hooks/commit-msg.ps1'
+          $botScript = Join-Path $env:GITHUB_WORKSPACE 'scripts/Test-BotCommitMessage.ps1'
 
           foreach ($sha in $commits) {
             # Merge-Commits ueberspringen (mehr als 1 Parent)
@@ -44,6 +45,14 @@ jobs:
             $tmpFile = [System.IO.Path]::GetTempFileName()
             try {
               [System.IO.File]::WriteAllText($tmpFile, $msg, [System.Text.UTF8Encoding]::new($false))
+
+              # Bekannte Bot-Commits (ReleaseFlow, consumer-hooks) ueberspringen; sonst volle Pruefung
+              & pwsh -NoProfile -File $botScript $tmpFile
+              if ($LASTEXITCODE -eq 0) {
+                Write-Output "SKIP (bot): $sha"
+                continue
+              }
+
               & pwsh -NoProfile -File $scriptPath $tmpFile
               if ($LASTEXITCODE -ne 0) {
                 Write-Error "FAIL: $sha"

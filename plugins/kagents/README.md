@@ -18,9 +18,10 @@ Kuratierte Sammlung von Custom Agents und Skills für VS Code Copilot, Visual St
 
 | Agent | Beschreibung | Model |
 |-------|-------------|-------|
-| Planning Agent | Feature-Planung → GitHub Issues/Milestones | Opus |
+| Planning Agent | Feature-Planung → GitHub Issues/Milestones (legt über `gh` erst nach deiner Freigabe an; ohne Anmeldung gibt er die Texte aus) | Opus |
 | App Architect | .NET/Blazor/MAUI Architektur, Modular Monolith | Opus |
 | Automation Architect | CI/CD, Workflows, Release-Strategie | Opus |
+| .NET Architect | .NET-Technologieauswahl, Refactoring-Pläne | Opus |
 
 ### 1.2.3 Implementierung
 
@@ -46,6 +47,13 @@ Kuratierte Sammlung von Custom Agents und Skills für VS Code Copilot, Visual St
 |-------|-------------|-------|
 | Documentation | README, Changelog, API-Docs | Sonnet |
 | Git Forensics | Blame, Bisect, Conventional Commits | Sonnet |
+| Commit Messenger | Commit-Nachrichten formulieren und prüfen | Sonnet |
+
+### 1.2.6 Werkzeuge und Modelle
+
+Dieselben Agent-Dateien gelten für Copilot und Claude Code. Das Feld `tools` nennt deshalb beide Schreibweisen, `model` genau einen Claude-Code-Wert (`opus`, `sonnet`, `haiku`). Agents ohne `edit` haben kein Datei-Schreibwerkzeug. Zuordnung: [INSTALLATION.md](../../INSTALLATION.md#188-tool-namen-und-modelle).
+
+In Claude Code heißen die Agents `kagents:<Name>`, z. B. `kagents:.NET Developer`.
 
 ## 1.3 Skills (49)
 
@@ -73,7 +81,7 @@ Ausführbare PowerShell-Scripts für KI-Agenten zur deterministischen ReleaseFlo
 
 | Tool | Beschreibung |
 |------|-------------|
-| `releaseflow/Get-ReleaseTrain` | Train-Status, Phase, erlaubte Branches, Milestone, blockierende Issues |
+| `releaseflow/Get-ReleaseTrain` | Train-Status, Phase, erlaubte Branches, Milestone, blockierende Issues; enthält die eine Zug-Regel (Milestone + Draft + dev/release-Branch), die auch der Push-Guardrail nutzt |
 | `releaseflow/Invoke-ReleaseConflictFix` | ReleaseFlow-spezifischer Merge-Konflikt-Workflow |
 
 ## 1.5 Skill-Mechanismus
@@ -130,15 +138,15 @@ Die Antwort sollte Claude CLI, Copilot CLI und den Orchestrator erwaehnen.
 
 ## 1.8 MCP-Server
 
-K.Agents bringt vorkonfigurierte MCP-Server mit. Bei Plugin-Installation werden alle MCPs automatisch registriert.
+K.Agents bringt einen vorkonfigurierten MCP-Server mit. Bei Plugin-Installation wird er automatisch registriert.
 
 ### 1.8.1 Inkludierte MCPs
 
 | MCP | Typ | Funktion | Genutzt von |
 |-----|-----|----------|-------------|
-| **Microsoft Learn** | HTTP | Offizielle MS/Azure Dokumentation, Code-Samples | `app-architect`, `dotnet-developer`, `azure-specialist`, `documentation` |
-| **NuGet** | STDIO | Package-Management, Vulnerabilities, READMEs | `dotnet-developer`, `security-auditor`, `app-architect` |
-| **GitHub** | STDIO | Repos, Issues, PRs, Code Search, Workflows | `planning`, `code-reviewer`, `git-forensics`, `automation-architect` |
+| **Microsoft Learn** | HTTP | Offizielle MS/Azure Dokumentation, Code-Samples | `azure-specialist`, `database-engineer`, `dotnet-developer`, `powershell-engineer` |
+
+Einen GitHub-MCP liefert das Plugin nicht mit. Für GitHub (Issues, PRs, Workflows) nutzen die Agents die `gh`-CLI.
 
 ### 1.8.2 MCP-Status pruefen
 
@@ -156,33 +164,37 @@ Falls ein MCP nach Installation fehlt:
 
 ```bash
 # Microsoft Learn (HTTP, keine lokale Installation noetig)
-claude mcp add microsoftdocs/mcp --url https://learn.microsoft.com/api/mcp
-
-# NuGet (benoetigt .NET SDK / dnx)
-claude mcp add com.microsoft/nuget
-
-# GitHub (benoetigt lokale github-mcp-server Installation)
-claude mcp add io.github.github/github-mcp-server
+claude mcp add --transport http microsoftdocs https://learn.microsoft.com/api/mcp
 ```
 
-### 1.8.4 GitHub MCP: Credentials
+### 1.8.4 GitHub-MCP selbst ergaenzen (optional)
 
-Standard: CLI-Auth via `gh auth token`.
-Override: Umgebungsvariable `GITHUB_TOKEN` setzen.
+Nach dem Update von 1.21 oder aelter verschwindet der fruehere GitHub-Server des Plugins. Wer ihn braucht, traegt ihn selbst ein. Der Token kommt aus der Umgebungsvariable `GITHUB_PERSONAL_ACCESS_TOKEN`, nie als Klartext in eine Datei oder den Befehl. Eintrag in der `.mcp.json` des Projekts (Claude Code ersetzt `${…}` beim Start):
 
-```powershell
-# GITHUB_TOKEN setzen (optional)
-$env:GITHUB_TOKEN = (gh auth token)
+```json
+{
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" }
+    }
+  }
+}
 ```
+
+Vollstaendige Anleitung, auch fuer VS Code: [INSTALLATION.md](../../INSTALLATION.md#162-mcp-server).
 
 ## 1.9 Logging & Audit-Trail
 
-K.Agents loggt alle Agent-Aktivitaeten automatisch via Hooks.
+K.Agents notiert Blockaden und Umgehungen der Schutz-Hooks immer (ohne Befehlstext: nur Zeit, Sitzung, Ereignis, Werkzeug, Mustername). Das Protokoll jedes Werkzeugaufrufs ist standardmäßig aus und per Plugin-Einstellung `tool_logging` zuschaltbar. Ohne `CLAUDE_PLUGIN_DATA` (z. B. Copilot) wird nichts protokolliert.
+
+Alle Prüfungen vor einem Aufruf laufen in einem PowerShell-Prozess (`hooks/pre_tool_use.ps1`). Kann der `secret-scanner` nicht prüfen, blockiert er jeden Aufruf. Die übrigen Wächter blockieren dann nur, wenn ihre schnelle Vorprüfung anschlägt (riskantes Wort im Befehl, `git push` oder `gh pr …`, Schreiben einer `.ps1`-Datei). Die Antwort nennt den Grund. Fehlt `pwsh` oder ist `pre_tool_use.ps1` selbst nicht vorhanden oder defekt, läuft **keine** Prüfung, und der Aufruf geht ungeprüft durch. Läuft der Hook in sein Zeitlimit (in Claude Code standardmäßig 600 Sekunden), bricht Claude Code ihn ab, verwirft seine Antwort und führt den Aufruf ohne diese Prüfung weiter ([Quelle](https://code.claude.com/docs/en/hooks#timeouts)).
 
 ### 1.9.1 Log-Verzeichnis
 
 ```
-${CLAUDE_PLUGIN_ROOT}/logs/
+${CLAUDE_PLUGIN_DATA}/logs/
 ├── 2026-04-05.jsonl
 ├── 2026-04-06.jsonl
 └── ...
@@ -192,34 +204,48 @@ Format: **JSONL** — eine JSON-Zeile pro Event, ein File pro Tag.
 
 ### 1.9.2 Events
 
+Immer notiert (ohne Befehlstext, Dateipfad oder Inhalt; nur `timestamp`, `session_id`, `event`, `tool_name`, optional `pattern_name`):
+
 | Event | Trigger |
 |-------|---------|
-| `agent_start` | Agent beginnt Aufgabe (pre_tool_call) |
-| `agent_handoff` | Delegation an anderen Agenten |
-| `agent_complete` | Agent fertig |
-| `error` | Fehler aufgetreten |
-| `fallback` | CLI-Wechsel wegen Rate Limit |
+| `destructive_guard_block` / `destructive_guard_bypass` | destructive-command-guard blockiert (Mustername) / Bypass genutzt |
+| `secret_scanner_block` / `secret_scanner_bypass` | secret-scanner blockiert (Mustername) / Bypass genutzt |
+| `releaseflow_guardrail_block` / `releaseflow_guardrail_bypass` | releaseflow-guardrail blockiert (Check-Name) / Bypass genutzt |
+| `lint_guard_block` / `lint_guard_bypass` | crossplatform-lint-guard blockiert (Regelname) / Bypass genutzt |
+
+Nur mit `tool_logging` = `true` (enthält Auszüge der Eingaben, gekürzt auf 200 Zeichen, bekannte Secret-Muster geschwärzt; Commit-Nummern bleiben lesbar, wo der secret-scanner sie erlaubt):
+
+| Event | Trigger |
+|-------|---------|
+| `pre_tool_use` | vor jedem Werkzeugaufruf (Bash, PowerShell, Write, Edit, NotebookEdit) |
+| `post_tool_use` / `post_tool_use_failure` | nach dem Aufruf, Erfolg bzw. Fehler |
+| `session_summary` | beim Wechsel der Sitzung, Zusammenfassung der vorigen |
 
 ### 1.9.3 Log analysieren
 
-```powershell
-# Alle Fehler von heute
-Get-Content (Join-Path $env:CLAUDE_PLUGIN_ROOT 'logs' "$(Get-Date -Format 'yyyy-MM-dd').jsonl") |
-    ConvertFrom-Json |
-    Where-Object { $_.event -eq 'error' }
+`CLAUDE_PLUGIN_DATA` ist nur in den Hook-Prozessen gesetzt, nicht in der eigenen Shell. Vorher selbst setzen, z. B. auf den dokumentierten Ort `~/.claude/plugins/data/<plugin-id>/`:
 
-# Haeufigkeit pro Agent
-Get-Content (Join-Path $env:CLAUDE_PLUGIN_ROOT 'logs' '*.jsonl') |
+```powershell
+$env:CLAUDE_PLUGIN_DATA = Join-Path $HOME '.claude' 'plugins' 'data' '<plugin-id>'
+
+# Alle Blockaden
+Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' '*.jsonl') |
     ConvertFrom-Json |
-    Group-Object agent |
+    Where-Object { $_.event -like '*_block' }
+
+# Haeufigkeit pro Muster
+Get-Content (Join-Path $env:CLAUDE_PLUGIN_DATA 'logs' '*.jsonl') |
+    ConvertFrom-Json |
+    Group-Object pattern_name |
     Sort-Object Count -Descending
 ```
 
 ### 1.9.4 Log-Rotation
 
+Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14, höchstens 365) gelöscht. Manuell (mit gesetztem `CLAUDE_PLUGIN_DATA`, siehe oben; `<Plugin-Ordner>` ist der Installationsordner des Plugins unter `~/.claude/plugins/cache/`):
+
 ```powershell
-# Logs aelter als 30 Tage loeschen
-& (Join-Path $PSScriptRoot 'scripts' 'cleanup-logs.ps1') -RetentionDays 30
+& '<Plugin-Ordner>/tools/cleanup-logs.ps1' -RetentionDays 14
 ```
 
 ## 1.10 ReleaseFlow-Guardrail
@@ -233,8 +259,22 @@ Branching-Prozess umgehen wuerden.
 | Kommando | Geprueft | Erlaubt |
 |----------|----------|---------|
 | `gh pr create --base master` | Head-Branch muss `release/v*` sein | Nur Stable-PRs |
-| `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen |
-| `gh pr merge` | Head-Branch muss `release/v*` sein | Nur von release-Branches |
+| `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen (nur in Repos ohne `auto-pr.yml`, auf Befehl des Users) |
+| `gh pr merge` | Ziel des PR (Nummer, URL oder Branch, sonst der PR des aktuellen Branches) | Ziel nicht `master`/`main`, oder Aufruf von `release/v*`. Steht das Ziel in einer Variable oder ist es nicht abfragbar, blockiert der Aufruf |
+| `git push` auf `feature/*` oder `fix/*` | Es muss ein aktiver Release-Train existieren | Nur mit aktivem Train; nach dem Freeze nur `fix/*` |
+
+> **Hinweis:** In ReleaseFlow-Repos legt `auto-pr.yml` den PR fuer `feature/*` und `fix/*` beim Push an
+> (Retry: `gh workflow run auto-pr.yml --ref <branch>`). `gh pr create` ist nur die Ausnahme fuer Repos
+> ohne `auto-pr.yml` und nur auf ausdruecklichen Befehl des Users.
+
+Geprüft werden nur Befehle, die ausgeführt würden, in Bash und PowerShell: auch hinter `&&`, in `$( )`, in
+`bash -c "…"` und mit Optionen davor (`gh -R owner/repo pr create`, `git -C <pfad> push`). Bei `git -C <pfad>` zählen
+Repo und Branch dieses Pfads, wenn er fest angegeben ist und existiert. `--base x`, `--base=x` und `-B x` sind gleichwertig.
+
+Text blockiert nicht: Suchmuster (`rg "gh pr create"`), Commit-Nachrichten, `--body` und `--title`, Heredocs, Kommentare.
+Zwei Ausnahmen, in denen wie früher der ganze Text zählt: Der Befehl ist nicht sicher lesbar (offene Anführungszeichen,
+Befehl aus einer Variable), oder ein unbekanntes Programm bzw. eine Skriptdatei könnte den Text ausführen
+(`npx x "git push"`).
 
 ### 1.10.2 ReleaseFlow-Branching-Modell
 
@@ -247,9 +287,11 @@ feature/* oder fix/*  →  dev/vX.Y.Z  →  release/vX.Y.Z  →  master
 Der Guardrail ist nur aktiv in Repos, die ReleaseFlow verwenden. Erkennungs-Marker:
 
 - `.releaseflow` Datei im Repo-Root
-- `releaseflow.json` Datei im Repo-Root
+- `releaseflow.json` Datei im Repo-Root oder `.github/releaseflow.json`
 - `action.yml` mit `K.Actions.ReleaseFlow`-Referenz
 - `.github/workflows/*.yml` mit `K.Actions.ReleaseFlow`-Referenz
+
+Der Arbeitsordner darf ein Unterordner sein, es zählt der Stammordner des Repos.
 
 ### 1.10.4 Break-Glass
 
@@ -271,10 +313,10 @@ Remove-Item Env:RELEASEFLOW_BYPASS
 
 ### 1.10.5 Guardrail deaktivieren
 
-Der Guardrail ist Teil der K.Agents Hooks. Er kann per Uninstall-Script deaktiviert werden:
+Der Guardrail ist Teil der K.Agents Hooks. Wer die Hooks ohne Plugin nutzt, trägt sie mit `tools/Install-Hooks.ps1` ein (alle Wächter aus `hooks/hooks.json`, ohne Protokoll; bei aktivem Plugin nur mit `-Force`) und entfernt sie per Uninstall-Script, dann alle Wächter zusammen. `Uninstall-Hooks.ps1` und `Install-Hooks.ps1 -Uninstall` verwenden dieselbe Logik und entfernen nur K.Agents-Hooks (eigene Hook-Skripte aus einem Ordner `…/kagents/hooks` bzw. `…/kagents/<Version>/hooks` (auch `k-agents`/`k_agents`) oder dem Hooks-Ordner der Installation); fremde Hooks und Einstellungen bleiben erhalten, nicht eindeutig zuordenbare Einträge werden behalten und genannt. `-WhatIf` zeigt vorab, was entfernt würde (nur bei `Uninstall-Hooks.ps1`):
 
 ```powershell
-& (Join-Path $PSScriptRoot 'scripts' 'Uninstall-Hooks.ps1')
+& (Join-Path $PSScriptRoot 'tools' 'Uninstall-Hooks.ps1')
 ```
 
 ## 1.11 Lizenz

@@ -97,16 +97,7 @@ model_aliases:
 
 ### 1.3.2 Direkter Ollama-Zugriff ohne Alias
 
-**Hauptpfad für VS-Code-Agents** — direkt im `.agent.md`-Frontmatter:
-
-```yaml
----
-name: My Local Agent
-model: mistral:7b   # ':' im Namen → K.Switchboard routet automatisch zu Ollama
----
-```
-
-Eigene API-Clients (Python-SDK, CLI, etc.) übergeben `mistral:7b` einfach als Modellname — der Doppelpunkt sorgt automatisch für Ollama-Routing.
+Eigene API-Clients (Python-SDK, CLI, etc.) übergeben `mistral:7b` einfach als Modellname — der Doppelpunkt sorgt automatisch für Ollama-Routing. Das `model`-Feld in einer `.agent.md` ist dafür kein Weg (siehe 1.5.1).
 
 Vollständige Konfigurationsdokumentation: [`config.example.yaml`](config.example.yaml)
 
@@ -156,16 +147,9 @@ K.Switchboard routet anhand des `model`-Felds im Anthropic-Request-Body. Ein Ali
 
 ### 1.5.1 VS-Code-Agents (`.agent.md`)
 
-Das `model`-Feld im `.agent.md`-Frontmatter ist laut [VS-Code-Dokumentation](https://code.visualstudio.com/docs/copilot/customization/custom-agents) ein einzelner Modellname oder eine priorisierte Liste. VS Code versucht das erste verfügbare Modell. Lokale Switchboard-Aliase sollten daher immer mit einem offiziell verfügbaren Fallback kombiniert werden:
+Das `model`-Feld im `.agent.md`-Frontmatter ist laut [VS-Code-Dokumentation](https://code.visualstudio.com/docs/copilot/customization/custom-agents) ein einzelner Modellname oder eine priorisierte Liste. VS Code versucht das erste verfügbare Modell.
 
-```yaml
----
-name: My Coding Agent
-model:
-  - local-coder          # Über K.Switchboard → Ollama (wenn Switchboard läuft)
-  - claude-sonnet-latest  # Fallback wenn local-coder nicht verfügbar
----
-```
+Die Agents in `plugins/kagents/` nennen keine lokalen Modelle: Copilot Chat läuft nicht über K.Switchboard (siehe 1.4.4), und Claude Code ignoriert Modelllisten im Agent-Kopf. Ein lokales Modell erreichst du über den Client: `ANTHROPIC_BASE_URL` setzen (siehe 1.4) und den Alias als Modellnamen senden (siehe 1.5.2).
 
 > **Hinweis:** Nur `.agent.md`-Dateien und Handoff-Definitionen unterstützen das `model`-Feld. `.instructions.md`-Dateien, Skills und Tools haben **kein** `model`-Feld — sie erben das Modell vom aufrufenden Agent. Quelle: [VS-Code Custom Instructions Doku](https://code.visualstudio.com/docs/copilot/customization/custom-instructions).
 
@@ -188,6 +172,8 @@ model:
   - local-coder          # VS Code prüft: ist dieses Modell verfügbar?
   - claude-sonnet-latest  # Falls nicht: nächstes in der Liste
 ```
+
+Die Agents in `plugins/kagents/` nutzen keine Modellliste (siehe 1.5.1).
 
 ### 1.6.2 Ebene 2 — Switchboard-Fallback-Kette (nach gescheiterter Request)
 

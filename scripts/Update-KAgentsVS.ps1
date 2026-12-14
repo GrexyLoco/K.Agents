@@ -101,7 +101,7 @@ foreach ($name in $knownSkills) {
     }
 }
 
-# --- Phase 2: Aktuelle Version kopieren (VS Code-spezifische Tools entfernen) ---
+# --- Phase 2: Aktuelle Version kopieren (Claude-Code-Tools und Modell entfernen) ---
 
 $copiedAgents = 0
 if ($copilotPluginInstalled) {

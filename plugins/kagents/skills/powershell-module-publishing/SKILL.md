@@ -1,6 +1,6 @@
 ---
 name: powershell-module-publishing
-description: PowerShell-Modul Publishing — Manifest Design, GitHub Packages, PowerShell Gallery, Versioning. USE FOR: designing publishable modules, configuring module feeds, automating version bumps. DO NOT USE FOR: module testing (use pester-patterns) or module design patterns (use powershell-module-design).
+description: "PowerShell-Modul Publishing — Manifest Design, GitHub Packages, PowerShell Gallery, Versioning. USE FOR: designing publishable modules, configuring module feeds, automating version bumps. DO NOT USE FOR: module testing (use pester-patterns) or module design patterns (use powershell-module-design)."
 ---
 
 # 1. PowerShell Module Publishing

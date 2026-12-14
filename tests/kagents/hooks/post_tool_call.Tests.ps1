@@ -3,10 +3,17 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
+    $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
+    $script:PrevToolLogging = $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING
     $script:PluginRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     $env:CLAUDE_PLUGIN_ROOT = $script:PluginRoot
-    $script:GuardPath = Join-Path $PSScriptRoot '..' 'post_tool_call.ps1'
-    $script:LogFile   = Join-Path $script:PluginRoot 'logs' "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
+    $script:PluginData = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
+    $env:CLAUDE_PLUGIN_DATA = $script:PluginData
+    $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = 'true'
+    $script:GuardPath = Join-Path $script:KAgentsPlugin 'hooks' 'post_tool_call.ps1'
+    $script:LogFile   = Join-Path $script:PluginData 'logs' "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
 
     function script:Invoke-Hook([hashtable]$HookData) {
         $HookData | ConvertTo-Json -Compress -Depth 10 |
@@ -25,7 +32,10 @@ BeforeAll {
 }
 
 AfterAll {
-    Remove-Item $script:PluginRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $script:PluginRoot, $script:PluginData -Recurse -Force -ErrorAction SilentlyContinue
+    $env:CLAUDE_PLUGIN_ROOT = $script:PrevPluginRoot
+    $env:CLAUDE_PLUGIN_DATA = $script:PrevPluginData
+    $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = $script:PrevToolLogging
 }
 
 Describe 'post_tool_call' {

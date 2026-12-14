@@ -16,7 +16,7 @@
 
 ## Konventionen (für jeden ausführenden Subagenten)
 
-- Repo-Root `c:\Users\gkump\source\repos\1d70f\K.Agents`. Switchboard: `k.switchboard.net/src/K.Switchboard/`, Tests: `k.switchboard.net/tests/K.Switchboard.Tests/`.
+- Repo-Root `<repo-root>`. Switchboard: `k.switchboard.net/src/K.Switchboard/`, Tests: `k.switchboard.net/tests/K.Switchboard.Tests/`.
 - ALREADY auf Branch `feature/268-resource-gate-plus2` — NICHT wechseln/pushen.
 - Build/Test aus `k.switchboard.net/`: `dotnet build` · `dotnet test` (TUnit; ganze Suite läuft).
 - **VOR jedem Commit-Schritt, der C# ändert: `dotnet format K.Switchboard.slnx` aus `k.switchboard.net/`** (CI-Gate, nicht in build/test). Keine kompakten Multi-Initializer-Zeilen.

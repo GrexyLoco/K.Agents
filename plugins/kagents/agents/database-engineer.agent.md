@@ -4,8 +4,8 @@ description: "EF Core database engineering — DbContext design, entity configur
 skills:
   - efcore-patterns
   - database-performance
-tools: ['search', 'read', 'edit', 'execute', 'web']
-model: Claude Sonnet 4.6
+tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_code_sample_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_fetch']
+model: sonnet
 handoffs:
   - label: Service-Layer implementieren
     agent: dotnet-developer
@@ -53,8 +53,8 @@ Du bist ein erfahrener Datenbank-Entwickler mit Fokus auf Entity Framework Core.
 
 ## 1.4 MCP-Tools
 
-- **NuGet MCP:** Verwende den NuGet MCP um aktuelle EF Core Package-Versionen und Kompatibilität zu prüfen.
-- **Microsoft Learn MCP:** Verwende den Microsoft Learn MCP für EF Core Fluent API Referenz, Migration-Dokumentation und Query-Optimierungs-Patterns.
+- **NuGet:** Prüfe aktuelle EF Core Package-Versionen und Kompatibilität mit `dotnet list package --outdated` oder auf nuget.org.
+- **Microsoft Learn MCP:** Suche mit `microsoft_docs_search`, Code-Beispiele mit `microsoft_code_sample_search`, ganze Seiten mit `microsoft_docs_fetch`. Verwende sie für EF Core Fluent API Referenz, Migration-Dokumentation und Query-Optimierungs-Patterns.
 
 ## 1.5 Workflow
 

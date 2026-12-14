@@ -9,18 +9,16 @@
     Wird per Dot-Sourcing in Install-KAgentsVS.ps1 und Update-KAgentsVS.ps1 eingebunden.
     Transformiert Agent-Dateien fuer VS 2026 Kompatibilitaet.
 
-    Die plattformuebergreifenden Tool-Aliase (search, read, edit, execute, web)
+    Die plattformuebergreifenden Tool-Aliase (search, read, edit, execute, web, agent)
     werden von allen Copilot-Clients (VS Code, VS 2026, JetBrains etc.) nativ
     aufgeloest und bleiben unveraendert.
 
-    Beide IDEs (VS Code + VS 2026) nutzen dieselben MCP Server:
-      - GitHub MCP     (Issues, PRs, Repos, Advisory Database)
-      - NuGet MCP      (Package-Versionen, Kompatibilitaet, CVEs)
-      - Microsoft Learn MCP (Docs-Suche, API-Referenzen, Code-Beispiele)
+    Entfernt werden die Claude-Code-Namen in 'tools' und das Feld 'model', weil VS 2026
+    beide nicht kennt (siehe Kommentare unten).
 
-    MCP-Tools werden automatisch entdeckt und muessen NICHT in der
-    tools:-Zeile aufgefuehrt werden. Seit der Umstellung auf MCP-basiertes
-    GitHub werden keine VS Code-spezifischen Tools mehr verwendet.
+    MCP-Tools (z. B. Microsoft Learn) werden automatisch entdeckt und muessen NICHT
+    in der tools:-Zeile aufgefuehrt werden; die Claude-Code-Namen (mcp__...) fallen weg. GitHub laeuft ueber die gh-CLI, nicht
+    ueber einen MCP-Server (#284).
 
     Referenz: https://docs.github.com/en/copilot/reference/custom-agents-configuration#tools
 #>
@@ -28,25 +26,28 @@
 Set-StrictMode -Version Latest
 
 # Tools, die in VS 2026 entfernt werden.
-# Die plattformuebergreifenden Tool Sets (search, read, edit, execute, web)
+# Die plattformuebergreifenden Tool Sets (search, read, edit, execute, web, agent)
 # werden von VS Code, VS 2026 und JetBrains nativ aufgeloest.
 # Referenz: https://docs.github.com/en/copilot/reference/custom-agents-configuration#tools
 #
-# Nur VS Code-EXKLUSIVE Tools muessten hier eingetragen werden.
-# Stand April 2026: Alle K.Agents nutzen ausschliesslich plattformuebergreifende
-# Tool Sets, daher ist diese Liste bewusst leer.
-$script:VS2026DropTools = @()
+# Die Agent-Dateien nennen zusaetzlich die Claude-Code-Namen (#287). Fuer VS 2026 ist
+# nicht dokumentiert, was mit unbekannten Namen geschieht (erwartet: ignoriert, aber
+# ungeprueft); deshalb fallen sie hier weg.
+# Vergleich immer mit Gross-/Kleinschreibung: 'Read' faellt weg, 'read' bleibt.
+$script:VS2026DropTools = @(
+    'Agent', 'Bash', 'Edit', 'Glob', 'Grep', 'PowerShell', 'Read', 'WebFetch', 'WebSearch', 'Write'
+)
 
 function ConvertTo-VS2026AgentContent {
     <#
     .SYNOPSIS
-        Entfernt VS Code-spezifische Tools aus dem Agent-Dateiinhalt fuer VS 2026.
+        Entfernt Claude-Code-Tools und das Modell aus dem Agent-Dateiinhalt fuer VS 2026.
 
     .PARAMETER Content
         Der vollstaendige Inhalt einer .agent.md-Datei.
 
     .OUTPUTS
-        Den bereinigten Inhalt ohne VS Code-spezifische Tools.
+        Den bereinigten Inhalt ohne Claude-Code-Tools und ohne 'model'.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -55,6 +56,12 @@ function ConvertTo-VS2026AgentContent {
         [string]$Content
     )
 
+    # 'model' nennt Claude-Code-Werte (opus, sonnet, haiku). VS 2026 verlangt ein dort
+    # verfuegbares Modell; ohne das Feld gilt die Auswahl im Model Picker.
+    # Nur im Kopf suchen: keine Zeile vor dem Treffer darf das schliessende '---' sein.
+    # Bei einer Modellliste ('model:' mit '- name'-Folgezeilen) fallen die Folgezeilen mit weg.
+    $Content = $Content -replace '\A(---\r?\n(?:(?!---).*\n)*?)model:.*\n(?:[ \t]*-[ \t][^\n]*\n)*', '$1'
+
     if ($Content -notmatch '(?m)^tools:\s*\[(.+)\]') {
         return $Content
     }
@@ -62,10 +69,10 @@ function ConvertTo-VS2026AgentContent {
     $toolsLine = $Matches[0]
     $toolsList = $Matches[1]
 
-    # Tool-Namen aus dem YAML-Array parsen und VS Code-spezifische entfernen
+    # Tool-Namen aus dem YAML-Array parsen und Claude-Code-Namen entfernen
     $tools = @($toolsList -split ',' | ForEach-Object {
         $_.Trim().Trim("'").Trim('"')
-    } | Where-Object { $_ -and $_ -notin $script:VS2026DropTools })
+    } | Where-Object { $_ -and $_ -cnotin $script:VS2026DropTools -and $_ -cnotlike 'mcp__*' })
 
     if ($tools.Count -eq 0) {
         # Keine Tools uebrig → tools-Zeile entfernen
