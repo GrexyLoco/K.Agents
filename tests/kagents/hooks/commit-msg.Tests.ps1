@@ -3,7 +3,8 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
-    $script:CommitMsgPath = Join-Path $PSScriptRoot '..' 'commit-msg.ps1'
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:CommitMsgPath = Join-Path $script:KAgentsPlugin 'hooks' 'commit-msg.ps1'
     Remove-Item Env:KAGENTS_COMMIT_BYPASS -ErrorAction SilentlyContinue
 
     function script:Invoke-CommitMsg([string]$Message) {

@@ -1,0 +1,285 @@
+#Requires -Version 7.4
+Set-StrictMode -Version Latest
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
+
+<#
+.SYNOPSIS
+    Tests fuer #304: der releaseflow-guardrail reagiert auf ausgefuehrte Befehle, nicht auf Text.
+.DESCRIPTION
+    Die Faelle stehen in releaseflow-guardrail.cases.txt. gh ist durch Fake-Gh.ps1 ersetzt, das echte GitHub wird nie
+    angesprochen. Die Faelle laufen in diesem Prozess durch Invoke-ReleaseFlowGuard (#306), ein pwsh-Start je Fall dauerte
+    Minuten. Dass die Hooks als Prozess dasselbe antworten, pruefen wenige Faelle am echten Waechter und an pre_tool_use.ps1.
+#>
+
+BeforeDiscovery {
+    $cases = [System.Collections.Generic.List[hashtable]]::new()
+    $section = ''
+    foreach ($line in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'releaseflow-guardrail.cases.txt') -Encoding utf8)) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('##')) { continue }
+        if ($line -match '^\[(?:(?:ps|both)-)?(?:block|allow)\]$') { $section = $line.Trim('[', ']'); continue }
+        foreach ($tool in 'Bash', 'PowerShell') {
+            if ($section -notlike 'both-*' -and ($tool -eq 'PowerShell') -ne ($section -like 'ps-*')) { continue }
+            $cases.Add(@{ Id = $cases.Count; Cmd = $line; Tool = $tool; Block = $section -like '*block' })
+        }
+    }
+    $script:Cases = $cases
+}
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
+    $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
+    $script:PrevPath = $env:PATH
+    $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-cmd-$(New-Guid)"
+    $script:FakeBin = Join-Path $script:TempRoot 'bin'
+    New-Item -ItemType Directory -Path $script:FakeBin -Force | Out-Null
+    $env:CLAUDE_PLUGIN_ROOT = Join-Path $script:TempRoot 'plugin-root'
+    $env:CLAUDE_PLUGIN_DATA = Join-Path $script:TempRoot 'plugin-data'
+    Remove-Item Env:RELEASEFLOW_BYPASS -ErrorAction SilentlyContinue
+    $script:GuardPath = (Resolve-Path (Join-Path $script:KAgentsPlugin 'hooks' 'releaseflow-guardrail.ps1')).Path
+
+    Copy-Item (Join-Path $PSScriptRoot 'Fake-Gh.ps1') (Join-Path $script:FakeBin 'Fake-Gh.ps1')
+    if ($IsWindows) {
+        Copy-Item (Join-Path $PSScriptRoot 'Fake-Gh.ps1') (Join-Path $script:FakeBin 'gh.ps1')
+    } else {
+        $shim = Join-Path $script:FakeBin 'gh'
+        Set-Content -LiteralPath $shim -Encoding utf8NoBOM -Value @('#!/bin/sh', 'exec pwsh -NoProfile -NonInteractive -File "$(dirname "$0")/Fake-Gh.ps1" "$@"')
+        chmod +x $shim
+    }
+    $script:DataFile = Join-Path $script:TempRoot 'scenario.json'
+    function script:Set-Scenario([string]$Name, [hashtable]$PrBases = @{}) {
+        $scenario = . (Join-Path $PSScriptRoot 'train-scenarios.ps1') | Where-Object { $_.Name -eq $Name }
+        $scenario.Data['prBases'] = $PrBases
+        $scenario.Data['calls'] = Join-Path $script:TempRoot 'calls.log'
+        $scenario.Data | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:DataFile -Encoding utf8
+    }
+    Set-Scenario 'Milestone ohne Draft'
+    $env:KAGENTS_FAKE_GH_DATA = $script:DataFile
+    $env:PATH = $script:FakeBin + [System.IO.Path]::PathSeparator + $env:PATH
+
+    function script:New-Repo([string]$Name, [string]$Branch, [switch]$NoMarker) {
+        $path = Join-Path $script:TempRoot $Name
+        New-Item -ItemType Directory -Path (Join-Path $path '.github'), (Join-Path $path 'src') -Force | Out-Null
+        if (-not $NoMarker) { Set-Content -LiteralPath (Join-Path $path '.github' 'releaseflow.json') -Value '{}' }
+        Set-Content -LiteralPath (Join-Path $path 'README.md') -Value '# test'
+        git -C $path init --quiet 2>$null | Out-Null
+        git -C $path add . 2>$null | Out-Null
+        git -C $path -c user.email=test@test.com -c user.name=Test commit -m init --quiet 2>$null | Out-Null
+        git -C $path checkout -B $Branch --quiet 2>$null | Out-Null
+        git -C $path remote add origin 'https://github.com/Owner/Repo.git' 2>$null | Out-Null
+        $path
+    }
+    $script:Repo = New-Repo 'repo' 'feature/x'
+    $script:Other = New-Repo 'other' 'feature/y'
+    $script:Master = New-Repo 'main' 'master'
+    $script:Release = New-Repo 'rel' 'release/v1.0.0'
+    $script:Plain = New-Repo 'plain' 'feature/z' -NoMarker
+
+    function script:ConvertTo-HookInput([string]$Command, [string]$ToolName, [string]$Cwd) {
+        $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes('gh pr create'))
+        $text = $Command.Replace('<NL>', "`n").Replace('<OTHER>', $script:Other.Replace('\', '/')).Replace('<B64>', $encoded)
+        @{ tool_name = $ToolName; session_id = 'test'; cwd = $Cwd; tool_input = @{ command = $text } } | ConvertTo-Json -Compress -Depth 10
+    }
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1')
+    . $script:GuardPath -DefineOnly
+    # In diesem Prozess: liefert die Begruendung oder ''
+    function script:Invoke-Guard([string]$Command, [string]$ToolName = 'Bash', [string]$Cwd = $script:Repo) {
+        $reason = @(Invoke-ReleaseFlowGuard -HookData (ConvertTo-HookInput $Command $ToolName $Cwd | ConvertFrom-Json -AsHashtable))
+        $reason.Count | Should -BeLessOrEqual 1
+        if ($reason.Count) { $reason[0] } else { '' }
+    }
+    # Als eigener Prozess, wie Claude Code den Hook startet
+    function script:Invoke-GuardProcess([string]$Command, [string]$ToolName = 'Bash', [string]$Cwd = $script:Repo, [string]$GuardPath = $script:GuardPath) {
+        $out = ConvertTo-HookInput $Command $ToolName $Cwd | pwsh -NoProfile -NonInteractive -File $GuardPath 2>$null
+        $LASTEXITCODE | Should -Be 0
+        if ($out) { (@($out) -join '' | ConvertFrom-Json).reason } else { '' }
+    }
+}
+
+AfterAll {
+    $env:PATH = $script:PrevPath
+    Remove-Item Env:KAGENTS_FAKE_GH_DATA -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $script:TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    $env:CLAUDE_PLUGIN_ROOT = $script:PrevPluginRoot
+    $env:CLAUDE_PLUGIN_DATA = $script:PrevPluginData
+}
+
+Describe 'releaseflow-guardrail: Befehl oder Text (#304)' {
+    BeforeAll {
+        # Feste Antwort 'kein Zug' und gh ohne Antwort: spart die Aufrufe der Attrappe
+        Mock Get-TrainState { [pscustomobject]@{ State = 'None'; Reason = 'Test' } }
+        Mock gh { $global:LASTEXITCODE = 1 }
+    }
+    It '<Tool>, blockiert=<Block>: <Cmd>' -ForEach $CaseList {
+        $reason = Invoke-Guard $Cmd $Tool
+        if ($Block) { $reason | Should -Match 'ReleaseFlow-Guardrail' } else { $reason | Should -BeNullOrEmpty }
+    }
+} -ForEach @(@{ CaseList = $script:Cases })
+
+Describe 'releaseflow-guardrail: echter Prozess' {
+    BeforeAll {
+        # Kopie der Hooks mit fester Antwort 'kein Zug'
+        $script:PluginCopy = Join-Path $script:TempRoot 'plugin'
+        New-Item -ItemType Directory -Path (Join-Path $script:PluginCopy 'hooks'), (Join-Path $script:PluginCopy 'tools' 'releaseflow') -Force | Out-Null
+        Copy-Item (Join-Path $script:KAgentsPlugin 'hooks' '*.ps1') (Join-Path $script:PluginCopy 'hooks')
+        Set-Content -LiteralPath (Join-Path $script:PluginCopy 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1') -Value @(
+            'param([string]$Repo, [switch]$ActiveOnly)'
+            "[pscustomobject]@{ State = 'None'; Reason = 'Test' }"
+        )
+    }
+    It '<Hook>, <Tool>, blockiert=<Block>: <Cmd>' -TestCases @(
+        foreach ($hook in 'releaseflow-guardrail.ps1', 'pre_tool_use.ps1') {
+            @{ Hook = $hook; Tool = 'Bash'; Cmd = 'git push'; Block = $true }
+            @{ Hook = $hook; Tool = 'PowerShell'; Cmd = 'gh pr create --base master'; Block = $true }
+            @{ Hook = $hook; Tool = 'Bash'; Cmd = 'bash -c "gh pr merge 12"'; Block = $true }
+            @{ Hook = $hook; Tool = 'Bash'; Cmd = 'rg "gh pr create" .'; Block = $false }
+            @{ Hook = $hook; Tool = 'PowerShell'; Cmd = 'git commit -m "git push"'; Block = $false }
+        }
+    ) {
+        $reason = Invoke-GuardProcess $Cmd $Tool $script:Repo (Join-Path $script:PluginCopy 'hooks' $Hook)
+        if ($Block) { $reason | Should -Match 'ReleaseFlow-Guardrail' } else { $reason | Should -BeNullOrEmpty }
+    }
+}
+
+Describe 'releaseflow-guardrail: Ziel und Repo' {
+    It 'spricht die gh-Attrappe an, keine uebrig gebliebene Funktion einer anderen Testdatei' {
+        (Get-Command gh).Source | Should -BeLike "$script:FakeBin*"
+    }
+    It 'prueft bei git -C das genannte Repo, nicht den Arbeitsordner' {
+        $target = $script:Other.Replace('\', '/')
+        Invoke-Guard "git -C '$target' push" 'Bash' $script:Master | Should -Match "Branch 'feature/y'"
+        Invoke-Guard "git -C '$target' push" 'PowerShell' $script:Plain | Should -Match "Branch 'feature/y'"
+        Invoke-Guard 'git -C ../other push' 'Bash' $script:Master | Should -Match "Branch 'feature/y'"
+        Invoke-Guard 'git -C .. -C other push' 'Bash' $script:Master | Should -Match "Branch 'feature/y'"
+        Invoke-Guard "git -C '$($script:Plain.Replace('\', '/'))' push" 'Bash' $script:Repo | Should -BeNullOrEmpty
+        Invoke-Guard "git -C '$($script:Master.Replace('\', '/'))' push" 'Bash' $script:Repo | Should -BeNullOrEmpty
+    }
+    It 'sucht bei git -C in einem Unterordner die Marker im Stammordner des Repos' {
+        $target = "$($script:Other.Replace('\', '/'))/src"
+        Invoke-Guard "git -C '$target' push" 'Bash' $script:Master | Should -Match "Branch 'feature/y'"
+        Invoke-Guard 'git -C ../other/src push' 'PowerShell' $script:Plain | Should -Match "Branch 'feature/y'"
+        Invoke-Guard 'git -C src push' 'Bash' $script:Plain | Should -BeNullOrEmpty
+    }
+    It 'nimmt den Arbeitsordner, wenn der Ordner von git -C in keinem Repo liegt' {
+        Invoke-Guard 'cd src && git -C .. push' | Should -Match "Branch 'feature/x'"
+    }
+    It 'nimmt bei git -C mit Variable den Arbeitsordner' {
+        Invoke-Guard 'git -C "$DIR" push' | Should -Match "Branch 'feature/x'"
+    }
+    It 'behaelt die Meldungen der drei Pruefungen' {
+        Invoke-Guard 'gh -R o/r pr create -B main' | Should -Match 'Direkter main-Merge blockiert'
+        Invoke-Guard 'gh pr create -t x' | Should -Match 'Kein --base angegeben'
+        Invoke-Guard 'gh pr merge --squash 12' | Should -Match 'gh pr merge auf master/main \(unbekannt\) blockiert'
+    }
+    It 'fragt bei gh pr merge das Ziel der genannten Nummer ab, auch hinter Optionen' {
+        Set-Scenario 'Milestone ohne Draft' @{ '12' = 'dev/v1.0.0'; '13' = 'master' }
+        try {
+            Invoke-Guard 'gh pr merge 12 --squash' | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr merge --squash -t 13 12' | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr merge --squash 13' | Should -Match 'gh pr merge auf master blockiert'
+            Invoke-Guard 'gh pr merge 12 && gh pr merge 13' | Should -Match 'gh pr merge auf master blockiert'
+            Invoke-Guard 'gh -R Owner/Other pr merge 13' 'PowerShell' | Should -Match 'gh pr merge auf master blockiert'
+            Get-Content (Join-Path $script:TempRoot 'calls.log') | Select-Object -Last 1 | Should -Match 'pr view 13 --repo Owner/Other'
+        } finally { Set-Scenario 'Milestone ohne Draft' }
+    }
+    It 'fragt bei gh pr merge auch eine feste URL oder einen festen Branch ab (#308)' {
+        $url = 'https://github.com/Owner/Repo/pull/'
+        Set-Scenario 'Milestone ohne Draft' @{ current = 'dev/v1.0.0'; "${url}12" = 'dev/v1.0.0'; "${url}13" = 'master'; 'fix/a' = 'dev/v1.0.0'; 'fix/b' = 'master' }
+        try {
+            foreach ($tool in 'Bash', 'PowerShell') {
+                Invoke-Guard 'gh pr merge --squash' $tool | Should -BeNullOrEmpty
+                Invoke-Guard "gh pr merge ${url}12 --squash" $tool | Should -BeNullOrEmpty
+                Invoke-Guard "gh pr merge --squash '${url}13'" $tool | Should -Match 'gh pr merge auf master blockiert'
+                Invoke-Guard 'gh pr merge fix/a' $tool | Should -BeNullOrEmpty
+                Invoke-Guard 'gh pr merge -s fix/b' $tool | Should -Match 'gh pr merge auf master blockiert'
+                Invoke-Guard 'gh pr merge fix/gibt-es-nicht' $tool | Should -Match 'master/main \(unbekannt\) blockiert'
+            }
+        } finally { Set-Scenario 'Milestone ohne Draft' }
+    }
+    It 'kennt bei gh pr merge das Ziel nicht sicher und blockiert: <Cmd>' -TestCases @(
+        @{ Cmd = 'gh pr merge $PR --squash' }
+        @{ Cmd = 'gh pr merge --squash "$PR"' }
+        @{ Cmd = 'gh pr merge "https://github.com/Owner/Repo/pull/$PR"' }
+        @{ Cmd = 'gh pr merge $(gh pr list --json number --jq ".[0].number")' }
+        # Nicht sicher lesbar: Textsuche
+        @{ Cmd = 'gh pr merge $PR; $X; echo "a' }
+        @{ Cmd = 'gh pr merge --squash 13; $X; echo "a' }
+        @{ Cmd = 'gh pr merge 12; gh pr merge 13; $X; echo "a' }
+        @{ Cmd = 'gh pr merge fix/b; $X; echo "a' }
+    ) {
+        Set-Scenario 'Milestone ohne Draft' @{ current = 'dev/v1.0.0'; '12' = 'dev/v1.0.0'; '13' = 'master'; 'fix/b' = 'master' }
+        try { Invoke-Guard $Cmd | Should -Match 'gh pr merge auf master' } finally { Set-Scenario 'Milestone ohne Draft' }
+    }
+    It 'kennt das Ziel einer Variable auch im PowerShell-Werkzeug nicht: <_>' -ForEach 'gh pr merge $pr --squash', 'gh pr merge --squash "$pr"', 'gh pr merge $env:PR', 'gh pr merge (Get-Content nr.txt)' {
+        Set-Scenario 'Milestone ohne Draft' @{ current = 'dev/v1.0.0' }
+        try { Invoke-Guard $_ 'PowerShell' | Should -Match 'gh pr merge auf master' } finally { Set-Scenario 'Milestone ohne Draft' }
+    }
+    It '<Tool>: kennt bei gh pr merge ein Repo aus einer Variable nicht und blockiert: <Cmd>' -TestCases @(
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 -R $REPO' }
+        @{ Tool = 'Bash'; Cmd = 'gh -R "$REPO" pr merge 12 --squash' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 --repo=$REPO' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 --repo "o/$REPO"' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 -sR$REPO' }
+        @{ Tool = 'PowerShell'; Cmd = 'gh pr merge 12 -R $repo' }
+        @{ Tool = 'PowerShell'; Cmd = 'gh pr merge 12 --repo (Get-Content repo.txt)' }
+        # Nicht sicher lesbar: Textsuche
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 -R $REPO; $X; echo "a' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 -s --repo=$REPO; $X; echo "a' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge \<NL> 13; $X; echo "a' }
+    ) {
+        Set-Scenario 'Milestone ohne Draft' @{ current = 'dev/v1.0.0'; '12' = 'dev/v1.0.0'; '13' = 'master' }
+        try {
+            Invoke-Guard $Cmd $Tool | Should -Match 'gh pr merge auf master'
+            Invoke-Guard 'gh pr merge 12 -R Owner/Repo' $Tool | Should -BeNullOrEmpty
+        } finally { Set-Scenario 'Milestone ohne Draft' }
+    }
+    It 'laesst in der Textsuche einen erlaubten Aufruf durch: <Cmd>' -TestCases @(
+        @{ Cmd = 'gh pr merge 12 --squash; $X; echo "a' }
+        @{ Cmd = 'gh pr merge --squash; $X; echo "a' }
+        @{ Cmd = 'gh pr create --base dev/v1.0.0; $X; echo "a' }
+        @{ Cmd = 'gh pr create \<NL> --base dev/v1.0.0; $X; echo "a' }
+        @{ Cmd = 'gh pr create --base dev/v1.0.0; git rev-list --base=master; $X; echo "a' }
+    ) {
+        Set-Scenario 'Milestone ohne Draft' @{ current = 'dev/v1.0.0'; '12' = 'dev/v1.0.0' }
+        try { Invoke-Guard $Cmd | Should -BeNullOrEmpty } finally { Set-Scenario 'Milestone ohne Draft' }
+    }
+    It 'findet in einem Unterordner das Repo (#308)' {
+        $sub = Join-Path $script:Repo 'src'
+        Invoke-Guard 'git push' 'Bash' $sub | Should -Match "Branch 'feature/x'"
+        Invoke-Guard 'git push' 'PowerShell' $sub | Should -Match "Branch 'feature/x'"
+        Invoke-Guard 'gh pr create --base master' 'Bash' $sub | Should -Match 'Direkter master-Merge'
+        Invoke-Guard 'gh pr merge 12' 'Bash' $sub | Should -Match 'gh pr merge auf master'
+        # -C zaehlt ab dem Arbeitsordner, nicht ab dem Stammordner
+        Invoke-Guard 'git -C ../../other push' 'Bash' $sub | Should -Match "Branch 'feature/y'"
+        Invoke-Guard 'git push' 'Bash' (Join-Path $script:Plain 'src') | Should -BeNullOrEmpty
+        Invoke-Guard 'git push' 'Bash' (Join-Path $script:Master 'src') | Should -BeNullOrEmpty
+    }
+    It 'nimmt in einem Unterordner das innerste Repo (#308)' {
+        $inner = New-Repo 'repo/inner' 'feature/i' -NoMarker
+        try {
+            Invoke-Guard 'git push' 'Bash' (Join-Path $inner 'src') | Should -BeNullOrEmpty
+        } finally { Remove-Item -LiteralPath $inner -Recurse -Force }
+    }
+    It 'laesst auf release/v* den Stable-PR und den Merge durch' {
+        Invoke-Guard 'gh pr create -B master' 'Bash' $script:Release | Should -BeNullOrEmpty
+        Invoke-Guard 'gh -R o/r pr merge 3' 'PowerShell' $script:Release | Should -BeNullOrEmpty
+    }
+    It 'laesst git push bei laufendem Zug und auf master durch' {
+        Invoke-Guard 'git push' 'Bash' $script:Master | Should -BeNullOrEmpty
+        Set-Scenario 'Alpha'
+        try { Invoke-Guard 'git -C . push' | Should -BeNullOrEmpty } finally { Set-Scenario 'Milestone ohne Draft' }
+    }
+    It 'prueft ohne die Zerlegung den Text wie bisher: <Name>' -TestCases @(
+        @{ Name = 'Dateien fehlen'; Broken = $false }
+        @{ Name = 'Datei defekt'; Broken = $true }
+    ) {
+        $copy = Join-Path $script:TempRoot "hooks-$(New-Guid)"
+        New-Item -ItemType Directory -Path $copy | Out-Null
+        Copy-Item $script:GuardPath, (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1') $copy
+        if ($Broken) { foreach ($file in 'BashCommand.ps1', 'ExecutedCommand.ps1') { Set-Content -LiteralPath (Join-Path $copy $file) -Value "throw 'kaputt'" } }
+        $guard = Join-Path $copy 'releaseflow-guardrail.ps1'
+        Invoke-GuardProcess 'gh pr create --title x' 'Bash' $script:Repo $guard | Should -Match 'Kein --base'
+        Invoke-GuardProcess 'echo "gh pr create --base master"' 'PowerShell' $script:Repo $guard | Should -Match 'Direkter master-Merge'
+        Invoke-GuardProcess 'git status' 'Bash' $script:Repo $guard | Should -BeNullOrEmpty
+    }
+}

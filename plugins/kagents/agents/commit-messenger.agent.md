@@ -4,10 +4,8 @@ description: "Commit-Nachrichten generieren und validieren — Conventional Comm
 skills:
   - conventional-commits
   - releaseflow-domain
-tools: ['search', 'read', 'execute']
-model:
-  - local-fast
-  - Claude Sonnet 4.6
+tools: ['search', 'read', 'execute', 'Read', 'Grep', 'Glob', 'Bash', 'PowerShell']
+model: sonnet
 ---
 
 # 1. Commit Messenger

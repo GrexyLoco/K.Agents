@@ -97,7 +97,7 @@ git bisect good  # oder git bisect bad
 
 1. Commit via `git blame` oder `git log -S` finden
 2. Commit-Message auf Issue-Referenzen prüfen (`#42`, `fixes #42`)
-3. GitHub MCP: PR suchen der diesen Commit enthält
+3. PR suchen, der diesen Commit enthält: `gh pr list --search <sha> --state merged` oder `gh api "repos/{owner}/{repo}/commits/<sha>/pulls"` (Endpunkt in Anführungszeichen, sonst scheitert PowerShell an den Klammern)
 4. Issue aus PR-Beschreibung oder Linked Issues extrahieren
 
 ### 1.3.4 „Was hat sich zwischen Releases geändert?"

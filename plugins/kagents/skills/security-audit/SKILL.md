@@ -29,7 +29,7 @@ Für jede gefundene Schwachstelle dokumentiere:
 - **Exploitability:** Ist die Sicherheitslücke praktisch ausnutzbar?
 
 ### 1.2.2 GitHub Advisory Database
-- NuGet MCP: Package-Kontext und bekannte CVEs
+- `dotnet list package --vulnerable --include-transitive` bzw. nuget.org: Package-Kontext und bekannte CVEs
 - Suche nach Sicherheitslücken in Abhängigkeiten
 - Verlinke auf offizielle CVE-Datenbank
 

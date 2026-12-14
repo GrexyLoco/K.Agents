@@ -5,10 +5,20 @@
     Entfernt ausschliesslich K.Agents Hooks aus der Claude Code settings.json.
 
 .DESCRIPTION
-    Durchsucht die Claude Code settings.json nach Hook-Eintraegen, die
-    'kagents' im command-String enthalten, und entfernt
-    nur diese. Andere Hooks bleiben unangetastet.
-    Leere Hook-Arrays und der hooks-Key selbst werden aufgeraeumt.
+    Durchsucht die Claude Code settings.json nach Hook-Eintraegen, die nur eines
+    der eigenen Hook-Skripte (plugins/kagents/hooks/*.ps1, auch fruehere wie
+    on_error.ps1) starten, aus einem Ordner der auf (kagents|k-agents|k_agents)
+    [/Version]/hooks endet oder dem Hooks-Ordner dieser Installation, und
+    entfernt nur diese. Andere Hooks (auch solche, die nur "kagents" im Text
+    haben) bleiben unangetastet. Eintraege mit eigenem Skriptnamen oder
+    kagents-Pfad, die sich nicht eindeutig zuordnen lassen (anderer Ordner,
+    weiteres Skript, verkettete Befehle), bleiben erhalten und werden in der
+    Ausgabe genannt. Leere Matcher, leere Ereignisse und der hooks-Key werden
+    nur aufgeraeumt, wenn sie danach leer sind. Ohne Treffer wird die Datei
+    nicht neu geschrieben. Defektes JSON, Kommentare, doppelte Schluessel oder
+    ein hooks-Eintrag, der kein Objekt ist, brechen mit Meldung ab, die Datei
+    bleibt unveraendert. Gleiche Logik wie Install-Hooks.ps1 -Uninstall
+    (HookSettings.ps1).
 
 .PARAMETER Scope
     Deinstallations-Scope: 'user' (Standard) oder 'project'.
@@ -39,90 +49,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Pfad bestimmen
-if ($Scope -eq 'user') {
-    $settingsPath = Join-Path $env:USERPROFILE '.claude' 'settings.json'
-} else {
-    $settingsPath = Join-Path (Get-Location) '.claude' 'settings.json'
-}
+# Gemeinsame Logik mit Install-Hooks.ps1 -Uninstall
+. (Join-Path $PSScriptRoot 'HookSettings.ps1')
 
-if (-not (Test-Path $settingsPath)) {
-    Write-Output "Settings-Datei nicht gefunden: $settingsPath"
-    return
-}
-
-$settings = Get-Content $settingsPath -Raw | ConvertFrom-Json -AsHashtable
-
-if (-not $settings.ContainsKey('hooks')) {
-    Write-Output "Keine Hooks in: $settingsPath"
-    return
-}
-
-$hooks = $settings['hooks']
-$removedCount = 0
-
-# Jeden Hook-Typ durchgehen
-foreach ($hookType in @($hooks.Keys)) {
-    $matchers = $hooks[$hookType]
-    if ($matchers -isnot [System.Collections.IList]) {
-        continue
-    }
-
-    # Matcher filtern: nur behalten, die KEINE K.Agents-Hooks sind
-    $cleanedMatchers = [System.Collections.ArrayList]::new()
-    foreach ($matcher in $matchers) {
-        if ($matcher -isnot [hashtable] -and $matcher -isnot [System.Collections.Specialized.OrderedDictionary]) {
-            [void]$cleanedMatchers.Add($matcher)
-            continue
-        }
-
-        if (-not $matcher.ContainsKey('hooks')) {
-            [void]$cleanedMatchers.Add($matcher)
-            continue
-        }
-
-        $cleanedHooks = [System.Collections.ArrayList]::new()
-        foreach ($hook in $matcher['hooks']) {
-            $command = if ($hook.ContainsKey('command')) { $hook['command'] } else { '' }
-            if ($command -match 'kagents|k-agents|k_agents') {
-                $removedCount++
-                if ($WhatIfPreference) {
-                    Write-Output "[WhatIf] Wuerde entfernen: $hookType -> $command"
-                }
-            } else {
-                [void]$cleanedHooks.Add($hook)
-            }
-        }
-
-        if ($cleanedHooks.Count -gt 0) {
-            $matcher['hooks'] = @($cleanedHooks)
-            [void]$cleanedMatchers.Add($matcher)
-        }
-    }
-
-    if ($cleanedMatchers.Count -gt 0) {
-        $hooks[$hookType] = @($cleanedMatchers)
-    } else {
-        $hooks.Remove($hookType)
-    }
-}
-
-# hooks-Key entfernen wenn komplett leer
-if ($hooks.Count -eq 0) {
-    $settings.Remove('hooks')
-}
-
-if ($removedCount -eq 0) {
-    Write-Output "Keine K.Agents Hooks gefunden in: $settingsPath"
-    return
-}
-
-if ($WhatIfPreference) {
-    Write-Output "[WhatIf] $removedCount Hook(s) wuerden entfernt."
-    return
-}
-
-if ($PSCmdlet.ShouldProcess($settingsPath, "$removedCount K.Agents Hook(s) entfernen")) {
-    $settings | ConvertTo-Json -Depth 10 | Set-Content $settingsPath -Encoding utf8
-    Write-Output "$removedCount K.Agents Hook(s) entfernt aus: $settingsPath"
-}
+Invoke-KAgentsHookUninstall -Scope $Scope -WhatIf:$WhatIfPreference

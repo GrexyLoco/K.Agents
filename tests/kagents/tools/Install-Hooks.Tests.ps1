@@ -3,42 +3,65 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
-    $script:ScriptPath = Join-Path $PSScriptRoot 'Install-Hooks.ps1'
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:ScriptPath = Join-Path $script:KAgentsPlugin 'tools' 'Install-Hooks.ps1'
     $script:TmpHome    = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     New-Item -ItemType Directory -Path $script:TmpHome -Force | Out-Null
 
     # USERPROFILE auf Temp-Verzeichnis umleiten (wird nach jedem Test wiederhergestellt)
     $script:OriginalUserProfile = $env:USERPROFILE
     $env:USERPROFILE = $script:TmpHome
+    # HOME ebenfalls umleiten: unter Linux faellt Install-Hooks.ps1 sonst auf das echte Home zurueck
+    $script:OriginalHome = $env:HOME
+    $env:HOME = $script:TmpHome
+    # Install-Hooks.ps1 liest auch Projekt-Einstellungen des aktuellen Ordners und seines Repos: nie die echten
+    Push-Location $script:TmpHome
 
     # Dot-Source mit VSCode-Target: Funktionen werden in Scope gebracht, settings.json bleibt unangetastet
     . $script:ScriptPath -Target VSCode 2>&1 | Out-Null
+
+    # Hilfsfunktionen muessen in BeforeAll stehen (Pester 5: Code ausserhalb ist zur Laufzeit der Tests nicht sichtbar)
+    # --- Hilfsfunktion: schreibt eine settings.json mit definierten Hooks ---
+    function New-TestSettings {
+        [CmdletBinding()]
+        param([hashtable]$Hooks)
+        $claudeDir = Join-Path $script:TmpHome '.claude'
+        New-Item -ItemType Directory -Path $claudeDir -Force | Out-Null
+        $settings = if ($Hooks) { @{ hooks = $Hooks } } else { @{} }
+        $settings | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $claudeDir 'settings.json') -Encoding utf8
+    }
+
+    function Read-TestSettings {
+        $path = Join-Path $script:TmpHome '.claude' 'settings.json'
+        if (-not (Test-Path $path)) { return $null }
+        Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
+    }
+
+    # Legacy-Entfernung ueber die gemeinsame Logik (Remove-KAgentsHookNode -LegacyOnly) auf einem Hashtable
+    function Invoke-LegacyRemoval {
+        [CmdletBinding()]
+        param([hashtable]$Settings)
+        if (-not $Settings.ContainsKey('hooks')) { return $false }
+        $node = [System.Text.Json.Nodes.JsonNode]::Parse(($Settings | ConvertTo-Json -Depth 100))
+        $result = Remove-KAgentsHookNode -Root $node -HooksDir (Get-KAgentsHookDir) -LegacyOnly
+        if ($result.Removed.Count -eq 0) { return $false }
+        $known = @($Settings['hooks'].Keys)
+        $Settings['hooks'] = if ($node.ContainsKey('hooks')) { $node['hooks'].ToJsonString() | ConvertFrom-Json -AsHashtable } else { @{} }
+        foreach ($k in $known) { if (-not $Settings['hooks'].ContainsKey($k)) { $Settings['hooks'][$k] = @() } }
+        return $true
+    }
+
+    function Remove-TestSettings {
+        $path = Join-Path $script:TmpHome '.claude' 'settings.json'
+        if (Test-Path $path) { Remove-Item $path -Force }
+    }
 }
 
 AfterAll {
+    Pop-Location
     $env:USERPROFILE = $script:OriginalUserProfile
+    $env:HOME = $script:OriginalHome
     Remove-Item $script:TmpHome -Recurse -Force -ErrorAction SilentlyContinue
-}
-
-# --- Hilfsfunktion: schreibt eine settings.json mit definierten Hooks ---
-function New-TestSettings {
-    [CmdletBinding()]
-    param([hashtable]$Hooks)
-    $claudeDir = Join-Path $script:TmpHome '.claude'
-    New-Item -ItemType Directory -Path $claudeDir -Force | Out-Null
-    $settings = if ($Hooks) { @{ hooks = $Hooks } } else { @{} }
-    $settings | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $claudeDir 'settings.json') -Encoding utf8
-}
-
-function Read-TestSettings {
-    $path = Join-Path $script:TmpHome '.claude' 'settings.json'
-    if (-not (Test-Path $path)) { return $null }
-    Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
-}
-
-function Remove-TestSettings {
-    $path = Join-Path $script:TmpHome '.claude' 'settings.json'
-    if (Test-Path $path) { Remove-Item $path -Force }
 }
 
 # =============================================================================
@@ -92,11 +115,11 @@ Describe 'Test-IsLegacyHookEntry' {
 }
 
 # =============================================================================
-Describe 'Remove-LegacyHookEntries' {
+Describe 'Legacy-Entfernung (Remove-KAgentsHookNode -LegacyOnly)' {
 
     It 'gibt $false zurueck wenn keine hooks-Property vorhanden' {
         $settings = @{}
-        Remove-LegacyHookEntries -Settings $settings | Should -BeFalse
+        Invoke-LegacyRemoval -Settings $settings | Should -BeFalse
     }
 
     It 'gibt $false zurueck wenn keine Legacy-Eintraege vorhanden' {
@@ -116,7 +139,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        Remove-LegacyHookEntries -Settings $settings | Should -BeFalse
+        Invoke-LegacyRemoval -Settings $settings | Should -BeFalse
     }
 
     It 'gibt $true zurueck und entfernt Legacy-Eintrag mit shell-Property' {
@@ -136,7 +159,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        $result = Remove-LegacyHookEntries -Settings $settings
+        $result = Invoke-LegacyRemoval -Settings $settings
         $result | Should -BeTrue
         $settings['hooks']['PreToolUse'] | Should -HaveCount 0
     }
@@ -157,7 +180,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        $result = Remove-LegacyHookEntries -Settings $settings
+        $result = Invoke-LegacyRemoval -Settings $settings
         $result | Should -BeTrue
         $settings['hooks']['PostToolUse'] | Should -HaveCount 0
     }
@@ -188,7 +211,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        $result = Remove-LegacyHookEntries -Settings $settings
+        $result = Invoke-LegacyRemoval -Settings $settings
         $result | Should -BeTrue
         # Fremder Hook bleibt erhalten
         $settings['hooks']['PreToolUse'] | Should -HaveCount 1
@@ -213,7 +236,7 @@ Describe 'Remove-LegacyHookEntries' {
                 )
             }
         }
-        $result = Remove-LegacyHookEntries -Settings $settings
+        $result = Invoke-LegacyRemoval -Settings $settings
         $result | Should -BeFalse
         $settings['hooks']['PreToolUse'] | Should -HaveCount 1
         $settings['hooks']['PreToolUse'][0]['hooks'][0]['command'] | Should -Be $modernCmd
@@ -236,6 +259,13 @@ Describe 'Install-ClaudeHooks — Integrations-Tests' {
             $preHook = $s['hooks']['PreToolUse'][-1]['hooks'][0]
             $preHook['command'] | Should -Match '^pwsh -NoProfile -File'
             $preHook.ContainsKey('shell') | Should -BeFalse
+        }
+        It 'registriert den gemeinsamen Waechter-Einstieg fuer alle Werkzeuge (#279, #307)' {
+            & $script:ScriptPath -Scope user *>&1 | Out-Null
+            $s = Read-TestSettings
+            $entry = @($s['hooks']['PreToolUse'] | Where-Object { $_['hooks'][0]['command'] -match 'pre_tool_use' })
+            $entry | Should -HaveCount 1
+            $entry[0].ContainsKey('matcher') | Should -BeFalse
         }
     }
 
@@ -274,7 +304,9 @@ Describe 'Install-ClaudeHooks — Integrations-Tests' {
             $s = Read-TestSettings
             $allHooks = @()
             $allHooks += $s['hooks']['PreToolUse'] | ForEach-Object { $_.hooks }
-            $allHooks += $s['hooks']['PostToolUse'] | ForEach-Object { $_.hooks }
+            $allHooks | Should -HaveCount 1
+            # Protokoll-Hooks wirken ohne Plugin nicht und werden nicht mehr eingetragen (#307)
+            $s['hooks'].ContainsKey('PostToolUse') | Should -BeFalse
 
             foreach ($hook in $allHooks) {
                 $hook['command'] | Should -Match '^pwsh -NoProfile -File'

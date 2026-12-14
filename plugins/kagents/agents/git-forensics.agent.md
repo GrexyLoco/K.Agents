@@ -6,8 +6,8 @@ skills:
   - conventional-commits
   - releaseflow-domain
   - release-management
-tools: ['search', 'read', 'execute', 'web']
-model: Claude Sonnet 4.6
+tools: ['search', 'read', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']
+model: sonnet
 handoffs:
   - label: Bug fixen (.NET)
     agent: dotnet-developer

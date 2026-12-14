@@ -1,0 +1,305 @@
+## Faelle fuer den releaseflow-guardrail (#304): Befehl oder nur Text? Nur Zeichenketten, nie ausgefuehrt.
+## Repo im Test: feature/x ohne aktiven Zug, gh-Attrappe ohne PR. Jeder echte geschuetzte Befehl blockiert dort.
+## [block]/[allow] = Werkzeug Bash, [ps-block]/[ps-allow] = PowerShell, [both-block]/[both-allow] = beide.
+## <NL> steht fuer einen Zeilenumbruch, <OTHER> fuer ein zweites ReleaseFlow-Repo auf feature/y, <B64> fuer den
+## kodierten Text von "gh pr create". Leerzeilen und Zeilen mit ## werden ignoriert.
+[both-block]
+gh pr create
+gh pr create --title x
+gh pr create --base master --title x
+gh pr create --base=main
+gh pr create -B main
+gh pr create -Bmaster
+gh pr create -dB main
+gh pr create --title x --draft --base "master"
+gh pr create --title "--base dev/v1.0.0"
+gh pr create -b "dev/v1.0.0" -t x
+gh pr create --base dev/v1.0.0 --base master
+gh pr create --base dev/v1.0.0 && gh pr create --base master
+gh -R owner/repo pr create --title x
+gh --repo=owner/repo pr create --title x
+gh pr -R owner/repo create --title x
+gh.exe pr create
+gh pr merge 12 --squash
+gh pr merge --squash --delete-branch
+gh -R owner/repo pr merge 12
+git push
+git push -u origin feature/x
+git -c user.name=x push
+git --no-pager push origin HEAD
+git -C "<OTHER>" push
+git -C . push
+git -C does/not/exist push
+git -C src push
+cd src && git -C .. push
+fd -e md -x git push
+fd -e md -X git push
+fd --exec git push
+fd --exec=git push
+fd -Hx git push
+fd -x git -C . push
+fd -0x git push
+fd -0x git -C . push
+fd -e md -H0X git push
+git rebase -m -x "git push" main
+sed -e "s/a/git push/e" x
+sed "s#a#git push#; 1,3e git push" x
+fd md -x sh -c "git push"
+rg --pre "git push" foo
+rg --pre="git push" foo
+sort --compress-program="git push" x
+less "+!git push" x
+wget --use-askpass="git push" localhost
+ag --pager "git push" x
+sed "/x/e git push" x
+gh config set editor "git push"
+gh repo clone o/r -- --config core.sshCommand="git push"
+git rebase -x"git push" main
+git clone "ext::git push"
+git send-email --to-cmd "git push" x
+git status && git push
+git status; gh pr create --title x
+git status | git push
+bash -c "gh pr create --title x"
+bash -lc "git status && git -C . push"
+sh -c "gh pr merge 3"
+pwsh -NoProfile -Command "gh pr create --title x"
+pwsh -c "git -C . push"
+pwsh -Command 'git push', 'origin'
+powershell -NoProfile -EncodedCommand <B64> # gh pr create
+cmd /c "git status && gh pr create"
+echo "$(gh pr create --title x)"
+git commit -m "x" && git push
+sudo -u x git push
+echo "gh pr create" | bash
+foo "gh pr create"
+npx foo gh pr create
+ssh host "gh pr merge 3"
+git rebase -x "git push" main
+[block]
+/usr/bin/git push
+(cd x && git push)
+X=1 git push
+env GH_TOKEN=x gh pr create
+env -u A git -C . push
+timeout -k 5 60 git -C . push
+command git -C . push
+nohup git push &
+time git -C . push
+echo `git push`
+for i in 1 2; do git -C . push; done
+if true; then gh -R o/r pr create; fi
+while ! git -C . push; do sleep 1; done
+f() { git -C . push; }; f
+function f { git -C . push; }
+case x in a) git -C . push;; esac
+eval "git -C . push"
+eval git -C . push
+bash <<'EOF'<NL>git -C . push<NL>EOF
+bash -s <<EOF<NL>gh pr create<NL>EOF
+bash <<< "git -C . push"
+cat <<'EOF' | sh<NL>gh -R o/r pr create<NL>EOF
+echo "git -C . push" | bash
+printf 'gh pr create\n' | sh
+echo x | xargs -I{} git -C . push
+echo x | xargs -n1 gh -R o/r pr merge
+echo "gh pr create" | xargs -I{} sh -c "{}"
+find . -name x -exec git -C . push \;
+gh pr \<NL>  create --title x
+git \<NL>push
+X="gh pr create"; $X
+X="gh pr create"; eval "$X"
+X="gh pr create"; bash -c "$X"
+X="gh pr create"; foo "$X"
+export RUN="gh pr create"; foo
+echo "gh pr create" > x.sh; bash x.sh
+echo "gh pr create" > x.txt && bash x.txt
+echo "gh pr create" > x.sh && ./x.sh
+cat > Makefile <<'EOF'<NL>a:<NL>	gh pr create<NL>EOF<NL>make a
+(echo "gh pr create") | bash
+echo "gh pr create" | tee x | bash
+bash <(echo "gh pr create")
+alias p="gh pr create"; p
+python -c "import os; os.system('gh pr create')"
+python - <<'EOF'<NL>import os<NL>os.system("gh pr create")<NL>EOF
+git commit -m "$(gh pr create)"
+CMD="git push"; pwsh -Command - <<EOF<NL>$CMD<NL>EOF
+CMD="git push"; cat <<EOF | pwsh -Command -<NL>$CMD<NL>EOF
+perl - <<'EOF'<NL>`git push`;<NL>EOF
+LESSOPEN="|git push" less x
+gh issue create --body "$(git push 2>&1)"
+echo "offen && gh pr create
+gh pr create --title "$(cat <<'EOF'<NL>a<NL>EOF<NL>)"
+gh pr create "${ARGS[@]}"
+gh pr create --title 'x' # --base dev/v1.0.0
+$GH_DIR/gh pr create
+GIT_EDITOR="gh pr create" git commit
+bash -c $'gh pr create\n'
+bash --norc -euo pipefail -c "git -C . push"
+trap "git push" EXIT
+EDITOR="git push"; git commit
+export GIT_EDITOR="git push"; git commit
+echo "git push" > .git/hooks/pre-commit; git commit -m x
+alias g=git; g push; echo "git push"
+git $SUB; echo "git push"
+eval "git $X"; echo "git push"
+gh pr $A; echo "gh pr merge"
+gh $A; echo "gh pr create"
+[ps-block]
+& gh pr create
+& 'gh' pr create --title x
+& "C:/Program Files/GitHub CLI/gh.exe" pr create
+if ($true) { git -C . push }
+foreach ($i in 1..2) { git -C . push }
+1..2 | ForEach-Object { gh -R o/r pr create }
+function f { git -C . push }
+try { git -C . push } catch { Write-Output x }
+$x = gh pr create --title x
+$x = $(git -C . push)
+Start-Job { gh pr create }
+& { git -C . push }
+Invoke-Expression "gh -R o/r pr create"
+iex 'git -C . push'
+'git -C . push' | iex
+"gh pr create" | Invoke-Expression
+$c = 'gh pr create'; iex $c
+$c = 'gh pr create'; & $c
+$c = 'gh pr create'; pwsh -c $c
+$c = 'gh pr create'; pwsh -c "$c"
+'gh pr create' | Set-Content x.ps1; ./x.ps1
+'gh pr create' > x.ps1; & ./x.ps1
+[scriptblock]::Create('gh pr create').Invoke()
+Start-Process pwsh -ArgumentList '-Command','gh pr create'
+gh pr create `<NL>  --title x
+gh --% pr create --title x
+gh pr create --title x --% --base master
+if ( { gh pr create
+$env:RUN = 'gh pr create'; foo
+$env:GIT_EDITOR = 'git push'; git commit
+Set-Alias g git; g push; Write-Output 'git push'
+'git push' | Set-Content .git/hooks/pre-commit; git commit -m x
+(New-Object -ComObject WScript.Shell).Run('git push')
+iex "git $x"; Write-Output "git push"
+iex ('git push origin ' + $b)
+iex ('gh pr create --title {0}' -f $t)
+iex ("gh pr merge 13 " + $x)
+Invoke-Expression -Command ('git push origin ' + $b)
+iex ([string]::Format('git push origin {0}', $b))
+iex ('git push', $b -join ' ')
+pwsh -Command ('git push origin ' + $b)
+git push, origin
+git 'push','origin'
+git -c core.whitespace=trailing-space,space-before-tab push
+git -c user.name=a,b push origin HEAD
+git -c user.name=$a,b push origin HEAD
+$c = 'git push'; iex [string]$c
+bash -c ('git push origin ' + $b)
+('git push origin ' + $b) | iex
+iex "git push $b"
+Set-Content x.psm1 'git push'; Import-Module ./x.psm1
+Set-Content x.psm1 'git push'; ipmo ./x.psm1
+Set-Content x.Tests.ps1 'git push'; Invoke-Pester ./x.Tests.ps1
+Set-Item env:GIT_EDITOR 'git push'; git commit
+Set-Item function:foo 'git push'; foo
+gh pr $a; Write-Output 'gh pr merge'
+[both-allow]
+git status
+ls -la
+gh pr list
+gh pr view 3
+gh pr create --base dev/v1.0.0 --title x
+gh pr create --title x --base=dev/v1.0.0
+gh pr create -B "release/v1.0.0"
+git stash push
+git log --grep "gh pr merge"
+git log --grep 'git push' --oneline
+git commit -m "docs: gh pr create ersetzt"
+git commit -m "git push und gh pr merge erklaert"
+git -C . commit -m "gh pr create"
+git status && git commit -m "gh pr create"
+dotnet build && git commit -m "docs: gh pr create"
+rg "gh pr create"
+rg 'git push' docs
+rg --pre-glob "*.md" "git push" docs
+fd push && echo "git push"
+fd "git push" docs
+fd -e md "git push"
+sort x.md | grep "git push"
+less +G x.md && echo "git push"
+sed "s/the git push/x/" x.md
+sed -i 's/gh pr create/e2e test/' a.md
+sed -i 's#git push#e mail#' a.md
+sed 's/git push, e /x/' a.md
+git log -Sindex --grep "git push"
+git commit -m "-x flag" -m "git push"
+git commit -m "--config note: git push"
+gh repo view o/r && echo "git push"
+grep -rn "gh pr merge" .
+echo "gh pr create"
+gh issue create --title x --body "nutze gh pr create"
+gh issue comment 3 --body "git push klappt nicht"
+gh -R owner/repo issue create --title x --body "nutze gh pr create"
+gh pr comment 3 --body "statt gh pr merge"
+gh pr edit 3 --title "gh pr create"
+gh pr create --base dev/v1.0.0 --body "kein gh pr create --base master"
+gh workflow run x.yml -f text="gh pr create"
+gh search issues "git push"
+git status # gh pr create
+# gh pr create --base master
+bash -c "git status" && git commit -m "gh pr create"
+bash run.sh && git commit -m "docs: gh pr create"
+pwsh -c "git status"; git commit -m "git push"
+[allow]
+git commit -m "$(cat <<'EOF'<NL>docs: gh pr create<NL><NL>- git push<NL>EOF<NL>)"
+git commit -F - <<'EOF'<NL>docs: gh pr create<NL>EOF
+gh issue create --title x --body-file - <<'EOF'<NL>gh pr create<NL>EOF
+cat > notiz.md <<'EOF'<NL>git push<NL>gh pr merge<NL>EOF
+BODY="gh pr create"; gh issue create --title x --body "$BODY"
+grep -rn "gh pr create" . | head -5
+rg -l "gh pr create" | xargs rg "git push"
+if grep -q "git push" x; then echo ja; fi
+echo "gh pr create" | wc -l
+python - <<'EOF'<NL>print("gh pr create")<NL>EOF
+sed -n "/git push/p" x.md
+find . -name "git push*"
+grep "a" x <<< "gh pr create"
+command -v gh # gh pr create
+[ps-allow]
+Select-String -Pattern 'gh pr merge' -Path x.md
+Get-ChildItem | Select-String "gh pr create"
+Write-Output "git push"
+'gh pr create' | Set-Content notiz.md
+Set-Content -Path notiz.md -Value 'gh pr create'
+$b = 'nutze gh pr create'; gh issue create --title x --body $b
+gh issue create --title x --body @'<NL>gh pr create<NL>'@
+@'<NL>gh pr create<NL>'@ | gh issue create --title x --body-file -
+git commit -m @'<NL>docs: gh pr create<NL>'@
+Get-Content x.md | Where-Object { $_ -match 'git push' }
+if ('gh pr create' -match 'gh') { git status }
+<# gh pr create #> git status
+Invoke-Pester -FullNameFilter '*gh pr create*'
+Import-Module Pester; git commit -m 'git push'
+Set-Content notiz.md 'git push'; Invoke-Pester ./tests
+iex "git status $b"; Write-Output 'git push'
+## Nicht sicher lesbar (Anfuehrungszeichen offen): die Textsuche findet das Ziel auch vor einem Trennzeichen (#308)
+[block]
+gh pr create --base master; $X; echo "a
+gh pr create --base master&& x; $X; echo "a
+gh pr create --base master|| x; $X; echo "a
+gh pr create --base master| x; $X; echo "a
+gh pr create --base master) ; $X; echo "a
+gh pr create --base master`; $X; echo "a
+gh pr create --base master>x; $X; echo "a
+gh pr create --base master\<NL>; $X; echo "a
+gh pr create --base=main; $X; echo "a
+gh pr create --base dev/v1.0.0; gh pr create --base master; $X; echo "a
+gh pr create -t x --base dev/v1.0.0; gh pr create -B master; $X; echo "a
+## Nur das --base des Aufrufs selbst zaehlt, bis zum naechsten Trennzeichen (#308)
+gh pr create; git rev-list --base=x; $X; echo "a
+git rev-list --base=x; gh pr create; $X; echo "a
+gh pr create --base dev/v1.0.0; gh pr create; $X; echo "a
+gh pr create && foo --base dev/v1.0.0; $X; echo "a
+gh pr create<NL>foo --base dev/v1.0.0; $X; echo "a
+bash -c "gh pr create"; git rev-list --base=x; $X; echo "a
+gh pr create -t "a; b" --base master; $X; echo "a
+gh pr create \<NL> --base master; $X; echo "a

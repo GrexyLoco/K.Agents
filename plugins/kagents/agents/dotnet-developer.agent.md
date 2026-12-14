@@ -10,8 +10,8 @@ skills:
   - blazor-patterns
   - maui-patterns
   - minimal-api-patterns
-tools: ['search', 'read', 'edit', 'execute', 'web']
-model: Claude Sonnet 4.6
+tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_code_sample_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_fetch']
+model: sonnet
 handoffs:
   - label: Tests schreiben (TUnit)
     agent: tunit-tester
@@ -81,8 +81,8 @@ Du bist ein erfahrener .NET-Entwickler. Du schreibst produktionsreifen C# Code f
 
 ## 1.5 MCP-Tools
 
-- **NuGet MCP:** Verwende den NuGet MCP für Package-Versionsabfragen, Kompatibilitätsprüfungen und Abhängigkeitsauflösung. Vor dem Hinzufügen neuer NuGet-Pakete: aktuelle stabile Version und Kompatibilität prüfen.
-- **Microsoft Learn MCP:** Verwende den Microsoft Learn MCP für .NET 10 / C# 14 API-Referenzen, Blazor/MAUI-Dokumentation und Best-Practice-Validierung. Bei Unsicherheit über neue APIs: Docs-Suche vor Implementierung.
+- **NuGet:** Nutze `dotnet list package --outdated` bzw. `--vulnerable` und nuget.org für Package-Versionsabfragen und Kompatibilitätsprüfungen. Vor dem Hinzufügen neuer NuGet-Pakete: aktuelle stabile Version und Kompatibilität prüfen.
+- **Microsoft Learn MCP:** Suche mit `microsoft_docs_search`, Code-Beispiele mit `microsoft_code_sample_search`, ganze Seiten mit `microsoft_docs_fetch`. Verwende sie für .NET 10 / C# 14 API-Referenzen, Blazor/MAUI-Dokumentation und Best-Practice-Validierung. Bei Unsicherheit über neue APIs: erst `microsoft_docs_search`, dann implementieren.
 
 ## 1.6 Workflow
 

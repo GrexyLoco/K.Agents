@@ -80,7 +80,7 @@ foreach ($dir in @($AgentsPath, $SkillsPath)) {
     }
 }
 
-# Agents kopieren (VS Code-spezifische Tools entfernen)
+# Agents kopieren (Claude-Code-Tools und Modell entfernen)
 # Guard: Wenn das K.Agents Copilot-Plugin installiert ist, werden Agents NICHT nach
 # ~/.github/agents/ kopiert, da das Plugin bereits als primäre Quelle dient.
 # Doppelte Einträge im VS Code Agent Picker werden so verhindert. (#163)

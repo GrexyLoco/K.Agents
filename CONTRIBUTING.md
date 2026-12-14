@@ -5,15 +5,34 @@
 1. Erstelle `plugins/kagents/agents/[name].agent.md`
 2. YAML-Frontmatter mit `name`, `description`, `tools`, `model`, optional `handoffs`
 3. Agent-Body in Markdown: Rolle, Kernkompetenzen, Workflow, Regeln
-4. Aktualisiere `plugins/kagents/.github/plugin.json`
-5. Aktualisiere `README.md` (Agents-Tabelle)
+4. Aktualisiere `plugins/kagents/.github/plugin/plugin.json` (agents-Array)
+5. Ergänze die Routing-Tabelle in `plugins/kagents/agents/orchestrator.agent.md` (Dateiname und `kagents:<name>`)
+6. Aktualisiere `README.md` (Agents-Tabelle)
+7. Prüfe den Kopf: `./scripts/Test-PluginFrontmatter.ps1 -PluginRoot plugins/kagents` (läuft auch im Quality Gate)
+
+Unter `plugins/kagents/agents/` liegen nur Agent-Dateien: Claude Code lädt dort jede `*.md`, auch aus Unterordnern. Evals gehören nach `evals/kagents/[name]/`, Tests nach `tests/kagents/`: Alles unter `plugins/kagents/` wird mit jeder Installation ausgeliefert. `scripts/tests/Test-PluginPackage.Tests.ps1` schlägt fehl, wenn dort eine Test- oder Eval-Datei landet.
+
+### 1.1.1 `tools` und `model`
+
+Copilot und Claude Code lesen dieselbe Datei. `tools` nennt deshalb zuerst die Copilot-Namen, dann die passenden Claude-Code-Namen in exakter Schreibweise:
+
+```yaml
+tools: ['search', 'read', 'web', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']
+model: opus
+```
+
+- Zuordnung der Namen: [INSTALLATION.md](INSTALLATION.md#188-tool-namen-und-modelle)
+- Ohne `edit` kein `Edit`, `Write` oder `NotebookEdit`
+- MCP-Werkzeuge nur von Servern aus `plugins/kagents/.mcp.json`, als `mcp__plugin_kagents_<server>__<werkzeug>` und `mcp__<server>__<werkzeug>`, dazu `mcp__claude_ai_<Connector>__<werkzeug>`, wenn es den Server auch als claude.ai-Connector gibt. Die gültigen Werkzeuge und Connector-Namen stehen in `scripts/Test-PluginFrontmatter.ps1`
+- `model` ist genau ein Wert: `opus`, `sonnet`, `haiku`, `fable`, `inherit` oder eine volle Kennung wie `claude-opus-5-5`. Ein Anzeigename (`Claude Opus 4.6`) verhindert in Claude Code den Start, eine Liste wird ignoriert
+- Keine lokalen Modellnamen (`local-…`)
 
 ## 1.2 Neuen Skill hinzufügen
 
 1. Erstelle Ordner `plugins/kagents/skills/[skill-name]/`
 2. Erstelle `SKILL.md` mit YAML-Frontmatter (`name`, `description`)
 3. Body: Anleitungen, Code-Beispiele, Best Practices
-4. Aktualisiere `plugins/kagents/.github/plugin.json` (skills-Array)
+4. Aktualisiere `plugins/kagents/.github/plugin/plugin.json` (skills-Array)
 5. Aktualisiere `README.md` (Skills-Tabelle)
 
 ## 1.3 OSS-Skill adaptieren
@@ -51,8 +70,17 @@ chore(plugin): plugin.json um neuen Skill ergänzt
 - [ ] Quell-Attribution bei OSS-adaptierten Skills
 
 ### 1.4.4 Qualitätskriterien für Agents
-- [ ] YAML-Frontmatter: `name`, `description`, `tools`, `model`
+- [ ] YAML-Frontmatter: `name`, `description`, `tools` (Copilot- und Claude-Code-Namen), `model` (ein Claude-Code-Wert)
 - [ ] `description` beschreibt den Trigger (wann wird dieser Agent genutzt?)
 - [ ] Handoffs definiert (wenn sinnvoll)
 - [ ] Workflow-Schritte beschrieben
 - [ ] Regeln-Sektion vorhanden
+
+## 1.5 Plugin-Version und Release-Gate
+
+Die Versionsangabe steht in vier Manifesten: `plugins/kagents/.claude-plugin/plugin.json`, `plugins/kagents/.github/plugin/plugin.json`, `.claude-plugin/marketplace.json` und `.github/plugin/marketplace.json` (dort zusätzlich `metadata.version`). Das Format ist `X.Y.Z` ohne `v`.
+
+- **Wer setzt die Version:** Niemand von Hand. Nach der ersten Alpha eines Release-Trains setzt `consumer-hooks.yml` (Ereignis `releaseflow-prepare-promotion`) alle Manifeste auf der `dev/vX.Y.Z`-Linie. Nach dem Stable gibt es einen Auffangweg (Ereignis `releaseflow-stable`), der die Version nachzieht, falls der erste Weg nicht gegriffen hat.
+- **Was prüft das Gate:** Bei einem Pull Request von `release/vX.Y.Z` nach `master` oder `main` führt `quality-gate` `scripts/Test-PluginVersion.ps1 -ExpectedVersion X.Y.Z` aus. Jede abweichende Datei wird mit Ist und Soll genannt; ein `release/`-Branch, der nicht dem Muster `release/vX.Y.Z` entspricht, ist ebenfalls ein Fehler.
+- **Wenn das Gate rot ist:** Die genannten Dateien auf `X.Y.Z` setzen (auf dem Release-Branch über einen `fix/`-Branch und PR, nie direkt) oder prüfen, warum `consumer-hooks.yml` nicht gelaufen ist. Lokal prüfen: `pwsh -File scripts/Test-PluginVersion.ps1 -ExpectedVersion X.Y.Z`.
+- **Commit-Lint und Bot-Commits:** `commit-message-lint.yml` überspringt genau zwei Kopfzeilen der Bots (`chore(version): update to X.Y.Z[-alphaN|-betaN]` und `chore(plugin): Version auf X.Y.Z gesetzt`), entschieden von `scripts/Test-BotCommitMessage.ps1`. Alle anderen Commits werden voll geprüft.
