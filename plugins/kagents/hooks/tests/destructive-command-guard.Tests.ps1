@@ -2,6 +2,21 @@
 Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
+# Faelle zu #305 stehen in destructive-command-guard.cases.txt, weil Laufwerkspfade in Skripten den Lint-Waechter ausloesen.
+BeforeDiscovery {
+    $cases = [System.Collections.Generic.List[hashtable]]::new()
+    $section = ''
+    foreach ($line in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'destructive-command-guard.cases.txt') -Encoding utf8)) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('##')) { continue }
+        if ($line -match '^\[(?:(?:ps|both)-)?(?:block|allow)\]$') { $section = $line.Trim('[', ']'); continue }
+        foreach ($tool in 'Bash', 'PowerShell') {
+            if ($section -notlike 'both-*' -and ($tool -eq 'PowerShell') -ne ($section -like 'ps-*')) { continue }
+            $cases.Add(@{ Id = $cases.Count; Cmd = $line.Replace('<NL>', "`n"); Tool = $tool; Block = $section -like '*block' })
+        }
+    }
+    $script:Cases = $cases
+}
+
 BeforeAll {
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
@@ -157,6 +172,68 @@ Describe 'destructive-command-guard' {
             } finally { $script:GuardPath = $prev }
         }
     }
+    Context 'Fehler in der Pruefung (#305)' {
+        It 'blockiert, wenn die Pruefung selbst scheitert' {
+            $copy = Join-Path $env:CLAUDE_PLUGIN_ROOT 'defekt'
+            $null = New-Item -ItemType Directory -Path $copy -Force
+            Copy-Item -LiteralPath $script:GuardPath -Destination $copy
+            $helpers = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1') -Raw
+            Set-Content -LiteralPath (Join-Path $copy 'HookHelpers.ps1') -Value ($helpers + "`nfunction Test-DestructiveHint { throw 'Testfehler' }")
+            $prev = $script:GuardPath
+            $script:GuardPath = Join-Path $copy 'destructive-command-guard.ps1'
+            try { (Invoke-Guard 'git push origin main --force' | ConvertFrom-Json).decision | Should -Be 'block' } finally { $script:GuardPath = $prev }
+        }
+    }
+    Context 'Pruefung nicht verfuegbar (#305)' {
+        # Je Zustand eine Kopie der Hooks: eine Datei fehlt oder ist defekt
+        It '<File> <State>: blockiert riskante Woerter mit Grund, laesst harmlose Befehle durch' -TestCases @(
+            foreach ($file in 'HookHelpers.ps1', 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1') {
+                foreach ($state in 'fehlt', 'ist defekt') { @{ File = $file; State = $state } }
+            }
+        ) {
+            $copy = Join-Path $env:CLAUDE_PLUGIN_ROOT "ohne-$(New-Guid)"
+            $null = New-Item -ItemType Directory -Path $copy -Force
+            Copy-Item (Join-Path $PSScriptRoot '..' '*.ps1') $copy
+            $broken = Join-Path $copy $File
+            if ($State -eq 'fehlt') { Remove-Item -LiteralPath $broken } else { Set-Content -LiteralPath $broken -Value 'function defekt {' }
+            $guard = Join-Path $copy 'destructive-command-guard.ps1'
+            $calls = @(
+                @{ Tool = 'Bash'; Cmd = 'git push origin main --force'; Block = $true }
+                @{ Tool = 'Bash'; Cmd = 'git -C x reset --hard'; Block = $true }
+                @{ Tool = 'Bash'; Cmd = 'find / -delete'; Block = $true }
+                @{ Tool = 'PowerShell'; Cmd = 'Format-Volume -DriveLetter D'; Block = $true }
+                @{ Tool = 'Bash'; Cmd = 'ls -la'; Block = $false }
+                @{ Tool = 'PowerShell'; Cmd = 'git status'; Block = $false }
+                @{ Tool = 'Write'; Cmd = 'git push origin main --force'; Block = $false }
+            )
+            # Parallel, sonst dauern die pwsh-Starts zu lange
+            $results = $calls | ForEach-Object -ThrottleLimit 7 -Parallel {
+                $out = @{ tool_name = $_.Tool; session_id = 'test'; tool_input = @{ command = $_.Cmd } } | ConvertTo-Json -Compress |
+                    pwsh -NoProfile -NonInteractive -File $using:guard 2>$null
+                [pscustomobject]@{ Cmd = "$($_.Tool): $($_.Cmd)"; Block = $_.Block; Exit = $LASTEXITCODE; Out = @($out) -join '' }
+            }
+            @($results).Count | Should -Be $calls.Count
+            foreach ($result in $results) {
+                $result.Exit | Should -Be 0 -Because $result.Cmd
+                if (-not $result.Block) { $result.Out | Should -BeNullOrEmpty -Because $result.Cmd; continue }
+                $answer = $result.Out | ConvertFrom-Json
+                $answer.decision | Should -Be 'block' -Because $result.Cmd
+                $answer.reason | Should -Match 'nicht verfuegbar' -Because $result.Cmd
+            }
+        }
+        It 'beachtet Break-Glass auch ohne HookHelpers.ps1' {
+            $copy = Join-Path $env:CLAUDE_PLUGIN_ROOT 'ohne-helfer'
+            $null = New-Item -ItemType Directory -Path $copy -Force
+            Copy-Item -LiteralPath $script:GuardPath -Destination $copy
+            $prev = $script:GuardPath
+            $script:GuardPath = Join-Path $copy 'destructive-command-guard.ps1'
+            $env:KAGENTS_DESTRUCTIVE_BYPASS = '1'
+            try { Invoke-Guard 'git push origin main --force' | Should -BeNullOrEmpty } finally {
+                Remove-Item Env:KAGENTS_DESTRUCTIVE_BYPASS -ErrorAction SilentlyContinue
+                $script:GuardPath = $prev
+            }
+        }
+    }
     Context 'Break-Glass' {
         It 'laesst rm -rf / durch wenn KAGENTS_DESTRUCTIVE_BYPASS=1' {
             $env:KAGENTS_DESTRUCTIVE_BYPASS = '1'
@@ -166,5 +243,48 @@ Describe 'destructive-command-guard' {
                 Remove-Item Env:KAGENTS_DESTRUCTIVE_BYPASS -ErrorAction SilentlyContinue
             }
         }
+    }
+}
+
+Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
+    BeforeAll { . (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1') }
+    It '<Tool>, blockiert=<Block>: <Cmd>' -ForEach $script:Cases {
+        # Dieselbe Entscheidung wie im Hook, samt Vorpruefung, aber ohne einen pwsh-Start je Fall
+        $name = Get-DestructivePattern -Command $Cmd -PowerShell:($Tool -eq 'PowerShell')
+        if ($Block) { $name | Should -Not -BeNullOrEmpty } else { $name | Should -BeNullOrEmpty }
+    }
+    It 'nennt den Musternamen <Name>' -TestCases @(
+        @{ Cmd = 'git push origin +main'; Name = 'git push --force' }
+        @{ Cmd = 'git -C x reset --hard'; Name = 'git reset --hard' }
+        @{ Cmd = 'chmod -R 777 /'; Name = 'chmod 777' }
+        @{ Cmd = 'find / -delete'; Name = 'find -delete (Wurzelpfad)' }
+        @{ Cmd = 'git clean -fdx /'; Name = 'git clean -f (Wurzelpfad)' }
+    ) {
+        Get-DestructivePattern -Command $Cmd | Should -Be $Name
+    }
+    It 'laesst einen langen Befehl nicht ungeprueft durch' {
+        $long = "ls; " * 6000
+        Get-DestructivePattern -Command ($long + 'git push origin main --force') | Should -Be 'git push --force'
+        Get-DestructivePattern -Command ($long + 'git push origin main') | Should -BeNullOrEmpty
+    }
+    It 'laesst bei einem Fehler in der Zerlegung nichts ungeprueft durch' {
+        foreach ($file in 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1') { . (Join-Path $PSScriptRoot '..' $file) }
+        Mock Split-BashCommand { throw 'Testfehler' }
+        Mock Hide-WrittenText { throw 'Testfehler' }
+        Find-DestructiveCommand -Command 'git push origin main --force' | Should -Be 'git push --force'
+        Find-DestructiveCommand -Command "'DROP TABLE' | Set-Content x.md" -PowerShell | Should -Be 'DROP TABLE'
+    }
+}
+
+Describe 'destructive-command-guard: neue Formen am ganzen Hook (#305)' {
+    It '<Tool>: <Cmd>' -TestCases @(
+        @{ Tool = 'Bash'; Cmd = 'git push origin main --force'; Block = $true }
+        @{ Tool = 'PowerShell'; Cmd = 'Remove-Item -Recurse -Force ~/Documents'; Block = $true }
+        @{ Tool = 'PowerShell'; Cmd = 'Format-Volume -DriveLetter D'; Block = $true }
+        @{ Tool = 'PowerShell'; Cmd = "'DROP TABLE x' | Set-Content notiz.md"; Block = $false }
+        @{ Tool = 'Bash'; Cmd = 'git push origin feature/x'; Block = $false }
+    ) {
+        $result = Invoke-Guard $Cmd $Tool
+        if ($Block) { ($result | ConvertFrom-Json).decision | Should -Be 'block' } else { $result | Should -BeNullOrEmpty }
     }
 }

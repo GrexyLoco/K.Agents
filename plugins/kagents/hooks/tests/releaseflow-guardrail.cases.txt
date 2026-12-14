@@ -38,6 +38,12 @@ fd --exec git push
 fd --exec=git push
 fd -Hx git push
 fd -x git -C . push
+fd -0x git push
+fd -0x git -C . push
+fd -e md -H0X git push
+git rebase -m -x "git push" main
+sed -e "s/a/git push/e" x
+sed "s#a#git push#; 1,3e git push" x
 fd md -x sh -c "git push"
 rg --pre "git push" foo
 rg --pre="git push" foo
@@ -183,6 +189,9 @@ iex ('git push', $b -join ' ')
 pwsh -Command ('git push origin ' + $b)
 git push, origin
 git 'push','origin'
+git -c core.whitespace=trailing-space,space-before-tab push
+git -c user.name=a,b push origin HEAD
+git -c user.name=$a,b push origin HEAD
 $c = 'git push'; iex [string]$c
 bash -c ('git push origin ' + $b)
 ('git push origin ' + $b) | iex
@@ -218,6 +227,12 @@ fd -e md "git push"
 sort x.md | grep "git push"
 less +G x.md && echo "git push"
 sed "s/the git push/x/" x.md
+sed -i 's/gh pr create/e2e test/' a.md
+sed -i 's#git push#e mail#' a.md
+sed 's/git push, e /x/' a.md
+git log -Sindex --grep "git push"
+git commit -m "-x flag" -m "git push"
+git commit -m "--config note: git push"
 gh repo view o/r && echo "git push"
 grep -rn "gh pr merge" .
 echo "gh pr create"
