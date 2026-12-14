@@ -33,7 +33,8 @@ BeforeAll {
 }
 
 AfterAll {
-    Remove-Item -Path 'Function:/global:gh' -ErrorAction SilentlyContinue
+    # Nicht 'Function:/global:gh': der Pfad trifft nichts, und die Attrappe bliebe fuer alle weiteren Testdateien stehen (#306)
+    Remove-Item -Path 'Function:gh' -ErrorAction Stop
     Remove-Variable -Name GhCalls, GhPrListJson, GhPrListQueue, GhCreateFails -Scope Global -ErrorAction SilentlyContinue
     Set-Location $script:Root
     if ($script:Root -and (Test-Path $script:Root)) { Remove-Item $script:Root -Recurse -Force -ErrorAction SilentlyContinue }

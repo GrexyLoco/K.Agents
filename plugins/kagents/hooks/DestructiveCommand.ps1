@@ -24,6 +24,13 @@ $script:HarmlessBesideTextPattern = '^(?:git|echo|Write-(?:Output|Host|Informati
     'Set-Location|cd|Push-Location|Pop-Location|Test-Path|Join-Path)$'
 # Dateien, die eine Shell beim naechsten Start ausfuehrt, und Funktionen: Text darin ist ein Befehl
 $script:StartupFilePattern = '\b(?:function|alias):|\$profile\b|_profile\.ps1|\bprofile\.ps1|\.(?:bash|zsh|k?sh)rc\b|\.(?:bash_|z)?profile\b|\.bash_login\b|[\\/]startup[\\/]'
+# Dateien, die git ausfuehrt (#306): ein Ordner fuer Hooks oder der Name eines Hooks. Text darin ist ein Befehl.
+# 'update' und 'hooks' sind Alltagswoerter und zaehlen nur als Teil eines Pfads oder als Ziel von cd.
+$script:GitHookPattern = '(?<![\w.-])(?:\.git|\.husky|\.?git-?hooks)(?![\w.-])|[\\/]hooks?(?![\w.-])|(?<![\w.-])hooks[\\/]|' +
+    '\b(?:cd|chdir|sl|pushd|(?:Set|Push)-Location)\s+(?:-\w+\s+)?["'']?hooks\b|hooksPath|' +
+    '(?<![\w-])(?:(?:pre|post)-applypatch|applypatch-msg|pre-commit|pre-merge-commit|prepare-commit-msg|commit-msg|post-commit|pre-rebase|post-checkout|' +
+    'post-merge|pre-push|pre-receive|post-receive|post-update|proc-receive|reference-transaction|push-to-checkout|pre-auto-gc|post-rewrite|' +
+    'post-index-change|sendemail-validate|fsmonitor-watchman|p4-(?:changelist|prepare-changelist|post-changelist|pre-submit))(?![\w-])'
 # Laengere Texte werden nur als Woerter geprueft: Get-ExecutedCommand braucht fuer sehr viele Befehle zu lange
 $script:MaximumParseLength = 20000
 
@@ -181,7 +188,8 @@ function Find-DestructiveWord {
 
     if ($Text -notmatch '(?i)git|chmod|find|format-volume') { return '' }
     foreach ($part in (($Text -replace '\\\r?\n|`\r?\n', ' ') -split '[;|&\r\n]+')) {
-        if ($part -notmatch '(?i)git|chmod|find|format-volume') { continue }
+        # git zaehlt nur mit einem Unterbefehl aus Find-DestructiveGitCall
+        if ($part -notmatch '(?i)push|reset|clean|chmod|find|format-volume') { continue }
         # Maskierte Klammern \( \) gehoeren zu find und bleiben als eigenes Wort, alle anderen trennen nur
         $plain = $part -replace '\\+\(|["'']\(["'']', "`u{1}" -replace '\\+\)|["'']\)["'']', "`u{2}" -replace '["''`(){}]|\\(?=["''])', ' '
         $words = [string[]]@($plain -replace "`u{1}", ' ( ' -replace "`u{2}", ' ) ' -split '[\s,]+' -ne '')
@@ -223,14 +231,14 @@ function Hide-WrittenText {
     .DESCRIPTION
         'DROP TABLE' | Set-Content x.md, Set-Content x.md 'DROP TABLE', 'DROP TABLE' > x.md und $t = 'DROP TABLE'.
         Nur wenn im ganzen Befehl nichts laeuft, das den Text oder die Datei verwenden koennte: Get-ExecutedCommand ist
-        vollstaendig, jeder Befehl steht auf der kurzen Liste in Test-HarmlessBesideText, es gibt keinen Methodenaufruf (.NET) und kein Ziel wie $PROFILE. Sonst
-        bleibt alles stehen.
+        vollstaendig, jeder Befehl steht auf der kurzen Liste in Test-HarmlessBesideText, es gibt keinen Methodenaufruf
+        (.NET), kein Ziel wie $PROFILE und nichts, was nach einem git-Hook aussieht. Sonst bleibt alles stehen.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [Parameter(Mandatory)][pscustomobject]$Result)
 
-    if (-not $Result.Complete -or $Command -match $script:StartupFilePattern) { return $Command }
+    if (-not $Result.Complete -or $Command -match $script:StartupFilePattern -or $Command -match $script:GitHookPattern) { return $Command }
     foreach ($call in $Result.Commands) { if (-not (Test-HarmlessBesideText -Call $call)) { return $Command } }
     $tokens = $null; $parseErrors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)

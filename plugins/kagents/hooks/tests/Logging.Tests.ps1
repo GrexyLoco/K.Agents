@@ -73,13 +73,11 @@ Describe 'Manifest und hooks.json' {
             param($Entries, $Script)
             @($Entries | Where-Object { ($_.hooks.command -join ' ') -match [regex]::Escape($Script) }).matcher
         }
-        foreach ($s in 'destructive-command-guard.ps1', 'releaseflow-guardrail.ps1') {
-            (& $matcherOf $h.hooks.PreToolUse $s) | Should -Be 'Bash|PowerShell'
-        }
-        foreach ($m in (& $matcherOf $h.hooks.PreToolUse 'pre_tool_call.ps1'), (& $matcherOf $h.hooks.PostToolUse 'post_tool_call.ps1')) {
-            ($m -split '\|') | Should -Contain 'Bash'
-            ($m -split '\|') | Should -Contain 'PowerShell'
-        }
+        # Vor dem Aufruf entscheidet pre_tool_use.ps1 nach dem Werkzeug (#306), siehe pre_tool_use.Tests.ps1
+        @($h.hooks.PreToolUse | Where-Object { ($_.hooks.command -join ' ') -match 'pre_tool_use\.ps1' }).Count | Should -Be 1
+        $m = & $matcherOf $h.hooks.PostToolUse 'post_tool_call.ps1'
+        ($m -split '\|') | Should -Contain 'Bash'
+        ($m -split '\|') | Should -Contain 'PowerShell'
     }
 }
 

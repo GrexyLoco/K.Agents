@@ -18,58 +18,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/secret-scanner.ps1\"",
-            "windows": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/secret-scanner.ps1\"",
-            "linux": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/secret-scanner.ps1'",
-            "osx": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/secret-scanner.ps1'"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash|PowerShell",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/destructive-command-guard.ps1\"",
-            "windows": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/destructive-command-guard.ps1\"",
-            "linux": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/destructive-command-guard.ps1'",
-            "osx": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/destructive-command-guard.ps1'"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash|PowerShell",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/releaseflow-guardrail.ps1\"",
-            "windows": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/releaseflow-guardrail.ps1\"",
-            "linux": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/releaseflow-guardrail.ps1'",
-            "osx": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/releaseflow-guardrail.ps1'"
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/crossplatform-lint-guard.ps1\"",
-            "windows": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/crossplatform-lint-guard.ps1\"",
-            "linux": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/crossplatform-lint-guard.ps1'",
-            "osx": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/crossplatform-lint-guard.ps1'"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash|PowerShell|Write|Edit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_call.ps1\"",
-            "windows": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_call.ps1\"",
-            "linux": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_call.ps1'",
-            "osx": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_call.ps1'"
+            "command": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1\"",
+            "windows": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1\"",
+            "linux": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1'",
+            "osx": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1'"
           }
         ]
       }

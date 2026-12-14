@@ -17,9 +17,10 @@ $ErrorActionPreference = 'Stop'
     als Erfolg geloggt.
 #>
 
-. (Join-Path $PSScriptRoot 'HookHelpers.ps1')
-
 # Werkzeug-Protokoll ist per Einstellung (tool_logging) zuschaltbar und standardmaessig aus.
+# Frueh und billig beenden: ohne Protokoll weder HookHelpers.ps1 laden noch stdin lesen. Test-ToolLoggingEnabled entscheidet.
+if (-not $env:CLAUDE_PLUGIN_DATA -or -not $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING -or $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING -in 'false', '0') { exit 0 }
+. (Join-Path $PSScriptRoot 'HookHelpers.ps1')
 if (-not (Test-ToolLoggingEnabled)) { exit 0 }
 
 $hookData       = Read-HookStdin

@@ -173,7 +173,8 @@ Describe 'Get-ExecutedCommand' {
     ) {
         $measure = {
             param([int]$Factor)
-            $text = $Head + ($Unit * ($Count * $Factor))
+            # Der Kommentar macht jeden Text neu: derselbe Text kaeme aus dem Zwischenspeicher (#306)
+            $text = $Head + ($Unit * ($Count * $Factor)) + "`n# $(New-Guid)"
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             $null = Get-ExecutedCommand -Command $text -PowerShell:$PowerShell
             $watch.Elapsed.TotalMilliseconds

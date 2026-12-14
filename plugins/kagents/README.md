@@ -189,6 +189,8 @@ Vollstaendige Anleitung, auch fuer VS Code: [INSTALLATION.md](../../INSTALLATION
 
 K.Agents notiert Blockaden und Umgehungen der Schutz-Hooks immer (ohne Befehlstext: nur Zeit, Sitzung, Ereignis, Werkzeug, Mustername). Das Protokoll jedes Werkzeugaufrufs ist standardmäßig aus und per Plugin-Einstellung `tool_logging` zuschaltbar. Ohne `CLAUDE_PLUGIN_DATA` (z. B. Copilot) wird nichts protokolliert.
 
+Alle Prüfungen vor einem Aufruf laufen in einem PowerShell-Prozess (`hooks/pre_tool_use.ps1`); kann eine davon nicht prüfen, blockiert der Aufruf mit Angabe des Grunds. Läuft der Hook in sein Zeitlimit (in Claude Code standardmäßig 600 Sekunden), bricht Claude Code ihn ab, verwirft seine Antwort und führt den Aufruf ohne diese Prüfung weiter ([Quelle](https://code.claude.com/docs/en/hooks#timeouts)).
+
 ### 1.9.1 Log-Verzeichnis
 
 ```

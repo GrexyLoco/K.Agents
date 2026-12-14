@@ -13,6 +13,9 @@ Set-StrictMode -Version Latest
     Einstieg und Vertrag: Get-ExecutedCommand. Diese Datei kennt keine Regeln einzelner Waechter.
 #>
 
+# Zuletzt gelesener Befehl: destructive-command-guard und releaseflow-guardrail brauchen dasselbe Ergebnis (#306)
+$script:ExecutedCommandCache = $null
+
 # Vorangestellte Befehle und ihre Optionen, deren Wert ein eigenes Wort ist
 $script:CommandWrappers = @{
     sudo    = '-u', '-g', '-h', '-p', '-C', '-T', '-r', '-t', '-U', '-D', '-R', '--user', '--group', '--host', '--prompt', '--chdir', '--chroot'
@@ -65,6 +68,8 @@ $script:GitTextOptions = @{
 foreach ($name in 'log', 'show', 'diff', 'shortlog', 'reflog', 'rev-list', 'whatchanged') {
     $script:GitTextOptions[$name] = @{ Short = 'SGLn'; Long = 'grep', 'author', 'committer', 'since', 'until', 'after', 'before' }
 }
+# Nur diese Unterbefehle braucht Hide-GitOptionValue
+$script:GitTextCommandPattern = '^(?:' + ($script:GitTextOptions.Keys -join '|') + ')$'
 # Cmdlets, die eine Datei laden und ausfuehren. Ihre Argumente selbst sind Daten.
 $script:PowerShellLoadPattern = '^(?:Import-Module|ipmo|Invoke-Pester|Invoke-ScriptAnalyzer)$'
 $script:PowerShellDataPattern = '^(?:(?:Write|Out|Format|Select|Sort|Measure|Get|Test|Join|Split|Resolve|ConvertTo|ConvertFrom|Convert|Compare|Group|Tee|Where|ForEach|' +
@@ -92,7 +97,7 @@ function Get-CommandLeaf {
     [OutputType([string])]
     param([AllowEmptyString()][string]$Value)
 
-    ($Value -split '[\\/]')[-1] -replace '\.exe$', ''
+    $Value -replace '^[\s\S]*[\\/]' -replace '\.exe$'
 }
 
 function Resolve-WrappedCommand {
@@ -113,8 +118,8 @@ function Resolve-WrappedCommand {
         $value = $Words[$i].Value
         if (-not $PowerShell -and $value -cmatch $script:KeywordPattern) { $i++; continue }
         if ($value -match '^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=') { $i++; continue }
-        $leaf = Get-CommandLeaf -Value $value
-        if (-not $script:CommandWrappers.ContainsKey($leaf)) { break }
+        $leaf = $value -replace '^[\s\S]*[\\/]' -replace '\.exe$'
+        if ($null -eq $script:CommandWrappers[$leaf]) { break }
         $next = $i + 1
         # command -v gh sucht nur nach dem Programm
         if ($leaf -eq 'command' -and $next -lt $Words.Count -and $Words[$next].Value -match '^-\w*v') { break }
@@ -194,7 +199,7 @@ function Read-ShellFeed {
         Keine oder unbekannte Eingabe macht das Ergebnis unvollstaendig.
     #>
     [CmdletBinding()]
-    param([hashtable]$State, [pscustomobject]$Feed, [bool]$PowerShell, [int]$Depth)
+    param([hashtable]$State, $Feed, [bool]$PowerShell, [int]$Depth)
 
     if ($Feed.Unknown -or $Feed.Texts.Count -eq 0) { $State.Incomplete = $true }
     foreach ($text in $Feed.Texts) { Read-NestedText -State $State -Text $text.Value -PowerShell $PowerShell -Depth ($Depth + 1) -Dynamic $text.Dynamic }
@@ -210,7 +215,7 @@ function Read-PowerShellCall {
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([hashtable]$State, [AllowEmptyCollection()][object[]]$Arguments, [pscustomobject]$Feed, [int]$Depth)
+    param([hashtable]$State, [AllowEmptyCollection()][object[]]$Arguments, $Feed, [int]$Depth)
 
     for ($i = 0; $i -lt $Arguments.Count; $i++) {
         $word = $Arguments[$i].Value
@@ -251,7 +256,7 @@ function Read-ShellCall {
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([hashtable]$State, [string]$Name, [AllowEmptyCollection()][object[]]$Arguments, [pscustomobject]$Feed, [int]$Depth)
+    param([hashtable]$State, [string]$Name, [AllowEmptyCollection()][object[]]$Arguments, $Feed, [int]$Depth)
 
     if ($Name -in 'pwsh', 'powershell') { return (Read-PowerShellCall -State $State -Arguments $Arguments -Feed $Feed -Depth $Depth) }
     if ($Name -eq 'eval') {
@@ -384,10 +389,14 @@ function Hide-GitOptionValue {
         $word
         if ($null -eq $options) {
             if ($word -cin '-C', '-c', '--git-dir', '--work-tree', '--namespace') { $i++; if ($i -lt $Arguments.Count) { $Arguments[$i] } }
-            elseif (-not $word.StartsWith('-')) { $options = $script:GitTextOptions.ContainsKey($word) ? $script:GitTextOptions[$word] : @{ Short = ''; Long = @() } }
+            elseif ($word -notlike '-*') {
+                $options = $script:GitTextOptions[$word]
+                # Andere Unterbefehle haben keine Optionen mit Text: der Rest bleibt, wie er ist
+                if ($null -eq $options) { for ($i++; $i -lt $Arguments.Count; $i++) { $Arguments[$i] } }
+            }
             continue
         }
-        $takesNext = if ($word.StartsWith('--')) { $word.Substring(2) -cin $options.Long }
+        $takesNext = if ($word -like '--*') { $word.Substring(2) -cin $options.Long }
         elseif ($options.Short) { $word -cmatch "^-[^$($options.Short)]*[$($options.Short)]$" }
         if ($takesNext -and $i + 1 -lt $Arguments.Count) { $i++; '_' }
     }
@@ -397,6 +406,8 @@ function Get-ExecutedKind {
     <#
     .SYNOPSIS
         Ordnet einen Befehl ein: 'data' (fuehrt seine Argumente nicht aus) oder etwas anderes (koennte sie ausfuehren).
+    .PARAMETER IsPlain
+        Das Segment besteht nur aus diesem Befehl: nichts davor, Name wie im Text, keine Here-Strings.
     .OUTPUTS
         PSCustomObject mit Kind, Writes (schreibt eine Datei, die ein Programm lesen koennte), WritesAny (irgendeine Datei),
         Exports (gibt einen Text mit Leerraum an die Umgebung weiter), Hook (schreibt eine Datei, die git ausfuehrt, oder
@@ -404,22 +415,34 @@ function Get-ExecutedKind {
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
-    param([string]$Name, [AllowEmptyCollection()][object[]]$Arguments, [AllowNull()]$Segment, [AllowEmptyString()][string]$Text)
+    param([string]$Name, [AllowEmptyCollection()][object[]]$Arguments, [AllowNull()]$Segment, [AllowEmptyString()][string]$Text, [switch]$IsPlain)
 
     $values = [string[]]@(foreach ($argument in $Arguments) { $argument.Value })
-    if ($Name -eq 'git') {
-        $values = [string[]]@(Hide-GitOptionValue -Arguments $values)
-        $Arguments = [object[]]@(for ($i = 0; $i -lt $values.Count; $i++) {
-                if ($values[$i] -ceq $Arguments[$i].Value) { $Arguments[$i] } else { New-ExecutedWord -Value $values[$i] }
-            })
+    $isHidden = $false
+    if ($Name -eq 'git' -and $values -match $script:GitTextCommandPattern) {
+        $hidden = [string[]]@(Hide-GitOptionValue -Arguments $values)
+        for ($i = 0; $i -lt $hidden.Count; $i++) { if ($hidden[$i] -cne $values[$i]) { $isHidden = $true; break } }
+        if ($isHidden) {
+            $values = $hidden
+            $Arguments = [object[]]@(for ($i = 0; $i -lt $values.Count; $i++) {
+                    if ($values[$i] -ceq $Arguments[$i].Value) { $Arguments[$i] } else { New-ExecutedWord -Value $values[$i] }
+                })
+        }
     }
     $result = [pscustomobject]@{ Kind = 'unknown'; Writes = $false; WritesAny = $false; Exports = $false; Hook = $false; Loads = $false }
     if ($Segment) {
-        $words = [System.Collections.Generic.List[object]]::new()
-        $words.Add((New-ExecutedWord -Value $Name))
-        foreach ($argument in $Arguments) { $words.Add($argument) }
-        foreach ($word in $Segment.Words) { if ($word.Redirect) { $words.Add($word) } }
-        $info = Get-BashSegmentInfo -Segment ([pscustomobject]@{ Words = $words; Heredocs = $Segment.Heredocs }) -Text $Text
+        if ($IsPlain -and -not $isHidden) {
+            # Das Segment ist genau dieser Befehl: die Einordnung gilt auch fuer Set-BashDataFlag
+            if (-not $Segment.Info) { $Segment.Info = Get-BashSegmentInfo -Segment $Segment -Text $Text }
+            $info = $Segment.Info
+        } else {
+            $words = @(
+                New-ExecutedWord -Value $Name
+                $Arguments
+                foreach ($word in $Segment.Words) { if ($word.Redirect) { $word } }
+            )
+            $info = Get-BashSegmentInfo -Segment ([pscustomobject]@{ Words = $words; Heredocs = $Segment.Heredocs }) -Text $Text
+        }
         $result.Kind = $info.Kind
         $result.Writes = $info.WritesFile
         $result.WritesAny = $info.WritesFile -or $Name -eq 'tee'
@@ -446,10 +469,10 @@ function Get-ExecutedKind {
     if ($Name -eq 'gh') {
         # Globale Optionen vor dem Unterbefehl ueberspringen
         $i = 0
-        while ($i -lt $values.Count -and $values[$i].StartsWith('-')) { $i += if ($values[$i] -cin '-R', '--repo') { 2 } else { 1 } }
+        while ($i -lt $values.Count -and $values[$i] -like '-*') { $i += if ($values[$i] -cin '-R', '--repo') { 2 } else { 1 } }
         $result.Kind = if ($i -ge $values.Count -or $values[$i] -in $script:GitHubTextCommands) { 'data' } else { 'unknown' }
     } elseif ($Name -in $script:MoreDataCommands) { $result.Kind = 'data' }
-    if ($script:RunOptionPatterns.ContainsKey($Name) -and $values -cmatch $script:RunOptionPatterns[$Name]) { $result.Kind = 'unknown' }
+    if ($null -ne $script:RunOptionPatterns[$Name] -and $values -cmatch $script:RunOptionPatterns[$Name]) { $result.Kind = 'unknown' }
     # git clone -u <programm>, aber git push -u origin. git rebase -x <programm>, aber git clean -fdx.
     if ($Name -eq 'git' -and (($values -ccontains 'clone' -and $values -cmatch '^-u') -or
             ($values -ccontains 'rebase' -and $values -cmatch '^-[a-zA-Z]*x'))) { $result.Kind = 'unknown' }
@@ -465,22 +488,26 @@ function Add-ExecutedCall {
         Nimmt einen Befehl auf, loest vorangestellte Befehle auf und liest Text, den er einer Shell gibt.
     #>
     [CmdletBinding()]
-    param([hashtable]$State, [AllowEmptyCollection()][object[]]$Words, [string]$Raw, [pscustomobject]$Feed, [AllowNull()]$Segment,
-        [AllowEmptyString()][string]$Text, [bool]$PowerShell, [int]$Depth)
+    param([hashtable]$State, [AllowEmptyCollection()][object[]]$Words, [string]$Raw, $Feed, [AllowNull()]$Segment,
+        [AllowEmptyString()][string]$Text, [bool]$PowerShell, [int]$Depth, [bool]$HasHereString)
 
     if ($Depth -gt 8) { $State.Incomplete = $true; return }
-    $resolved = Resolve-WrappedCommand -Words $Words -PowerShell:$PowerShell
-    $index = $resolved.Index
+    if ($Words.Count -gt 0 -and $Words[0].Value -cmatch $script:PlainCommandPattern) { $index = 0; $isAppended = $false }
+    else {
+        $resolved = Resolve-WrappedCommand -Words $Words -PowerShell:$PowerShell
+        $index = $resolved.Index
+        $isAppended = $resolved.Appended
+    }
     if ($index -lt 0) {
         # EDITOR='...'; git commit
         foreach ($word in $Words) { if ($word.Value -match $script:CommandVariablePattern) { $State.Incomplete = $true } }
         return
     }
     $word = $Words[$index]
-    $leaf = Get-CommandLeaf -Value $word.Value
-    $name = $leaf.ToLowerInvariant()
-    $arguments = [object[]]@(for ($i = $index + 1; $i -lt $Words.Count; $i++) { $Words[$i] })
-    if ($resolved.Appended) { $arguments += New-ExecutedWord -Value '$()' -Dynamic $true }
+    $leaf = $word.Value -replace '^[\s\S]*[\\/]' -replace '\.exe$'
+    $name = if ($leaf -cmatch '[^a-z0-9._-]') { $leaf.ToLowerInvariant() } else { $leaf }
+    $arguments = @(for ($i = $index + 1; $i -lt $Words.Count; $i++) { $Words[$i] })
+    if ($isAppended) { $arguments += New-ExecutedWord -Value '$()' -Dynamic $true }
 
     if (-not $PowerShell -and $leaf -cin 'for', 'case', 'select') { return }
     if (-not $PowerShell -and $leaf -ceq 'function') {
@@ -492,7 +519,7 @@ function Add-ExecutedCall {
     }
 
     $call = [pscustomobject]@{ Name = $leaf; Arguments = $arguments; PowerShell = $PowerShell; Opaque = $false; Text = $Raw }
-    $State.Commands.Add($call)
+    $State.Commands[$State.CommandCount++] = $call
     # "$DIR/gh" ist bekannt, "$X" und "$(...)" nicht
     if ($word.Dynamic -and $word.Value -notmatch '[\\/][\w.-]+$') {
         $call.Name = ''
@@ -509,7 +536,7 @@ function Add-ExecutedCall {
 
     for ($i = 0; $i -lt $index; $i++) { if ($Words[$i].Value -match $script:CommandVariablePattern) { $call.Opaque = $true } }
     if ($isShell) {
-        if ($resolved.Appended) { $State.Incomplete = $true }
+        if ($isAppended) { $State.Incomplete = $true }
         $kind = Read-ShellCall -State $State -Name $name -Arguments $arguments -Feed $Feed -Depth $Depth
         if (-not $kind) { return }
     } elseif ($isFile) {
@@ -531,7 +558,8 @@ function Add-ExecutedCall {
         return
     } else {
         if ($name -in $script:AliasCommands) { $State.Incomplete = $true }
-        $info = Get-ExecutedKind -Name $name -Arguments $arguments -Segment $Segment -Text $Text
+        $isPlain = $Segment -and $index -eq 0 -and $word.Value -ceq $name -and -not $isAppended -and -not $HasHereString
+        $info = Get-ExecutedKind -Name $name -Arguments $arguments -Segment $Segment -Text $Text -IsPlain:$isPlain
         if ($info.Hook) { $State.Incomplete = $true }
         $kind = $info.Kind
         if ($kind -eq 'data') {
@@ -547,7 +575,7 @@ function Add-ExecutedCall {
     $call.Opaque = $true
     $State.Unknown = $true
     if ($kind -eq 'script') { $State.Script = $true }
-    if ($Feed.Present -or $resolved.Appended -or @($arguments | Where-Object { $_.Dynamic }).Count -gt 0) { $State.Incomplete = $true }
+    if ($Feed.Present -or $isAppended -or @($arguments | Where-Object { $_.Dynamic }).Count -gt 0) { $State.Incomplete = $true }
 }
 
 # --- Bash -------------------------------------------------------------------------
@@ -580,16 +608,14 @@ function Read-BashText {
     [CmdletBinding()]
     param([hashtable]$State, [AllowEmptyString()][string]$Text, [int]$Depth)
 
-    $parsed = Split-BashCommand -Command $Text
+    $parsed = if ($Depth -eq 0) { Get-ParsedBashCommand -Command $Text } else { Split-BashCommand -Command $Text }
     if ($parsed.GroupPipe) { $State.GroupFlow = $true }
-    $source = [System.Collections.Generic.Dictionary[object, object]]::new()
     foreach ($segment in $parsed.Segments) {
-        if ($segment.PipeTo) { $source[$segment.PipeTo] = $segment }
         $first = ''
         $writes = $false
         foreach ($word in $segment.Words) {
             if (-not $word.Redirect) { if (-not $first) { $first = $word.Value }; continue }
-            if (-not $word.Redirect.Contains('>')) { continue }
+            if ($word.Redirect -notlike '*>*') { continue }
             if ($word.Value -notmatch '^(?:-|\d+|/dev/.*)$') { $State.WritesAny = $true }
             if ($word.Value -notmatch $script:HarmlessFilePattern) { $writes = $true }
             if ($word.Value -match $script:HookFilePattern) { $State.Incomplete = $true }
@@ -603,31 +629,45 @@ function Read-BashText {
             $segment.PipeTo.Words[0].Value -cin '{', 'while', 'until', 'if', 'for', 'case') { $State.GroupFlow = $true }
     }
     foreach ($segment in $parsed.Segments) {
-        $words = [System.Collections.Generic.List[object]]::new()
-        $texts = [System.Collections.Generic.List[object]]::new()
+        if ($segment.IsPlain) {
+            # Datenbefehl ohne Besonderheiten (Set-PlainSegmentInfo): fuehrt nichts aus, hoechstens schreibt er eine Datei
+            $words = $segment.Words
+            $index = $segment.PlainIndex
+            if ($index -lt 0) { continue }
+            $start = $words[0].Start
+            $State.Commands[$State.CommandCount++] = [pscustomobject]@{
+                Name = $words[$index].Value; Arguments = @(for ($i = $index + 1; $i -lt $words.Count; $i++) { if (-not $words[$i].Redirect) { $words[$i] } })
+                PowerShell = $false; Opaque = $false; Text = $Text.Substring($start, $words[$words.Count - 1].End - $start)
+            }
+            if ($segment.Info.WritesFile) { $State.Writes = $true; $State.WritesAny = $true }
+            continue
+        }
         $unknown = $false
         $start = [int]::MaxValue; $end = 0
-        foreach ($word in $segment.Words) {
-            $start = [math]::Min($start, $word.Start); $end = [math]::Max($end, $word.End)
-            if ($word.HereString) { $texts.Add($word) }
-            elseif (-not $word.Redirect) { $words.Add((New-ExecutedWord -Value $word.Value -Dynamic $word.Dynamic -Quoted $word.Quoted)) }
-            elseif ($word.Redirect -in '<', '<&', '<>') { $unknown = $true }
-        }
+        $words = @(foreach ($word in $segment.Words) {
+                if ($word.Start -lt $start) { $start = $word.Start }
+                if ($word.End -gt $end) { $end = $word.End }
+                if ($word.HereString) { continue }
+                if (-not $word.Redirect) { $word } elseif ($word.Redirect -in '<', '<&', '<>') { $unknown = $true }
+            })
+        $texts = @(foreach ($word in $segment.Words) { if ($word.HereString) { $word } })
+        $hasHereString = $texts.Count -gt 0
         $raw = $Text.Substring($start, $end - $start)
         foreach ($doc in $segment.Heredocs) {
             $body = $Text.Substring($doc.Start, $doc.End - $doc.Start)
             $raw += "`n" + $body
-            $texts.Add((New-ExecutedWord -Value $body -Dynamic $doc.Dynamic))
+            $texts += New-ExecutedWord -Value $body -Dynamic $doc.Dynamic
         }
-        $feed = [pscustomobject]@{ Present = $source.ContainsKey($segment); Unknown = $unknown; Texts = $texts }
-        if ($feed.Present) {
-            $from = $source[$segment]
-            $output = if ($source.ContainsKey($from)) { $null } else { Get-ConstantOutput -Segment $from -Text $Text }
-            if ($output) { $texts.Add($output) }
+        $from = $segment.PipeFrom
+        $isFed = $null -ne $from
+        $feed = [pscustomobject]@{ Present = $isFed; Unknown = $unknown; Texts = $texts }
+        if ($isFed) {
+            $output = if ($from.PipeFrom) { $null } else { Get-ConstantOutput -Segment $from -Text $Text }
+            if ($output) { $feed.Texts = @($texts) + $output }
             # printf und echo -e setzen \n und %s um
             if (-not $output -or $output.Value -match '[\\%]') { $feed.Unknown = $true }
         }
-        Add-ExecutedCall -State $State -Words $words.ToArray() -Raw $raw -Feed $feed -Segment $segment -Text $Text -PowerShell $false -Depth $Depth
+        Add-ExecutedCall -State $State -Words $words -Raw $raw -Feed $feed -Segment $segment -Text $Text -PowerShell $false -Depth $Depth -HasHereString $hasHereString
     }
 }
 
@@ -803,7 +843,8 @@ function Get-ExecutedCommand {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell)
 
     $state = @{
-        Commands   = [System.Collections.Generic.List[object]]::new()
+        Commands   = @{}
+        CommandCount = 0
         Incomplete = $false
         Unknown    = $false   # ein Programm, das Text ausfuehren koennte
         Script     = $false   # eine Skriptdatei laeuft
@@ -813,9 +854,14 @@ function Get-ExecutedCommand {
         Loads      = $false   # ein Cmdlet laedt eine PowerShell-Datei
         GroupFlow  = $false   # eine Pipe an oder aus einer Gruppe
     }
-    Read-NestedText -State $state -Text $Command.Replace("`r`n", "`n") -PowerShell ([bool]$PowerShell) -Depth 0 -Dynamic $false
+    $text = $Command.Replace("`r`n", "`n")
+    $cache = $script:ExecutedCommandCache
+    if ($cache -and $cache.PowerShell -eq [bool]$PowerShell -and $cache.Text -ceq $text) { return $cache.Result }
+    Read-NestedText -State $state -Text $text -PowerShell ([bool]$PowerShell) -Depth 0 -Dynamic $false
     # Text, der auf einem Umweg bei einem Programm landen kann
     if ($state.Unknown -and ($state.Writes -or $state.Exports -or $state.GroupFlow)) { $state.Incomplete = $true }
     if (($state.Script -and $state.WritesAny) -or ($state.Loads -and $state.Writes)) { $state.Incomplete = $true }
-    [pscustomobject]@{ Complete = -not $state.Incomplete; Commands = $state.Commands.ToArray() }
+    $result = [pscustomobject]@{ Complete = -not $state.Incomplete; Commands = @(for ($i = 0; $i -lt $state.CommandCount; $i++) { $state.Commands[$i] }) }
+    $script:ExecutedCommandCache = @{ Text = $text; PowerShell = [bool]$PowerShell; Result = $result }
+    $result
 }

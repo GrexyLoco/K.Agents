@@ -1,7 +1,4 @@
 #Requires -Version 7.4
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-
 <#
 .SYNOPSIS
     K.Agents PreToolUse-Guard: Blockiert potenziell destruktive Bash- und PowerShell-Kommandos.
@@ -52,58 +49,79 @@ $ErrorActionPreference = 'Stop'
         Setze KAGENTS_DESTRUCTIVE_BYPASS=1 in der Shell, um alle Pruefungen zu umgehen.
         Jeder Bypass-Vorgang wird im Log protokolliert.
 
+.PARAMETER DefineOnly
+    Nur die Funktionen laden, nichts pruefen. So bindet pre_tool_use.ps1 diese Datei ein (#306).
+
 .NOTES
     Hook-Typ:    PreToolUse
     Matcher:     Bash|PowerShell
     Exit-Code 0 + JSON {"decision":"block","reason":"..."}: Kommando blockiert.
     Exit-Code 0 (kein Output):                              Kommando zugelassen.
 #>
+param([switch]$DefineOnly)
 
-# --- HookHelpers.ps1 laden. Fehlt die Datei oder ist sie defekt, blockiert jedes riskante Wort ---
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Invoke-DestructiveCommandGuard {
+    <#
+    .SYNOPSIS
+        Prueft einen Shell-Befehl auf destruktive Kommandos. Liefert die Begruendung der Blockade oder nichts.
+    .DESCRIPTION
+        Ohne HookHelpers.ps1 (fehlt oder defekt) blockiert jedes riskante Wort.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$HookData)
+
+    if (-not (Test-Path Function:Get-DestructivePattern)) {
+        if ($env:KAGENTS_DESTRUCTIVE_BYPASS -eq '1' -or "$($HookData['tool_name'])" -notin 'Bash', 'PowerShell') { return }
+        $toolInput = $HookData['tool_input']
+        $text = if ($toolInput -is [System.Collections.IDictionary]) { "$($toolInput['command'])" } else { "$toolInput" }
+        # Grob und breiter als Test-DestructiveHint
+        $words = '(?i)\brm\b|remove-item|\b(?:ri|rd|del|rmdir|erase)\b|drop|truncate|777|rwx|mkfs|\bdd\b|/dev/|--force|--ha|\bpush\b|-delete\b|format-volume|\bclean\b|encodedcommand'
+        if ($text -match $words) {
+            "Destructive Command Guard: genaue Pruefung nicht verfuegbar (HookHelpers.ps1 fehlt oder ist defekt), und der Befehl enthaelt ein riskantes Wort ('$($Matches[0])'). Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1"
+        }
+        return
+    }
+
+    # Nur Bash- und PowerShell-Tool-Aufrufe pruefen, Befehl aus beiden Werkzeugen lesen
+    $command = Get-ShellToolCommand -HookData $HookData
+    if (-not $command) { return }
+
+    # --- Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1 ---
+    if ($env:KAGENTS_DESTRUCTIVE_BYPASS -eq '1') {
+        Write-GuardEvent -EventName 'destructive_guard_bypass' -HookData $HookData
+        return
+    }
+
+    # --- Pruefung (Get-DestructivePattern in HookHelpers.ps1) ---
+    # Laedt die Zerlegung nur bei einem Hinweis. Scheitert sie, blockiert jeder Befehl mit Hinweis.
+    # Ein Hook, der mit einem Fehler endet, blockiert nicht: deshalb zaehlt jeder Fehler als Fund.
+    $patternName = try { Get-DestructivePattern -Command $command -PowerShell:($HookData['tool_name'] -eq 'PowerShell') } catch { 'Pruefung fehlgeschlagen' }
+    if (-not $patternName) { return }
+    "Destructive Command Guard: Potenziell destruktives Kommando erkannt ('$patternName'). Pruefe den Befehl sorgfaeltig. Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1"
+    # Block-Vorgang notieren (ohne Befehlstext)
+    Write-GuardEvent -EventName 'destructive_guard_block' -HookData $HookData -PatternName $patternName
+}
+
+if ($DefineOnly) { return }
+
+# --- HookHelpers.ps1 laden. Fehlt die Datei oder ist sie defekt, prueft Invoke-DestructiveCommandGuard nur grob ---
 try {
     . (Join-Path $PSScriptRoot 'HookHelpers.ps1')
-    if (-not (Test-Path Function:Get-DestructivePattern)) { throw 'HookHelpers.ps1 ist unvollstaendig' }
+    if (-not (Test-Path Function:Get-DestructivePattern) -or -not (Test-Path Function:Write-BlockAnswer)) { throw 'HookHelpers.ps1 ist unvollstaendig' }
 } catch {
     $raw = [Console]::In.ReadToEnd()
-    $tool = 'Bash'
-    try { $data = $raw | ConvertFrom-Json -AsHashtable; $tool = "$($data['tool_name'])"; $raw = "$($data['tool_input']['command'])" } catch { $null = $_ }
-    # Grob und breiter als Test-DestructiveHint
-    $words = '(?i)\brm\b|remove-item|\b(?:ri|rd|del|rmdir|erase)\b|drop|truncate|777|rwx|mkfs|\bdd\b|/dev/|--force|--ha|\bpush\b|-delete\b|format-volume|\bclean\b|encodedcommand'
-    if ($env:KAGENTS_DESTRUCTIVE_BYPASS -ne '1' -and $tool -in 'Bash', 'PowerShell' -and $raw -match $words) {
-        Write-Output (ConvertTo-Json ([ordered]@{
-            decision = 'block'
-            reason   = "Destructive Command Guard: genaue Pruefung nicht verfuegbar (HookHelpers.ps1 fehlt oder ist defekt), und der Befehl enthaelt ein riskantes Wort ('$($Matches[0])'). Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1"
-        }) -Compress)
+    $hookData = try { $raw | ConvertFrom-Json -AsHashtable } catch { $null }
+    # Nicht lesbar: der ganze Text zaehlt als Befehl
+    if ($hookData -isnot [hashtable]) { $hookData = @{ tool_name = 'Bash'; tool_input = $raw } }
+    if (Test-Path Function:Get-DestructivePattern) { Remove-Item Function:Get-DestructivePattern }
+    foreach ($reason in (Invoke-DestructiveCommandGuard -HookData $hookData)) {
+        Write-Output (ConvertTo-Json ([ordered]@{ decision = 'block'; reason = $reason }) -Compress)
     }
     exit 0
 }
-
-# --- stdin lesen (Claude Code sendet JSON via stdin) ---
-$hookData = Read-HookStdin
-
-# Nur Bash- und PowerShell-Tool-Aufrufe pruefen, Befehl aus beiden Werkzeugen lesen
-$command = Get-ShellToolCommand -HookData $hookData
-if (-not $command) { exit 0 }
-
-# --- Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1 ---
-if ($env:KAGENTS_DESTRUCTIVE_BYPASS -eq '1') {
-    Write-GuardEvent -EventName 'destructive_guard_bypass' -HookData $hookData
-    exit 0
-}
-
-# --- Pruefung (Get-DestructivePattern in HookHelpers.ps1) ---
-# Laedt die Zerlegung nur bei einem Hinweis. Scheitert sie, blockiert jeder Befehl mit Hinweis.
-# Ein Hook, der mit einem Fehler endet, blockiert nicht: deshalb zaehlt jeder Fehler als Fund.
-$patternName = try { Get-DestructivePattern -Command $command -PowerShell:($hookData['tool_name'] -eq 'PowerShell') } catch { 'Pruefung fehlgeschlagen' }
-
-if ($patternName) {
-    # Block-Vorgang notieren (ohne Befehlstext)
-    Write-GuardEvent -EventName 'destructive_guard_block' -HookData $hookData -PatternName $patternName
-
-    Write-Output (ConvertTo-Json ([ordered]@{
-        decision = 'block'
-        reason   = "Destructive Command Guard: Potenziell destruktives Kommando erkannt ('$patternName'). Pruefe den Befehl sorgfaeltig. Break-Glass: KAGENTS_DESTRUCTIVE_BYPASS=1"
-    }) -Compress)
-}
-
+Invoke-DestructiveCommandGuard -HookData (Read-HookStdin) | Write-BlockAnswer
 exit 0
