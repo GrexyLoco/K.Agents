@@ -12,8 +12,9 @@ Set-StrictMode -Version Latest
 #>
 
 BeforeAll {
-    $script:ScriptPath = Join-Path $PSScriptRoot '..' 'Invoke-ReleaseConflictFix.ps1'
-    $script:HookPath   = Join-Path $PSScriptRoot '..' '..' '..' 'hooks' 'commit-msg.ps1'
+    . (Join-Path $PSScriptRoot '..' '..' 'PluginPath.ps1')
+    $script:ScriptPath = Join-Path $script:KAgentsPlugin 'tools' 'releaseflow' 'Invoke-ReleaseConflictFix.ps1'
+    $script:HookPath   = Join-Path $script:KAgentsPlugin 'hooks' 'commit-msg.ps1'
     . $script:ScriptPath
 
     . (Join-Path $PSScriptRoot 'ConflictFixTestHelpers.ps1')

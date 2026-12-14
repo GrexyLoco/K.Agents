@@ -3,11 +3,12 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
-    $script:GuardPath = Join-Path $PSScriptRoot '..' 'releaseflow-guardrail.ps1'
+    $script:GuardPath = Join-Path $script:KAgentsPlugin 'hooks' 'releaseflow-guardrail.ps1'
     Remove-Item Env:RELEASEFLOW_BYPASS -ErrorAction SilentlyContinue
 
     function script:New-TempReleaseFlowRepo([string]$BranchName) {

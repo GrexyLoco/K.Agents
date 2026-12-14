@@ -11,6 +11,7 @@ Set-StrictMode -Version Latest
 #>
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-train-$(New-Guid)"
@@ -19,7 +20,7 @@ BeforeAll {
     $env:CLAUDE_PLUGIN_DATA = Join-Path $script:TempRoot 'plugin-data'
     Remove-Item Env:RELEASEFLOW_BYPASS -ErrorAction SilentlyContinue
 
-    $script:HooksDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    $script:HooksDir = (Resolve-Path (Join-Path $script:KAgentsPlugin 'hooks')).Path
     $script:GuardPath = Join-Path $script:HooksDir 'releaseflow-guardrail.ps1'
     $script:TrainTool = Join-Path $script:HooksDir '..' 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1'
 

@@ -13,8 +13,9 @@ Set-StrictMode -Version Latest
 #>
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' '..' 'PluginPath.ps1')
     # Dot-source: laedt Funktionen ohne gh-Aufrufe auszuloesen
-    . (Join-Path $PSScriptRoot '..' 'Get-ReleaseTrain.ps1')
+    . (Join-Path $script:KAgentsPlugin 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1')
 }
 
 Describe 'Get-PhaseFromTag' {

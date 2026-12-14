@@ -5,9 +5,10 @@ Set-StrictMode -Version Latest
 # Tests fuer Get-ExecutedCommand (ExecutedCommand.ps1, #304). Es werden nur Zeichenketten geprueft, nie Befehle ausgefuehrt.
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1')
-    . (Join-Path $PSScriptRoot '..' 'BashCommand.ps1')
-    . (Join-Path $PSScriptRoot '..' 'ExecutedCommand.ps1')
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'BashCommand.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'ExecutedCommand.ps1')
 
     # Ein Befehl je Zeile: Name und Argumente, dynamische Woerter mit * davor
     function script:Format-Result($Result) {

@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $script:PrevToolLogging = $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING
@@ -11,7 +12,7 @@ BeforeAll {
     $script:PluginData = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
     $env:CLAUDE_PLUGIN_DATA = $script:PluginData
     $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = 'true'
-    $script:GuardPath = Join-Path $PSScriptRoot '..' 'post_tool_call.ps1'
+    $script:GuardPath = Join-Path $script:KAgentsPlugin 'hooks' 'post_tool_call.ps1'
     $script:LogFile   = Join-Path $script:PluginData 'logs' "$(Get-Date -Format 'yyyy-MM-dd').jsonl"
 
     function script:Invoke-Hook([hashtable]$HookData) {

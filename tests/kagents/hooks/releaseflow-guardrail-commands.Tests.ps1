@@ -26,6 +26,7 @@ BeforeDiscovery {
 }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $script:PrevPath = $env:PATH
@@ -35,7 +36,7 @@ BeforeAll {
     $env:CLAUDE_PLUGIN_ROOT = Join-Path $script:TempRoot 'plugin-root'
     $env:CLAUDE_PLUGIN_DATA = Join-Path $script:TempRoot 'plugin-data'
     Remove-Item Env:RELEASEFLOW_BYPASS -ErrorAction SilentlyContinue
-    $script:GuardPath = (Resolve-Path (Join-Path $PSScriptRoot '..' 'releaseflow-guardrail.ps1')).Path
+    $script:GuardPath = (Resolve-Path (Join-Path $script:KAgentsPlugin 'hooks' 'releaseflow-guardrail.ps1')).Path
 
     Copy-Item (Join-Path $PSScriptRoot 'Fake-Gh.ps1') (Join-Path $script:FakeBin 'Fake-Gh.ps1')
     if ($IsWindows) {
@@ -79,7 +80,7 @@ BeforeAll {
         $text = $Command.Replace('<NL>', "`n").Replace('<OTHER>', $script:Other.Replace('\', '/')).Replace('<B64>', $encoded)
         @{ tool_name = $ToolName; session_id = 'test'; cwd = $Cwd; tool_input = @{ command = $text } } | ConvertTo-Json -Compress -Depth 10
     }
-    . (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1')
     . $script:GuardPath -DefineOnly
     # In diesem Prozess: liefert die Begruendung oder ''
     function script:Invoke-Guard([string]$Command, [string]$ToolName = 'Bash', [string]$Cwd = $script:Repo) {
@@ -120,7 +121,7 @@ Describe 'releaseflow-guardrail: echter Prozess' {
         # Kopie der Hooks mit fester Antwort 'kein Zug'
         $script:PluginCopy = Join-Path $script:TempRoot 'plugin'
         New-Item -ItemType Directory -Path (Join-Path $script:PluginCopy 'hooks'), (Join-Path $script:PluginCopy 'tools' 'releaseflow') -Force | Out-Null
-        Copy-Item (Join-Path $PSScriptRoot '..' '*.ps1') (Join-Path $script:PluginCopy 'hooks')
+        Copy-Item (Join-Path $script:KAgentsPlugin 'hooks' '*.ps1') (Join-Path $script:PluginCopy 'hooks')
         Set-Content -LiteralPath (Join-Path $script:PluginCopy 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1') -Value @(
             'param([string]$Repo, [switch]$ActiveOnly)'
             "[pscustomobject]@{ State = 'None'; Reason = 'Test' }"
@@ -196,7 +197,7 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
     ) {
         $copy = Join-Path $script:TempRoot "hooks-$(New-Guid)"
         New-Item -ItemType Directory -Path $copy | Out-Null
-        Copy-Item $script:GuardPath, (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1') $copy
+        Copy-Item $script:GuardPath, (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1') $copy
         if ($Broken) { foreach ($file in 'BashCommand.ps1', 'ExecutedCommand.ps1') { Set-Content -LiteralPath (Join-Path $copy $file) -Value "throw 'kaputt'" } }
         $guard = Join-Path $copy 'releaseflow-guardrail.ps1'
         Invoke-GuardProcess 'gh pr create --title x' 'Bash' $script:Repo $guard | Should -Match 'Kein --base'

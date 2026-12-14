@@ -16,11 +16,12 @@ BeforeDiscovery {
 }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
     $script:PrevPluginRoot = $env:CLAUDE_PLUGIN_ROOT
     $script:PrevPluginData = $env:CLAUDE_PLUGIN_DATA
     $env:CLAUDE_PLUGIN_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     $env:CLAUDE_PLUGIN_DATA = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-data-$(New-Guid)"
-    $script:GuardPath = Join-Path $PSScriptRoot '..' 'secret-scanner.ps1'
+    $script:GuardPath = Join-Path $script:KAgentsPlugin 'hooks' 'secret-scanner.ps1'
     Remove-Item Env:KAGENTS_SECRET_BYPASS -ErrorAction SilentlyContinue
 
     function script:Invoke-Guard([hashtable]$HookData) {

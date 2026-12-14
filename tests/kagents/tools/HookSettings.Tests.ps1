@@ -6,9 +6,10 @@ Set-StrictMode -Version Latest
 # Uninstall-Hooks.ps1. Alles laeuft gegen Testdateien in einem Temp-Ordner.
 
 BeforeAll {
-    $script:InstallScript   = Join-Path $PSScriptRoot 'Install-Hooks.ps1'
-    $script:UninstallScript = Join-Path $PSScriptRoot 'Uninstall-Hooks.ps1'
-    $script:HooksDir        = (Resolve-Path (Join-Path $PSScriptRoot '..' 'hooks')).Path
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:InstallScript   = Join-Path $script:KAgentsPlugin 'tools' 'Install-Hooks.ps1'
+    $script:UninstallScript = Join-Path $script:KAgentsPlugin 'tools' 'Uninstall-Hooks.ps1'
+    $script:HooksDir        = (Resolve-Path (Join-Path $script:KAgentsPlugin 'hooks')).Path
 
     $script:TmpHome = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-uninstall-test-$(New-Guid)"
     New-Item -ItemType Directory -Path $script:TmpHome -Force | Out-Null
@@ -481,7 +482,7 @@ Describe 'Install-Hooks.ps1 -Force und Hinweise' {
         $neutral = Join-Path $script:TmpHome "neutral-$(New-Guid)"
         $tools = Join-Path $neutral 'tools'; $hooks = Join-Path $neutral 'hooks'
         New-Item -ItemType Directory -Path $tools, $hooks -Force | Out-Null
-        Copy-Item (Join-Path $PSScriptRoot '*.ps1') $tools -Exclude '*.Tests.ps1'
+        Copy-Item (Join-Path $script:KAgentsPlugin 'tools' '*.ps1') $tools
         Copy-Item (Join-Path $script:HooksDir '*.ps1') $hooks
         Copy-Item (Join-Path $script:HooksDir 'hooks.json') $hooks
         & (Join-Path $tools 'Install-Hooks.ps1') *>&1 | Out-Null

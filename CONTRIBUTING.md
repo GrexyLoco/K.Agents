@@ -10,7 +10,7 @@
 6. Aktualisiere `README.md` (Agents-Tabelle)
 7. Prüfe den Kopf: `./scripts/Test-PluginFrontmatter.ps1 -PluginRoot plugins/kagents` (läuft auch im Quality Gate)
 
-Unter `plugins/kagents/agents/` liegen nur Agent-Dateien: Claude Code lädt dort jede `*.md`, auch aus Unterordnern. Evals gehören nach `plugins/kagents/evals/[name]/`.
+Unter `plugins/kagents/agents/` liegen nur Agent-Dateien: Claude Code lädt dort jede `*.md`, auch aus Unterordnern. Evals gehören nach `evals/kagents/[name]/`, Tests nach `tests/kagents/`: Alles unter `plugins/kagents/` wird mit jeder Installation ausgeliefert.
 
 ### 1.1.1 `tools` und `model`
 

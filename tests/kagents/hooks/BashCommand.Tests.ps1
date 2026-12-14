@@ -19,8 +19,9 @@ BeforeDiscovery {
 }
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..' 'HookHelpers.ps1')
-    . (Join-Path $PSScriptRoot '..' 'BashCommand.ps1')
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1')
+    . (Join-Path $script:KAgentsPlugin 'hooks' 'BashCommand.ps1')
 }
 
 Describe 'Find-DestructiveShellCommand' {

@@ -3,7 +3,8 @@ Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
-    $script:ScriptPath = Join-Path $PSScriptRoot 'Install-Hooks.ps1'
+    . (Join-Path $PSScriptRoot '..' 'PluginPath.ps1')
+    $script:ScriptPath = Join-Path $script:KAgentsPlugin 'tools' 'Install-Hooks.ps1'
     $script:TmpHome    = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-test-$(New-Guid)"
     New-Item -ItemType Directory -Path $script:TmpHome -Force | Out-Null
 
