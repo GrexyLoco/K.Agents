@@ -37,7 +37,7 @@ function Get-KAgentsHookDir {
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    return (Resolve-Path (Join-Path $PSScriptRoot '..' 'hooks')).Path
+    return (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..' 'hooks')).Path
 }
 
 function Get-KAgentsOwnScriptName {
@@ -109,16 +109,26 @@ function ConvertTo-CommandLeaf {
 }
 
 function Get-HookCommandAnalysis {
-    <# Liefert die .ps1-Skripte eines Befehls und ob der Befehl ausser einem Skript-Start nichts weiter tut. #>
+    <#
+    .SYNOPSIS
+        Liefert die .ps1-Skripte eines Befehls und ob der Befehl ausser einem Skript-Start nichts weiter tut.
+    .DESCRIPTION
+        Argumente hinter dem Skript gehoeren zum Skript-Start. Enthaelt der Rest etwas, womit die Shell mehr ausfuehren
+        koennte (Verkettung, Umleitung, Variable, Unterbefehl, weitere Zeile), gilt der Befehl nicht als reiner Start.
+    #>
     [CmdletBinding()]
     param([string]$Text)
     $scripts = [System.Collections.Generic.List[string]]::new()
     $clean = $true
+    $hasArgument = $false
+    $hasOperator = $Text.Trim() -match '[\r\n]'
     foreach ($leaf in (ConvertTo-CommandLeaf -Text $Text)) {
-        if ($leaf -match '(?i)\.ps1$') { $scripts.Add(($leaf -replace '^&\s*', '')) }
-        elseif (Test-HookAllowedLeaf -Leaf $leaf) { continue }
-        else { $clean = $false }
+        if ($leaf -match '(?i)\.ps1$') { $scripts.Add(($leaf -replace '^&\s*', '')); continue }
+        if ($scripts.Count -gt 0 -and $leaf -match '[;&|<>$`()]') { $hasOperator = $true }
+        if (Test-HookAllowedLeaf -Leaf $leaf) { continue }
+        if ($scripts.Count -gt 0) { $hasArgument = $true } else { $clean = $false }
     }
+    if ($hasArgument -and $hasOperator) { $clean = $false }
     [pscustomobject]@{ Scripts = $scripts.ToArray(); Clean = $clean }
 }
 
@@ -146,7 +156,7 @@ function Get-KAgentsHookVerdict {
     .SYNOPSIS
         Ordnet einen Hook-Eintrag zu: 'own', 'uncertain' oder 'foreign'.
     .DESCRIPTION
-        own       = startet nur ein eigenes Hook-Skript aus einem bekannten Ablageort
+        own       = startet nur ein eigenes Hook-Skript aus einem bekannten Ablageort, auch mit einfachen Argumenten
         uncertain = eigener Skriptname oder kagents-Pfad, aber nicht eindeutig (anderer Ordner,
                     weiteres Skript, verkettete Befehle): wird behalten und gemeldet
         foreign   = alles andere (auch Hooks ohne command)
@@ -241,7 +251,7 @@ function Get-JsonOption {
 function Read-ClaudeSettingsNode {
     <# Liest die settings.json als JsonNode (Reihenfolge, Zahlen, Texte bleiben erhalten). Wirft bei defektem JSON. #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path)
+    param([Parameter(Mandatory)][string]$Path, [string]$Label = 'Settings-Datei')
     $text = Get-Content -LiteralPath $Path -Raw
     # Leere oder nur aus Leerraum bestehende Datei zaehlt als {}
     if ([string]::IsNullOrWhiteSpace($text)) { return , [System.Text.Json.Nodes.JsonObject]::new() }
@@ -261,10 +271,10 @@ function Read-ClaudeSettingsNode {
             }
         }
     } catch {
-        throw "Settings-Datei ist kein gueltiges JSON (Kommentare, nachgestellte Kommas und doppelte Schluessel werden nicht unterstuetzt), nichts geaendert: $Path ($($_.Exception.Message))"
+        throw "$Label ist kein gueltiges JSON (Kommentare, nachgestellte Kommas und doppelte Schluessel werden nicht unterstuetzt), nichts geaendert: $Path ($($_.Exception.Message))"
     }
     if ($node -isnot [System.Text.Json.Nodes.JsonObject]) {
-        throw "Settings-Datei enthaelt kein JSON-Objekt auf oberster Ebene, nichts geaendert: $Path"
+        throw "$Label enthaelt kein JSON-Objekt auf oberster Ebene, nichts geaendert: $Path"
     }
     return , $node
 }
@@ -272,14 +282,14 @@ function Read-ClaudeSettingsNode {
 function Assert-HooksNodeType {
     <# Der hooks-Eintrag muss ein Objekt sein; sonst klare Meldung statt stillem Ueberspringen. #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][System.Text.Json.Nodes.JsonObject]$Root, [Parameter(Mandatory)][string]$Path)
+    param([Parameter(Mandatory)][System.Text.Json.Nodes.JsonObject]$Root, [Parameter(Mandatory)][string]$Path, [string]$Label = 'Settings-Datei')
     if (-not $Root.ContainsKey('hooks')) { return }
     $hooks = $Root['hooks']
     if ($hooks -isnot [System.Text.Json.Nodes.JsonObject]) {
         $kind = if ($null -eq $hooks) { 'null' }
                 elseif ($hooks -is [System.Text.Json.Nodes.JsonArray]) { 'ein Array' }
                 else { 'ein einfacher Wert (String/Zahl/Boolean)' }
-        throw "Settings-Datei: 'hooks' muss ein Objekt sein, ist aber $kind, nichts geaendert: $Path"
+        throw "${Label}: 'hooks' muss ein Objekt sein, ist aber $kind, nichts geaendert: $Path"
     }
 }
 

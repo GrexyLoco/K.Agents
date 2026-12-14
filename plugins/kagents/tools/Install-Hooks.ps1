@@ -54,6 +54,12 @@
     Traegt die Hooks auch ein, wenn das Plugin aktiv ist oder sich das nicht
     feststellen laesst. Zum Ersetzen aelterer Eintraege ist -Force nicht noetig.
 
+.PARAMETER GitHooks
+    Installiert den git commit-msg Hook im aktuellen Repository. Ohne -Target nur
+    diesen: Claude-Code-Hooks, -Scope und -Force bleiben dann ausser Betracht. Mit
+    -Target ClaudeCode oder All laeuft beides; ist das Plugin aktiv, entfaellt nur der
+    Claude-Teil (Exit-Code 3). Mit -Uninstall werden die Claude-Code-Hooks entfernt.
+
 .EXAMPLE
     .\Install-Hooks.ps1
     # Installiert Hooks fuer Claude Code auf User-Level (Default)
@@ -76,7 +82,7 @@
 
 .EXAMPLE
     .\Install-Hooks.ps1 -GitHooks
-    # Installiert den git commit-msg Hook im aktuellen Repository
+    # Installiert nur den git commit-msg Hook im aktuellen Repository
 
 .EXAMPLE
     .\Install-Hooks.ps1 -Target All -GitHooks
@@ -100,7 +106,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # --- Pfade bestimmen (cross-platform) ---
-$hooksDir    = (Resolve-Path (Join-Path $PSScriptRoot '..' 'hooks')).Path
+$hooksDir    = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..' 'hooks')).Path
 $pluginRoot  = Split-Path -Parent $hooksDir
 
 # Nur dieses Ereignis wirkt ohne Plugin; alle uebrigen in hooks.json brauchen CLAUDE_PLUGIN_DATA
@@ -165,8 +171,8 @@ function Get-KAgentsHookSource {
     param()
     $path = Join-Path $hooksDir 'hooks.json'
     if (-not (Test-Path -LiteralPath $path)) { throw "hooks.json fehlt, nichts geaendert: $path" }
-    $source = Read-ClaudeSettingsNode -Path $path
-    Assert-HooksNodeType -Root $source -Path $path
+    $source = Read-ClaudeSettingsNode -Path $path -Label 'hooks.json'
+    Assert-HooksNodeType -Root $source -Path $path -Label 'hooks.json'
     $groups = if ($source.ContainsKey('hooks')) { , $source['hooks'][$installEvent] }
     if ($groups -isnot [System.Text.Json.Nodes.JsonArray] -or $groups.Count -eq 0) {
         throw "hooks.json enthaelt keine Eintraege fuer $installEvent, nichts geaendert: $path"
@@ -193,8 +199,19 @@ function Get-KAgentsHookSource {
         }
     }
     # Auch $CLAUDE_... und $env:CLAUDE_...: ausserhalb des Plugins leer, der Waechter liefe nie
-    if ($groups.ToJsonString((Get-JsonOption)) -match '\$\{?(?:env:)?CLAUDE_\w*') {
+    $leftover = '\$\{(?:(?:env:)?CLAUDE_|user_config\b)[^}"]*\}?|\$(?:env:)?CLAUDE_\w*'
+    if ($groups.ToJsonString((Get-JsonOption)) -match $leftover) {
         throw "hooks.json: Platzhalter $($Matches[0]) laesst sich nicht ersetzen, nichts geaendert: $path"
+    }
+    # Was die Erkennung nicht als eigen zuordnet, kaeme bei jedem Lauf neu dazu und bliebe beim Uninstall stehen
+    foreach ($group in $groups) {
+        foreach ($hook in $group['hooks']) {
+            $entry = $hook.ToJsonString() | ConvertFrom-Json -AsHashtable
+            if ((Get-KAgentsHookVerdict -Hook $entry -HooksDir $hooksDir) -ne 'own') {
+                throw ('hooks.json: Eintrag liesse sich spaeter nicht als K.Agents-Hook erkennen und entfernen, ' +
+                    "nichts geaendert: $(Get-HookDisplayText -Hook $entry) ($path)")
+            }
+        }
     }
     return , $groups
 }
@@ -317,14 +334,21 @@ function Install-ClaudeHooks {
     if (-not $Force) {
         $state = Get-KAgentsPluginState -Scope $Scope
         if ($state.UnreadablePath) {
-            Write-Warning ("Ob das K.Agents-Plugin aktiv ist, laesst sich nicht feststellen, nichts geaendert: $($state.UnreadablePath) " +
+            Write-Warning ("Ob das K.Agents-Plugin aktiv ist, laesst sich nicht feststellen. Claude-Code-Hooks: nichts geaendert. $($state.UnreadablePath) " +
                 'ist nicht lesbar oder hat unerwarteten Inhalt. Datei reparieren oder mit -Force trotzdem eintragen.')
             $script:installExitCode = 4
             return
         }
         if ($state.ActiveId) {
             Write-Warning ("Das Plugin $($state.ActiveId) ist installiert und aktiv und bringt diese Hooks schon mit, jede Pruefung " +
-                'liefe doppelt: nichts geaendert. Mit -Force trotzdem eintragen.')
+                'liefe doppelt. Claude-Code-Hooks: nichts geaendert. Mit -Force trotzdem eintragen.')
+            $old = Remove-KAgentsHookNode -Root $root -HooksDir $hooksDir -DryRun
+            if ($old.Removed.Count -gt 0) {
+                $undo = if ($Scope -eq 'user') { '-Uninstall' } else { "-Uninstall -Scope $Scope" }
+                Write-Warning ("Diese $($old.Removed.Count) K.Agents-Eintraege stehen noch in $settingsPath und laufen neben dem Plugin doppelt. " +
+                    "Entfernen mit: Install-Hooks.ps1 $undo")
+                foreach ($line in $old.Removed) { Write-Warning "  $line" }
+            }
             $script:installExitCode = 3
             return
         }
@@ -416,13 +440,16 @@ function Install-GitHooks {
         return
     }
 
+    # git config endet mit 1, wenn core.hooksPath fehlt; ein Aufrufer mit & saehe das sonst als Fehler
+    $global:LASTEXITCODE = 0
+
     # commit-msg.ps1 absoluten Pfad ermitteln
-    $commitMsgScript = (Resolve-Path (Join-Path $PSScriptRoot '..' 'hooks' 'commit-msg.ps1')).Path
+    $commitMsgScript = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..' 'hooks' 'commit-msg.ps1')).Path
 
     # .git/hooks/ Verzeichnis
-    $gitDirPath = (Resolve-Path $gitDir).Path
+    $gitDirPath = (Resolve-Path -LiteralPath $gitDir).Path
     $hooksPath = Join-Path $gitDirPath 'hooks'
-    if (-not (Test-Path $hooksPath)) {
+    if (-not (Test-Path -LiteralPath $hooksPath)) {
         New-Item -ItemType Directory -Path $hooksPath -Force | Out-Null
     }
 
@@ -447,7 +474,10 @@ function Install-GitHooks {
 }
 
 # --- Ausfuehrung ---
-switch ($Target) {
+# -GitHooks allein meint nur den Git-Hook, unabhaengig vom Plugin
+$gitHooksOnly = $GitHooks -and -not $Uninstall -and -not $PSBoundParameters.ContainsKey('Target')
+$selected = if ($gitHooksOnly) { '' } else { $Target }
+switch ($selected) {
     'ClaudeCode' { Install-ClaudeHooks -Scope $Scope -Uninstall:$Uninstall -Force:$Force }
     'VSCode'     {
         if ($Uninstall) {
@@ -466,9 +496,11 @@ if ($GitHooks) {
     Install-GitHooks
 }
 
-Write-Output ''
-Write-Output 'Protokoll: keines. Ueber Install-Hooks registrierte Hooks bekommen kein CLAUDE_PLUGIN_DATA; Protokolle und'
-Write-Output '           deren Aufraeumen (log_retention_days) gibt es nur bei Installation als Plugin.'
+if (-not $Uninstall -and $selected -in 'ClaudeCode', 'All') {
+    Write-Output ''
+    Write-Output 'Protokoll: keines. Ueber Install-Hooks registrierte Hooks bekommen kein CLAUDE_PLUGIN_DATA; Protokolle und'
+    Write-Output '           deren Aufraeumen (log_retention_days) gibt es nur bei Installation als Plugin.'
+}
 
 # Erst hier, damit VS-Code-Hinweis und -GitHooks trotz Ablehnung laufen
 if ($installExitCode -ne 0) { exit $installExitCode }

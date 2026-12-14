@@ -272,14 +272,16 @@ Die Hooks sind in `plugins/kagents/hooks/hooks.json` (Claude Code Format) defini
 - **Plugin installiert und aktiv:** Das Skript ändert nichts, nennt den Grund und endet mit Exit-Code 3, weil sonst jede Prüfung doppelt liefe. Es liest dafür `~/.claude/plugins/installed_plugins.json` und `enabledPlugins` aus den Einstellungen (Vorrang: `.claude/settings.local.json`, `.claude/settings.json` des Projekts, `~/.claude/settings.json`). Im User-Scope zählt das Plugin auch dann als aktiv, wenn es nur im aktuellen Projekt abgeschaltet ist.
 - **Eine dieser Dateien ist nicht lesbar:** Das Skript ändert ebenfalls nichts (Exit-Code 4).
 - **`-Force`:** trägt in beiden Fällen trotzdem ein. Zum Ersetzen älterer Einträge ist es nicht nötig: Einträge früherer Versionen werden immer ersetzt, ein zweiter Lauf ändert nichts, fremde Hooks bleiben.
-- **Nicht erkannt** werden Plugins aus verwalteten Richtlinien, `--plugin-dir`, `~/.claude/skills` oder einem claude.ai-Konto sowie ein eigener Ordner in `CLAUDE_CONFIG_DIR`.
+- **Nicht erkannt** werden Plugins aus verwalteten Richtlinien, `--plugin-dir`, `~/.claude/skills` oder einem claude.ai-Konto, Plugins aus einem Marktplatz mit lokalem Pfad ohne Eintrag in `installed_plugins.json` sowie ein eigener Ordner in `CLAUDE_CONFIG_DIR`.
+- **Worktree unter Windows:** Die Erkennung liest dort unter Umständen die `.claude/settings.local.json` des Haupt-Checkouts. Passt das Ergebnis nicht, hilft `-Force` oder `-Scope user`.
+- **Alte Einträge neben dem aktiven Plugin:** Das Skript nennt sie, lässt sie aber stehen. Sie laufen doppelt; entfernen mit `Install-Hooks.ps1 -Uninstall`.
 
 #### Git Hook (commit-msg)
 
 Der `commit-msg` Hook wird als nativer git Hook installiert — er läuft bei JEDEM Commit, unabhängig vom verwendeten Tool (Terminal, IDE, Script):
 
 ```powershell
-# Nur git commit-msg Hook installieren:
+# Nur git commit-msg Hook installieren (auch bei aktivem Plugin, ändert keine Claude-Code-Hooks):
 ./plugins/kagents/tools/Install-Hooks.ps1 -GitHooks
 
 # Alle Hooks (Claude Code + git):

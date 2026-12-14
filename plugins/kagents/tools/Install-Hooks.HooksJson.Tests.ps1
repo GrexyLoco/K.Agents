@@ -49,9 +49,9 @@ BeforeAll {
         $root = Join-Path $script:TmpHome "p-$(New-Guid)" $Name
         New-Item -ItemType Directory -Path (Join-Path $root 'tools'), (Join-Path $root 'hooks') -Force | Out-Null
         Get-ChildItem -LiteralPath $script:ToolsDir -Filter '*.ps1' -File | Where-Object Name -NotLike '*.Tests.ps1' |
-            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $root 'tools') }
+            ForEach-Object { [System.IO.File]::Copy($_.FullName, (Join-Path $root 'tools' $_.Name)) }
         Get-ChildItem -LiteralPath $script:HooksDir -File |
-            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $root 'hooks') }
+            ForEach-Object { [System.IO.File]::Copy($_.FullName, (Join-Path $root 'hooks' $_.Name)) }
         if ($HooksJson) { Write-TestFile (Join-Path $root 'hooks' 'hooks.json') $HooksJson }
         $root
     }
@@ -468,6 +468,175 @@ Describe 'Install-Hooks.ps1 aus hooks.json (#307)' {
             $left = @((Read-Setting)['hooks']['PreToolUse'][0]['hooks'])
             $left | Should -HaveCount 1
             $left[0]['command'] | Should -Be $cmds[1]
+        }
+    }
+
+    # Fix-Runde 1 (#307)
+    Context 'Nur der Git-Hook: -GitHooks ohne -Target' {
+        BeforeEach { git init -q $script:Project }
+
+        It 'Plugin aktiv: <Active> -> nur commit-msg, keine Claude-Hooks, Exit-Code 0' -ForEach @(@{ Active = $true }, @{ Active = $false }) {
+            if ($Active) { Set-PluginState -User $true } else { Write-TestFile $script:SettingsPath '{"a":1}' }
+            $before = Get-FileText
+            $out = Invoke-Script -With @{ GitHooks = $true }
+            $script:Code | Should -Be 0
+            Get-FileText | Should -BeExactly $before
+            $out | Should -Match 'commit-msg Hook installiert'
+            $out | Should -Not -Match 'nichts geaendert|Registrierte Hooks \(|Protokoll:'
+            Join-Path $script:Project '.git' 'hooks' 'commit-msg' | Should -Exist
+        }
+
+        It 'mit -Target <Target> und aktivem Plugin: beides, Exit-Code 3, Ablehnung nennt nur die Claude-Code-Hooks' -ForEach @(@{ Target = 'ClaudeCode' }, @{ Target = 'All' }) {
+            Set-PluginState -User $true
+            $out = Invoke-Script -With @{ GitHooks = $true; Target = $Target }
+            $script:Code | Should -Be 3
+            $out | Should -Match 'Claude-Code-Hooks: nichts geaendert'
+            Join-Path $script:Project '.git' 'hooks' 'commit-msg' | Should -Exist
+        }
+
+        It 'mit -Target ClaudeCode ohne aktives Plugin: beides, Exit-Code 0' {
+            Invoke-Script -With @{ GitHooks = $true; Target = 'ClaudeCode' } | Out-Null
+            $script:Code | Should -Be 0
+            (Read-Setting).ContainsKey('hooks') | Should -BeTrue
+            Join-Path $script:Project '.git' 'hooks' 'commit-msg' | Should -Exist
+        }
+
+        It 'mit -Uninstall ohne -Target: entfernt weiterhin die Claude-Hooks' {
+            Invoke-Script | Out-Null
+            Invoke-Script -With @{ GitHooks = $true; Uninstall = $true } | Out-Null
+            (Read-Setting).ContainsKey('hooks') | Should -BeFalse
+            Join-Path $script:Project '.git' 'hooks' 'commit-msg' | Should -Exist
+        }
+    }
+
+    Context 'Alte Eintraege neben aktivem Plugin' {
+        It 'Scope <Scope>: aendert nichts, nennt sie und -Uninstall' -ForEach @(@{ Scope = 'user' }, @{ Scope = 'project' }) {
+            Set-PluginState -User $true
+            $path = if ($Scope -eq 'user') { $script:SettingsPath } else { $script:ProjectSettings }
+            $s = if ($Scope -eq 'user') { Read-Setting } else { @{} }
+            $s['hooks'] = @{
+                PreToolUse  = @(@{ hooks = @(@{ type = 'command'; command = 'pwsh -File "/r/kagents/hooks/secret-scanner.ps1"' }, @{ type = 'command'; command = 'foreign-x' }) })
+                PostToolUse = @(@{ hooks = @(@{ type = 'command'; command = 'pwsh -File "/r/kagents/hooks/post_tool_call.ps1"' }) })
+            }
+            Write-TestFile $path ($s | ConvertTo-Json -Depth 10)
+            $before = Get-FileText $path
+            $out = Invoke-Script -With @{ Scope = $Scope }
+            $script:Code | Should -Be 3
+            Get-FileText $path | Should -BeExactly $before
+            $out | Should -Match 'secret-scanner\.ps1'
+            $out | Should -Match 'post_tool_call\.ps1'
+            $out | Should -Not -Match 'foreign-x'
+            $out | Should -Match 'laufen.*doppelt'
+            $out | Should -Match $(if ($Scope -eq 'user') { '-Uninstall' } else { '-Uninstall -Scope project' })
+        }
+
+        It 'ohne alte Eintraege kein Hinweis auf -Uninstall' {
+            Set-PluginState -User $true
+            Invoke-Script | Should -Not -Match '-Uninstall'
+        }
+    }
+
+    Context 'Eintraege mit zusaetzlichen Argumenten' {
+        It '<Form>: zweiter Lauf aendert nichts, Uninstall entfernt sie' -ForEach @(@{ Form = 'Shell-Form' }, @{ Form = 'Exec-Form' }) {
+            $node = if ($Form -eq 'Exec-Form') {
+                @{ type = 'command'; command = 'pwsh'; args = @('-NoProfile', '-File', '${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1', '-Mode', 'sehr strikt') }
+            } else {
+                $n = New-HookNode 'pre_tool_use.ps1'
+                foreach ($f in 'command', 'windows', 'linux', 'osx') { $n[$f] += ' -Mode strict "a b"' }
+                $n
+            }
+            $root = New-PluginCopy -Name "it's `$x" -HooksJson (@{ hooks = @{ PreToolUse = @(@{ hooks = @($node) }) } } | ConvertTo-Json -Depth 20)
+            $install = Join-Path $root 'tools' 'Install-Hooks.ps1'
+            Invoke-Script $install | Out-Null
+            $first = Get-FileText
+            $first | Should -Match 'strict|strikt'
+            Invoke-Script $install | Out-Null
+            Get-FileText | Should -BeExactly $first
+            Invoke-Script (Join-Path $root 'tools' 'Uninstall-Hooks.ps1') | Out-Null
+            (Read-Setting).ContainsKey('hooks') | Should -BeFalse
+        }
+
+        It 'mehr als unser Skript bleibt erhalten: <Cmd>' -ForEach @(
+            @{ Cmd = 'pwsh -File "/r/kagents/hooks/pre_tool_use.ps1" -Mode strict; node audit.js' }
+            @{ Cmd = 'pwsh -File "/r/kagents/hooks/pre_tool_use.ps1" -Mode strict && node audit.js' }
+            @{ Cmd = 'pwsh -File "/r/kagents/hooks/pre_tool_use.ps1" & node audit.js' }
+            @{ Cmd = 'pwsh -File "/r/kagents/hooks/pre_tool_use.ps1" | tee log' }
+            @{ Cmd = 'pwsh -File "/r/kagents/hooks/pre_tool_use.ps1" > log' }
+            @{ Cmd = 'pwsh -File "/r/kagents/hooks/pre_tool_use.ps1" "$(node audit.js)"' }
+            @{ Cmd = 'pwsh -File "/r/kagents/hooks/pre_tool_use.ps1" ' + [char]96 + 'node audit.js' + [char]96 }
+            @{ Cmd = 'pwsh -File "/r/kagents/hooks/pre_tool_use.ps1"' + "`n" + 'node audit.js' }
+            @{ Cmd = 'pwsh -File "/r/kagents/hooks/pre_tool_use.ps1" -Then /work/audit.ps1' }
+            @{ Cmd = 'node audit.js "/r/kagents/hooks/pre_tool_use.ps1" -Mode strict' }
+            @{ Cmd = 'pwsh -File "/work/hooks/pre_tool_use.ps1" -Mode strict' }
+        ) {
+            Write-TestFile $script:SettingsPath (@{ hooks = @{ PreToolUse = @(@{ hooks = @(@{ type = 'command'; command = $Cmd }) }) } } | ConvertTo-Json -Depth 10)
+            $before = Get-FileText
+            Invoke-Script $script:UninstallScript | Out-Null
+            Get-FileText | Should -BeExactly $before
+            Invoke-Script | Out-Null
+            @((Read-Setting)['hooks']['PreToolUse'] | ForEach-Object { $_['hooks'] } | ForEach-Object { $_['command'] }) | Should -Contain $Cmd
+        }
+
+        It 'Eintrag, den Uninstall nicht als eigenen erkennen wuerde (<Name>): Abbruch, nichts geaendert' -ForEach @(
+            @{ Name = 'verkettet';      Cmd = 'pwsh -File "${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1" ; node audit.js' }
+            @{ Name = 'anderes Skript'; Cmd = 'node "${CLAUDE_PLUGIN_ROOT}/hooks/guard.js"' }
+            @{ Name = 'Datei fehlt';    Cmd = 'pwsh -File "${CLAUDE_PLUGIN_ROOT}/hooks/gibt-es-nicht.ps1"' }
+        ) {
+            $root = New-PluginCopy -HooksJson (@{ hooks = @{ PreToolUse = @(@{ hooks = @(@{ type = 'command'; command = $Cmd }) }) } } | ConvertTo-Json -Depth 20)
+            Write-TestFile $script:SettingsPath '{"a":1}'
+            { & (Join-Path $root 'tools' 'Install-Hooks.ps1') *>&1 | Out-Null } | Should -Throw -ExpectedMessage '*nichts geaendert*'
+            Get-FileText | Should -BeExactly '{"a":1}'
+        }
+    }
+
+    Context 'Eckige Klammern im Pfad' {
+        It 'Plugin und Projekt in [x]-Ordnern: eintragen, pruefen, Git-Hook, entfernen' {
+            $root = New-PluginCopy -Name 'repo [x]'
+            $proj = Join-Path $script:TmpHome "proj [y] $(New-Guid)"
+            New-Item -ItemType Directory -Path $proj | Out-Null
+            git init -q $proj
+            $install = Join-Path $root 'tools' 'Install-Hooks.ps1'
+            Push-Location -LiteralPath $proj
+            try {
+                Invoke-Script $install -With @{ Scope = 'project'; Target = 'ClaudeCode'; GitHooks = $true } | Out-Null
+                $script:Code | Should -Be 0
+                $path = Join-Path $proj '.claude' 'settings.json'
+                $cmd = (Read-Setting $path)['hooks']['PreToolUse'][0]['hooks'][0]['command']
+                Test-Path -LiteralPath (Join-Path $proj '.git' 'hooks' 'commit-msg') | Should -BeTrue
+                $json = @{ session_id = 't'; tool_name = 'Bash'; tool_input = @{ command = 'rm -rf ' + '/' } } | ConvertTo-Json -Compress
+                ((Invoke-HookCommand -Shell (Get-HookShell) -Command $cmd -InputText $json).Out | ConvertFrom-Json).reason | Should -Match 'Destructive Command Guard'
+                Invoke-Script (Join-Path $root 'tools' 'Uninstall-Hooks.ps1') -With @{ Scope = 'project' } | Out-Null
+                (Read-Setting $path).ContainsKey('hooks') | Should -BeFalse
+            } finally { Pop-Location }
+        }
+    }
+
+    Context 'Texte' {
+        It 'Meldung fuer <Name> nennt hooks.json und den ganzen Platzhalter' -ForEach @(
+            @{ Name = 'defektes JSON';  Json = '{"hooks":'; Want = '*hooks.json ist kein gueltiges JSON*nichts geaendert*' }
+            @{ Name = 'hooks als Text'; Json = '{"hooks":"x"}'; Want = "*hooks.json: 'hooks' muss ein Objekt sein*nichts geaendert*" }
+            @{ Name = 'CLAUDE_';        Json = '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"pwsh -File \"${CLAUDE_PLUGIN_DATA}/x.ps1\""}]}]}}'; Want = '*Platzhalter ${CLAUDE_PLUGIN_DATA} laesst*nichts geaendert*' }
+            @{ Name = 'user_config';    Json = '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"pwsh","args":["-File","${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1","${user_config.mode}"]}]}]}}'; Want = '*Platzhalter ${user_config.mode} laesst*nichts geaendert*' }
+        ) {
+            $root = New-PluginCopy -HooksJson $Json
+            $msg = ''
+            try { & (Join-Path $root 'tools' 'Install-Hooks.ps1') *>&1 | Out-Null } catch { $msg = $_.Exception.Message }
+            $msg | Should -BeLike ($Want -replace '([\[\]])', '`$1')
+            $msg | Should -Not -Match 'Settings-Datei'
+            $script:SettingsPath | Should -Not -Exist
+        }
+
+        It 'Hilfe beschreibt jeden Parameter' {
+            $help = Get-FileText $script:InstallScript
+            foreach ($p in (Get-Command $script:InstallScript).ScriptBlock.Ast.ParamBlock.Parameters) {
+                $help | Should -Match ('(?m)^\.PARAMETER ' + $p.Name.VariablePath.UserPath + '\s*$')
+            }
+        }
+
+        It 'Protokoll-Hinweis nur beim Eintragen' {
+            Invoke-Script | Should -Match 'Protokoll: keines'
+            Invoke-Script -With @{ Uninstall = $true } | Should -Not -Match 'Protokoll: keines'
+            Invoke-Script -With @{ Target = 'VSCode' } | Should -Not -Match 'Protokoll: keines'
         }
     }
 }
