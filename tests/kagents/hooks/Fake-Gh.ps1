@@ -11,7 +11,8 @@ Set-StrictMode -Version Latest
 #                Release hat ausserdem seinen Tag, ein Draft keinen
 #   push       : Schreibrecht des Nutzers; ohne Schreibrecht blendet gh Drafts aus
 #   branches   : vorhandene Branchnamen
-#   prBases    : Ziel-Branch je PR (Nummer, URL, Branch, 'current' ohne Angabe) fuer 'pr view'; sonst scheitert der Aufruf
+#   prBases    : Ziel-Branch je PR (Nummer, URL, Branch, 'current' ohne Angabe) fuer 'pr view'; sonst scheitert der Aufruf.
+#                In einem anderen Repo 'owner/repo#nummer'. Wie bei gh gilt --repo vor GH_REPO, 'repo' ist das eigene (Owner/Repo)
 #   fail       : Abfrage, die mit HTTP 500 scheitert (milestones|releases|permission|branches|tags)
 #   malformed  : Abfrage, die kein auswertbares JSON liefert
 #   calls      : Pfad der Aufrufprotokoll-Datei
@@ -52,6 +53,9 @@ if ($a.Count -ge 3 -and $a[0] -eq 'pr' -and $a[1] -eq 'view') {
     $bases = Get-Val 'prBases' @{}
     # Ohne Ziel fragt gh nach dem PR des aktuellen Branches: Schluessel 'current'
     $key = if ("$($a[2])".StartsWith('--')) { 'current' } else { "$($a[2])" }
+    $at = [array]::IndexOf($a, '--repo')
+    $repo = if ($at -ge 0) { $a[$at + 1] } elseif ($env:GH_REPO) { $env:GH_REPO } else { 'Owner/Repo' }
+    if ($bases.ContainsKey("$repo#$key") -or $repo -ne 'Owner/Repo' -and @($bases.Keys -like '*#*').Count) { $key = "$repo#$key" }
     if ($bases.ContainsKey($key)) { Write-Output $bases[$key]; exit 0 }
     exit 1
 }

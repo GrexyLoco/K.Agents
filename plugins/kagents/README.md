@@ -271,6 +271,13 @@ Geprüft werden nur Befehle, die ausgeführt würden, in Bash und PowerShell: au
 `bash -c "…"` und mit Optionen davor (`gh -R owner/repo pr create`, `git -C <pfad> push`). Bei `git -C <pfad>` zählen
 Repo und Branch dieses Pfads, wenn er fest angegeben ist und existiert. `--base x`, `--base=x` und `-B x` sind gleichwertig.
 
+Bei `git push` zählen die Branches, die der Befehl auf dem Server ändern würde: `feature/x`, `HEAD:feature/x`, `+quelle:ziel`,
+auch mit `--delete`, bei `--all` und `--mirror` alle lokalen. Ohne Angabe oder mit einer Variable zählt der ausgecheckte
+Branch. Geht der Push nicht auf `feature/*` oder `fix/*` (`HEAD:release/vX.Y.Z`), zählt der Branch, aus dem er kommt.
+
+`gh pr merge` wird im selben Repo geprüft, das auch `gh` nähme: `--repo` vor `GH_REPO` (aus der Umgebung oder im Befehl
+gesetzt) vor dem Repo im Arbeitsordner.
+
 Text blockiert nicht: Suchmuster (`rg "gh pr create"`), Commit-Nachrichten, `--body` und `--title`, Heredocs, Kommentare.
 Zwei Ausnahmen, in denen wie früher der ganze Text zählt: Der Befehl ist nicht sicher lesbar (offene Anführungszeichen,
 Befehl aus einer Variable), oder ein unbekanntes Programm bzw. eine Skriptdatei könnte den Text ausführen
