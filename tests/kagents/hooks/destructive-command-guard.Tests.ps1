@@ -249,7 +249,10 @@ Describe 'destructive-command-guard' {
 }
 
 Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
-    BeforeAll { . (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1') }
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '..' 'Growth.ps1')
+        . (Join-Path $script:KAgentsPlugin 'hooks' 'HookHelpers.ps1')
+    }
     It '<Tool>, blockiert=<Block>: <Cmd>' -ForEach $script:Cases {
         # Dieselbe Entscheidung wie im Hook, samt Vorpruefung, aber ohne einen pwsh-Start je Fall
         $name = Get-DestructivePattern -Command $Cmd -PowerShell:($Tool -eq 'PowerShell')
@@ -263,6 +266,22 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
         @{ Cmd = 'git clean -fdx /'; Name = 'git clean -f (Wurzelpfad)' }
     ) {
         Get-DestructivePattern -Command $Cmd | Should -Be $Name
+    }
+    It 'bleibt mit festen Werten linear: <Name> (#315)' -TestCases @(
+        @{ Name = 'eigene Variablen'; Head = ''; Unit = { "`$p$_ = './x$_'; Remove-Item `$p$_ -Recurse -Force; " }; Tail = ''; Count = 60 }
+        @{ Name = 'dieselbe Variable'; Head = ''; Unit = { "`$p = './x$_'; Remove-Item `$p -Recurse -Force; " }; Tail = ''; Count = 60 }
+        @{ Name = 'bedingte Zuweisungen'; Head = ''; Unit = { "if (`$x) { `$p = './x$_' }; Remove-Item `$p -Recurse -Force; " }; Tail = ''; Count = 60 }
+        @{ Name = 'lange Liste'; Head = "foreach (`$d in './x'"; Unit = { ",'./x$_'" }; Tail = ') { Remove-Item $d -Recurse -Force }'; Count = 300 }
+        @{ Name = 'angehaengte Eintraege'; Head = "`$a = @('push', 'origin'); "; Unit = { "`$a += 'x$_'; " }; Tail = 'git @a'; Count = 60 }
+    ) {
+        $measure = {
+            param([int]$Size)
+            $command = $Head + (-join (1..$Size | ForEach-Object $Unit)) + $Tail + "`n# $(New-Guid)"
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            Get-DestructivePattern -Command $command -PowerShell | Should -BeNullOrEmpty
+            $watch.Elapsed.TotalMilliseconds
+        }
+        Measure-Growth -Run $measure -Count $Count | Should -BeLessThan 8
     }
     It 'laesst einen langen Befehl nicht ungeprueft durch' {
         $long = "ls; " * 6000

@@ -15,21 +15,26 @@
                              Ordner der ersten Ebene unter / (/etc, /usr, /home, /tmp ...)
                              Benutzerordner (/home/x, /c/Users/x), zweite Ebene der Systemordner (/etc/ssh,
                              /usr/lib, /c/Windows/System32). Alles darunter ist erlaubt, z. B. /c/Temp/x, /tmp/x.
-        git push --force     --force oder -f an jeder Stelle (auch -uf), +branch; nicht --force-with-lease
+        git push --force     --force oder -f an jeder Stelle (auch -uf, --forc), +branch; nicht --force-with-lease
         git reset --hard     auch git -C <pfad> reset --hard und git reset HEAD~1 --hard
         git clean -f         nur auf die Ordner aus der Liste oben (git clean -fdx /, git -C ~ clean -fd)
         DROP TABLE           (?i)\bDROP\s+TABLE\b
         DROP DATABASE        (?i)\bDROP\s+DATABASE\b
         TRUNCATE TABLE       (?i)\bTRUNCATE\s+TABLE\b
-        chmod 777            auch mit -R, 0777, a+rwx
-        find ... -delete     auf die Ordner aus der Liste oben, auch -exec rm; mit Namensfilter erlaubt
+        chmod 777            auch mit -R, 0777, a+rwx, u=rwx,g=rwx,o=rwx
+        find ... -delete     auf die Ordner aus der Liste oben, auch -exec rm und | xargs rm; mit Namensfilter erlaubt
         Format-Volume        ausser mit -WhatIf
         mkfs                 \bmkfs\b
         dd if=               \bdd\s+if=
         > /dev/sd            >\s*/dev/[sh]d[a-z]
         Remove-Item ...      PowerShell-Werkzeug: Remove-Item/rm/ri/del/rd/rmdir/erase mit -Recurse und -Force
                              (auch Abkuerzungen) auf dieselben Ordner wie bei rm -rf (-WhatIf erlaubt), siehe
-                             Test-PowerShellRootDelete. Im Bash-Werkzeug in pwsh -c "..."
+                             Test-PowerShellRootDelete. Im Bash-Werkzeug in pwsh -c "...". Ebenso
+                             [IO.Directory]::Delete(<Ordner>, $true)
+
+    Feste Werte (#315): Setzt ein PowerShell-Befehl sein Ziel aus Variablen, foreach, ForEach-Object oder Splatting mit festen
+    Werten zusammen, gilt dasselbe wie fuer den ausgeschriebenen Befehl ($p = '...'; Remove-Item $p -Recurse -Force). Bei
+    mehreren moeglichen Werten reicht ein gefaehrlicher. Ein unbekannter Wert blockiert nicht.
 
     Die Liste der geschuetzten Ordner steht nur in Get-RootDeleteTarget (HookHelpers.ps1). Die Formen prueft
     DestructiveCommand.ps1 je ausgefuehrtem Befehl, die Textmuster in BashCommand.ps1 und HookHelpers.ps1 bleiben das Netz.

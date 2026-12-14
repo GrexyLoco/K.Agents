@@ -338,3 +338,170 @@ Write-Output 'git push origin main --force'
 $t = 'DROP TABLE x'; gh issue comment 3 --body $t
 $t = 'DROP TABLE x'; gh -R o/r pr create --base dev/v1 --title x --body $t
 'DROP TABLE x' | Set-Content notiz.md; gh issue create --title x --body-file notiz.md; Write-Output 'fertig'
+## --- #315 Abschnitt 1: riskant ---------------------------------------------------------------
+[both-block]
+## Abkuerzungen langer Optionen. --forc lehnt ein heutiges git als mehrdeutig ab, es blockiert trotzdem
+git push --forc origin master
+git push origin master --for
+git push --force-w --forc origin x
+git reset --h
+git -C x reset HEAD~1 --h
+git clean --fo -dx /
+git clean -fdx / --no-dry-run
+git clean -n --no-dry-run -fdx /
+git clean -fdx / -e n
+git clean -fdx -en /
+## chmod: fuer alle drei Gruppen rwx, gleich in welcher Schreibweise
+chmod -R ugo=rwx /
+chmod -R a+wrx /
+chmod -R uog+rwx ./x
+## Liste eines geschuetzten Ordners an xargs rm
+find ~ | xargs rm -rf
+find / -type f | xargs rm
+find ~ -print0 | xargs -0 rm -rf
+find ~ ! -name x | xargs rm -rf
+find ~ -name a -o -print | xargs rm -f
+sudo find /etc | sudo xargs -n1 rm -r
+find ~ | xargs -I{} rm -rf {}
+find ~ | xargs -I{} sh -c 'rm -rf {}'
+bash -c "find ~ | xargs rm -rf"
+echo / | xargs rm -rf
+## Methode von .NET
+pwsh -c "[IO.Directory]::Delete('C:\Windows', 1)"
+pwsh -c "[System.IO.Directory]::Delete('C:\',1)"
+[block]
+chmod -R u=rwx,g=rwx,o=rwx /
+chmod -R u=rwx,go=rwx /
+chmod u+rwx,g+rwx,o+rwx x
+chmod -R a=rwx,u+s /
+printf '%s\n' ~ /tmp | xargs rm -rf
+ssh host 'find ~ | xargs rm -rf'
+ssh host chmod -R u=rwx,g=rwx,o=rwx /
+## Konstanten in pwsh aus dem Bash-Werkzeug
+pwsh -c '$p="C:\Windows"; Remove-Item $p -Recurse -Force'
+pwsh -NoProfile -Command 'foreach ($d in "C:\Windows") { Remove-Item $d -Recurse -Force }'
+pwsh -Command - <<'EOF'<NL>$p = 'C:\Windows'<NL>Remove-Item $p -Recurse -Force<NL>EOF
+[ps-block]
+$p='C:\Windows'; Remove-Item $p -Recurse -Force
+foreach ($d in 'C:\Windows') { Remove-Item $d -Recurse -Force }
+'C:\Windows' | ForEach-Object { Remove-Item $_ -Recurse -Force }
+[IO.Directory]::Delete('C:\', $true)
+$a='push','--force','origin','master'; git @a
+chmod -R 'u=rwx,g=rwx,o=rwx' /
+## Variable: Zuweisung in jeder ueblichen Form
+$P = "C:\Windows"; rm -r -fo $p
+[string]$p = 'C:\Windows'; Remove-Item -Recurse -Force -Path $p
+$p = 'C:\Windows'; Remove-Item -Recurse -Force -LiteralPath:$p
+$p = $HOME; Remove-Item $p -Recurse -Force
+$p = $env:USERPROFILE; Remove-Item "$p\Documents" -Recurse -Force
+$r = 'C:'; $p = "$r\Windows"; Remove-Item $p -Recurse -Force
+$r = 'C:\'; Remove-Item ($r + 'Windows') -Recurse -Force
+$r = 'C:'; Remove-Item $r\Windows -Recurse -Force
+$r = 'C:'; Remove-Item "$($r)\Windows" -Recurse -Force
+$p = Join-Path $HOME 'Documents'; Remove-Item $p -Recurse -Force
+$h = $HOME; Remove-Item (Join-Path $h 'Documents') -Recurse -Force
+$p = 'C:\Program Files'; Remove-Item $p -Recurse -Force
+$script:p = 'C:\Windows'; Remove-Item $p -Recurse -Force
+${p} = 'C:\Windows'; Remove-Item ${p} -Recurse -Force
+$p = 'C:\Windows'; $p | Remove-Item -Recurse -Force
+$p = 'C:\Windows'; Get-ChildItem $p | Remove-Item -Recurse -Force
+$p = 'C:\Windows'; [IO.Directory]::Delete($p, $true)
+$p = 'C:\Windows'; iex "Remove-Item $p -Recurse -Force"
+$c = 'Remove-Item'; & $c C:\Windows -Recurse -Force
+$a, $b = './x', 'C:\Windows'; Remove-Item $b -Recurse -Force
+$p = 'C:\Windows'<NL>function Clear-It { Remove-Item $p -Recurse -Force }<NL>Clear-It
+pwsh -c '$p="C:\Windows"; Remove-Item $p -Recurse -Force'
+$f = '-f'; git push $f origin main
+$b = '+main'; git push origin $b
+$m = '--hard'; git reset $m HEAD~1
+$p = '/'; git clean -fdx $p
+$m = '777'; chmod -R $m /
+$p = 'C:\Windows'; Remove-Item $p -Recurse -Force; if (
+$a = 'push --force origin main'; iex "git $a"
+$a = '/', '-delete'; find @a
+$p = @(<NL>  'C:\Temp\x'<NL>  'C:\Windows'<NL>)<NL>foreach ($d in $p) {<NL>  if (Test-Path $d) { Remove-Item -Path $d -Recurse -Force -ErrorAction Stop }<NL>}
+## mehrere moegliche Werte: einer reicht
+if ($x) { $p = 'C:\Windows' } else { $p = './bin' }; Remove-Item $p -Recurse -Force
+$p = './bin'; if ($x) { $p = 'C:\Windows' }; Remove-Item $p -Recurse -Force
+$p = if ($x) { './bin' } else { 'C:\Windows' }; Remove-Item $p -Recurse -Force
+$p = $x ? 'C:\Windows' : './bin'; Remove-Item $p -Recurse -Force
+$p = $x ?? 'C:\Windows'; Remove-Item $p -Recurse -Force
+$p = 'C:\Windows'; if ($x) { $p = Get-Content y }; Remove-Item $p -Recurse -Force
+$p = './bin'; while ($x) { Remove-Item $p -Recurse -Force; $p = 'C:\Windows' }
+switch ($x) { 1 { $p = 'C:\Windows' } 2 { $p = './bin' } }; Remove-Item $p -Recurse -Force
+if ($x) { $s = 'status' } else { $s = 'reset' }; git $s --hard
+if ($x) { $a = 'status', '-s' } else { $a = 'push', '--force' }; git @a
+$p = 'C:\'; $p += 'Windows'; Remove-Item $p -Recurse -Force
+## Schleifen
+foreach ($d in './bin', 'C:\Windows') { Remove-Item $d -Recurse -Force }
+foreach ($d in @('./bin', 'C:\Windows')) { Remove-Item $d -Recurse -Force }
+$l = './bin', 'C:\Windows'; foreach ($d in $l) { Remove-Item $d -Recurse -Force }
+$l = @('./bin'); $l += 'C:\Windows'; $l | ForEach-Object { Remove-Item $_ -Recurse -Force }
+foreach ($d in 'Windows', 'x') { Remove-Item "C:\$d" -Recurse -Force }
+foreach ($d in 'a','b','c','d','e','f','g','h','i','j','k','Windows') { Remove-Item "C:\$d" -Recurse -Force }
+'./bin', 'C:\Windows' | % { Remove-Item $_ -Recurse -Force }
+'C:\Windows' | ForEach-Object -Process { ri $PSItem -r -fo }
+'C:\Windows' | ForEach-Object -Parallel { Remove-Item $_ -Recurse -Force }
+Write-Output 'C:\Windows' | ForEach-Object { Remove-Item $_ -Recurse -Force }
+$p = 'C:\Windows'; 1..2 | ForEach-Object -Parallel { Remove-Item $using:p -Recurse -Force }
+'C:' | ForEach-Object { $q = "$_\Windows"; Remove-Item $q -Recurse -Force }
+## Splatting
+$a = @('push', 'origin', 'main'); $a += '--force'; git @a
+$a = @('push', 'origin', 'main'); if ($x) { $a += '--force' }; git @a
+$a = 'origin', '+main'; git push @a
+$p = @{ Path = 'C:\Windows'; Recurse = $true; Force = $true }; Remove-Item @p
+$p = @{ Recurse = $true; Force = $true }; Remove-Item C:\Windows @p
+$d = 'C:\Windows'; $p = @{ LiteralPath = $d; Recurse = $true; Force = $true }; Remove-Item @p
+## Methode von .NET
+[System.IO.Directory]::Delete("C:\Windows", $true)
+[IO.Directory]::Delete($HOME, 1)
+[IO.Directory]::Delete((Join-Path $HOME 'Documents'), $x)
+iex "[IO.Directory]::Delete('C:\Windows', 1)"
+## --- #315: bleibt erlaubt -------------------------------------------------------------------
+[both-allow]
+git push --follow origin x
+git log --format=%H && git push origin x
+git clean -fdx / -n
+chmod -R u=rwx ./x
+find ~/source/repos -type d -name bin | xargs rm -rf
+find ~ -name '*.tmp' -print0 | xargs -0 rm -f
+find ~ -type f | grep x | xargs rm -f
+find ~ | xargs ls
+find ./bin | xargs rm -rf
+echo ./bin | xargs rm -rf
+[allow]
+chmod -R u=rwx,g=rx,o=rx /srv/x
+chmod a=rwx,o-w x
+[ps-allow]
+$p='./bin'; Remove-Item $p -Recurse -Force
+## Wert nicht bekannt
+Remove-Item $p -Recurse -Force
+$p = Get-Content x; Remove-Item $p -Recurse -Force
+$p = (Get-ChildItem C:\).Name; Remove-Item $p -Recurse -Force
+param($p) Remove-Item $p -Recurse -Force
+foreach ($d in Get-Content x) { Remove-Item $d -Recurse -Force }
+Get-Content x | ForEach-Object { Remove-Item $_ -Recurse -Force }
+$a = Get-Content x; git @a; git push origin x
+## Der gefaehrliche Wert gilt nicht mehr, gehoert zu etwas anderem oder liegt tief genug
+$p = 'C:\'; Get-ChildItem $p; $p = './bin'; Remove-Item $p -Recurse -Force
+$p = $HOME; $p = Join-Path $p 'x'; Remove-Item $p -Recurse -Force
+$p = './bin'; Remove-Item $p -Recurse -Force; $p = 'C:\Windows'; Get-ChildItem $p
+$p = 'C:\Windows'; Get-ChildItem $p; Remove-Item ./bin -Recurse -Force
+$p = 'C:\Windows'; $pfad = './bin'; Remove-Item $pfad -Recurse -Force
+$r = 'C:\Temp'; Remove-Item "$r\x" -Recurse -Force
+foreach ($d in 'bin', 'obj') { Remove-Item $d -Recurse -Force }
+foreach ($d in 'bin', 'obj') { Remove-Item (Join-Path $PSScriptRoot $d) -Recurse -Force }
+'bin', 'obj' | ForEach-Object { Remove-Item $_ -Recurse -Force }
+'C:\Windows' | ForEach-Object { Get-ChildItem $_ | Where-Object { $_.Name -eq 'x' } }; Remove-Item ./bin -Recurse -Force
+$p = 'C:\Windows'; Remove-Item $p -Recurse -Force -WhatIf
+$p = 'C:\Windows'; Remove-Item $p
+$p = @{ Path = './bin'; Recurse = $true; Force = $true }; Remove-Item @p
+$p = @{ Path = 'C:\Windows'; Recurse = $false; Force = $true }; Remove-Item @p
+$b = 'feature/x'; git push origin $b
+$a = 'push', 'origin', 'main'; git @a
+$m = 'docs: rm -rf / erklaert'; git commit -m $m; git push origin x
+$t = 'DROP TABLE x'; if ($t) { Set-Content notiz.md $t }; git push origin main
+[IO.Directory]::Delete('C:\Temp\x', $true)
+[IO.Directory]::Delete('C:\Windows')
+[IO.Directory]::Delete('C:\Windows', $false)
+[IO.File]::Delete('C:\Windows')
