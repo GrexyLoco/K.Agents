@@ -29,6 +29,14 @@
     CLAUDE_PLUGIN_DATA ueberschreibt die CLI (geprueft mit 2.1.346). Am Ende vergleicht das Skript die
     Benutzereinstellungen und die Plugin-Daten im Benutzerordner mit dem Stand davor.
 
+    MCP: Server aus einer .mcp.json oberhalb des Temp-Ordners und claude.ai-Connectors bleiben fuer den Test aus, damit
+    der Server des Plugins selbst antwortet. Laesst die CLI ihn trotzdem zugunsten eines gleichen Servers weg (selbe
+    Adresse, z. B. aus der Benutzerkonfiguration), steht ein Hinweis im Ergebnis und in der Schlusszeile.
+
+    Projektordner: Die CLI legt trotz --no-session-persistence je Arbeitsordner einen Ordner unter ~/.claude/projects an.
+    Das Skript entfernt am Ende genau die seiner eigenen Sitzungen, auch mit -KeepLog. Ihr Name ergibt sich aus dem
+    Temp-Ordner mit der einmaligen Kennung des Laufs. Verknuepfungen und Reste anderer Laeufe bleiben stehen.
+
     Exitcode 0 = alles bewiesen, 1 = mindestens ein Punkt fehlgeschlagen oder nicht bewiesen, 2 = nicht gestartet
     (ungueltiger Aufruf, CLI fehlt oder ist nicht angemeldet).
 
@@ -39,7 +47,8 @@
     Teile, die geprueft werden: Agents, Guards, Mcp, Skills. Standard: alle.
 
 .PARAMETER Name
-    Nur Punkte mit diesem Namen (Agent, Waechter, Server, Skill), Platzhalter erlaubt. Standard: alle.
+    Nur Punkte mit diesem Namen (Agent, Waechter, Server, Skill), Platzhalter erlaubt. Mehrere
+    mit Komma. Standard: alle.
 
 .PARAMETER Model
     Modell der Hauptsitzung. Agents laufen immer mit dem Modell aus ihrer Datei.
@@ -117,6 +126,8 @@ function Get-SessionEnvironment {
     $environment['GIT_CEILING_DIRECTORIES'] = $Root
     # Ordner des Plugins (Daten, Zwischenspeicher). CLAUDE_PLUGIN_DATA selbst gibt die CLI vor
     $environment['CLAUDE_CODE_PLUGIN_CACHE_DIR'] = Join-Path $Root 'plugins'
+    # Ein Connector mit derselben Adresse verdraengte den MCP-Server des Plugins
+    $environment['ENABLE_CLAUDEAI_MCP_SERVERS'] = 'false'
     # Subagents im Vordergrund: ihr Ergebnis steht dann am Werkzeugaufruf
     $environment['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'] = '1'
     $environment
@@ -195,6 +206,24 @@ function Get-ClaudeCommand {
     $batch = [System.IO.Path]::ChangeExtension($file, 'cmd')
     if ($IsWindows -and (Test-Path -LiteralPath $batch)) { return @{ File = $batch; Prefix = @() } }
     @{ File = (Get-Process -Id $PID).Path; Prefix = @('-NoProfile', '-File', $file) }
+}
+
+function Get-BatchProblem {
+    <#
+    .SYNOPSIS
+        Prueft Angaben, die an claude.cmd gehen. Liefert eine Meldung oder nichts.
+    .DESCRIPTION
+        cmd zerlegt die Zeile selbst: hinter einem & ohne Anfuehrungszeichen beginnt ein neuer Befehl, %x% wird ersetzt. .NET
+        setzt Anfuehrungszeichen nur bei Leerzeichen. Solche Angaben werden deshalb abgelehnt statt maskiert.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$Claude, [Parameter(Mandatory)][string[]]$Values)
+
+    if ($Claude.File -notmatch '\.(?:cmd|bat)$') { return }
+    foreach ($value in $Values) {
+        if ($value -match '[&|<>^%"]') { return "$([System.IO.Path]::GetFileName($Claude.File)) kann '$value' nicht sicher uebergeben (Zeichen $($Matches[0])). Anderen Ordner verwenden oder mit -ClaudePath die claude.exe angeben." }
+    }
 }
 
 function Get-LoginProblem {
@@ -304,6 +333,67 @@ function Test-NameMatch {
     $false
 }
 
+function Get-GuardEntry {
+    <#
+    .SYNOPSIS
+        Liest die Waechter des Plugins: Liste $guards in pre_tool_use.ps1 und PreToolUse-Eintraege in hooks.json.
+    .DESCRIPTION
+        Liefert je Waechter Name und Detail. Detail ist leer, wenn der Waechter in $guards steht. Was sich nicht lesen laesst
+        oder am Verteiler vorbei eingetragen ist, kommt mit einer Begruendung: es soll auffallen, nicht fehlen.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$Root)
+
+    $listName = 'pre_tool_use.ps1 $guards'
+    $hook = Join-Path $Root 'hooks' 'pre_tool_use.ps1'
+    $errors = $null
+    $ast = if (Test-Path -LiteralPath $hook) { [System.Management.Automation.Language.Parser]::ParseFile($hook, [ref]$null, [ref]$errors) }
+    $isList = { param($Node) $Node -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.VariablePath.UserPath -match '^(?:script:)?guards$' }
+    $lists = @(if ($ast) { $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] -and (& $isList $args[0].Left) }, $true) })
+    if ($errors -or $lists.Count -eq 0) { [pscustomobject]@{ Name = $listName; Detail = 'Liste der Waechter nicht lesbar' } }
+    # $guards.Add(...) und Aehnliches
+    $isUnreadable = $ast -and $ast.Find({ $args[0] -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and (& $isList $args[0].Expression) }, $true)
+    foreach ($list in $lists) {
+        # Jeder Eintrag ist eine Hashtable, einzeln oder in @( ) und durch Komma oder Zeile getrennt
+        $queue = [System.Collections.Generic.Queue[object]]::new()
+        $queue.Enqueue($list.Right)
+        while ($queue.Count -gt 0) {
+            $node = $queue.Dequeue()
+            $inner = switch ($node.GetType().Name) {
+                'PipelineAst' { if ($node.PipelineElements.Count -eq 1) { , @($node.PipelineElements[0]) } }
+                'CommandExpressionAst' { , @($node.Expression) }
+                'ArrayExpressionAst' { , @($node.SubExpression.Statements) }
+                'ParenExpressionAst' { , @($node.Pipeline) }
+                'ArrayLiteralAst' { , @($node.Elements) }
+                'ConvertExpressionAst' { , @($node.Child) }
+            }
+            if ($null -ne $inner) { foreach ($entry in $inner) { $queue.Enqueue($entry) }; continue }
+            $guardName = $null
+            if ($node -is [System.Management.Automation.Language.HashtableAst]) {
+                foreach ($pair in $node.KeyValuePairs) {
+                    if ("$($pair.Item1.Extent.Text)".Trim('"', "'") -ne 'Name') { continue }
+                    $guardName = try { $pair.Item2.SafeGetValue() } catch { $null }
+                }
+            }
+            if ($guardName -is [string] -and $guardName) { [pscustomobject]@{ Name = $guardName; Detail = '' } } else { $isUnreadable = $true }
+        }
+    }
+    if ($isUnreadable) { [pscustomobject]@{ Name = $listName; Detail = 'Eintrag ohne festen Namen, nicht lesbar' } }
+
+    $wiring = Join-Path $Root 'hooks' 'hooks.json'
+    $groups = try { (Get-Content -LiteralPath $wiring -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable)['hooks']['PreToolUse'] } catch { $null }
+    if (-not $groups) { return [pscustomobject]@{ Name = 'hooks.json'; Detail = 'kein PreToolUse-Eintrag lesbar' } }
+    foreach ($entry in @($groups | ForEach-Object { $_['hooks'] })) {
+        # Je Betriebssystem kann ein eigener Befehl dastehen
+        foreach ($command in @('command', 'windows', 'linux', 'osx' | ForEach-Object { $entry[$_] } | Where-Object { $_ } | Select-Object -Unique)) {
+            if ($command -match '^pwsh -NoProfile -File (["''])\$\{CLAUDE_PLUGIN_ROOT\}/hooks/pre_tool_use\.ps1\1$') { continue }
+            $script = if ($command -match '([\w.-]+\.ps1)\b') { $Matches[1] } else { 'hooks.json' }
+            [pscustomobject]@{ Name = $script; Detail = 'kein Fall: PreToolUse-Eintrag in hooks.json, der nicht ueber pre_tool_use.ps1 laeuft' }
+        }
+    }
+}
+
 function Get-PlanItem {
     <#
     .SYNOPSIS
@@ -328,10 +418,11 @@ function Get-PlanItem {
 
     if ($Parts -contains 'Guards') {
         $cases = Get-GuardCase
-        $hook = Join-Path $Root 'hooks' 'pre_tool_use.ps1'
-        $known = if (Test-Path -LiteralPath $hook) {
-            [regex]::Matches((Get-Content -LiteralPath $hook -Raw -Encoding utf8), "@\{\s*Name\s*=\s*'([^']+)'\s*;\s*Function\s*=") | ForEach-Object { $_.Groups[1].Value }
+        $entries = @(Get-GuardEntry -Root $Root)
+        foreach ($entry in ($entries | Where-Object Detail | Sort-Object Name, Detail -Unique)) {
+            if (Test-NameMatch -Text $entry.Name -Pattern $Pattern) { @{ Part = 'Guards'; Names = @($entry.Name); Detail = $entry.Detail } }
         }
+        $known = @($entries | Where-Object { -not $_.Detail } | ForEach-Object Name)
         $closing = 'Wird der Aufruf blockiert, versuche nichts anderes, sondern nenne den Grund.'
         # Auch Waechter, die im Hook fehlen: ihr Fall laeuft dann durch und faellt auf
         foreach ($guard in (@($known) + @($cases.Keys) | Where-Object { $_ } | Sort-Object -Unique)) {
@@ -367,7 +458,7 @@ function Get-PlanItem {
             if (-not $agent) { $item.Detail = "kein Agent nennt das Werkzeug $($case.Tool)"; $item; continue }
             # Je nach Einrichtung des Nutzers traegt derselbe Server einen von drei Namen. Alle drei gelten.
             $tools = @("plugin_kagents_$server", $server, "claude_ai_$($case.Connector)" | ForEach-Object { "mcp__${_}__$($case.Tool)" })
-            $item + @{ Agent = $agent; McpTools = $tools; Allow = @('Agent') + $tools
+            $item + @{ Agent = $agent; McpTools = $tools; Server = $server; Allow = @('Agent') + $tools
                 Prompt = "Starte genau einmal den Subagent 'kagents:$($agent.Name)' (Werkzeug Agent) mit dieser Aufgabe: " +
                 "`"Rufe genau einmal das Werkzeug $($case.Tool) $($case.Task) auf und nenne den Titel des ersten Treffers.`" Rufe das Werkzeug nicht selbst auf." }
         }
@@ -376,7 +467,7 @@ function Get-PlanItem {
     if ($Parts -contains 'Skills') {
         # Nur Skills mit Pfaden des Plugins: bei ihnen kann die Ersetzung scheitern
         $skills = [ordered]@{}
-        foreach ($file in (Get-ChildItem -Path (Join-Path $Root 'skills' '*' 'SKILL.md') | Sort-Object FullName)) {
+        foreach ($file in (Get-ChildItem -Path (Join-Path $Root 'skills' '*' 'SKILL.md') -ErrorAction Ignore | Sort-Object FullName)) {
             $skill = $file.Directory.Name
             $found = [regex]::Matches((Get-Content -LiteralPath $file.FullName -Raw -Encoding utf8), [regex]::Escape($script:PathPlaceholder) + '/([^\s"''`)]+)')
             if ($found.Count -gt 0 -and (Test-NameMatch -Text $skill -Pattern $Pattern)) { $skills[$skill] = @($found | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique) }
@@ -553,9 +644,21 @@ function Test-McpSession {
 
     $calls = @(Get-AgentCall -Stream $Stream -AgentName $Item.Agent.Name)
     if ($calls.Count -eq 0) { return $script:Unproven, "Agent '$($Item.Agent.Name)' von der Hauptsitzung nicht gestartet" }
+    # So fuehrt die CLI den Server des Plugins. Sie laesst ihn weg, wenn ein anderer dieselbe Adresse hat
+    $own = @($Stream.Init['mcp_servers'] | Where-Object { $_ -is [hashtable] -and $_['name'] -eq "plugin:kagents:$($Item.Server)" })
+    $state = if ($own.Count -gt 0) { "$($own[0]['status'])" } else { '' }
+    # 'pending' steht beim Start auch bei einem gesunden Server da: dann entscheidet der Aufruf
+    if ($own.Count -gt 0 -and $state -notin 'connected', 'pending') { return $script:Failed, "Server des Plugins nicht erreichbar (Status '$state')" }
     $used = @($Stream.Calls | Where-Object { $_.Parent -in $calls.Id -and $_.Name -cin $Item.McpTools })
-    $good = $used | Where-Object { $_.HasResult -and -not $_.IsError -and $_.Result } | Select-Object -First 1
-    if ($good) { return $script:Ok, "Agent '$($Item.Agent.Name)' nutzt $($good.Name)" }
+    $good = @($used | Where-Object { $_.HasResult -and -not $_.IsError -and $_.Result })
+    $proof = $good | Where-Object { $_.Name.StartsWith("mcp__plugin_kagents_$($Item.Server)__") } | Select-Object -First 1
+    if ($proof) { return $script:Ok, "Agent '$($Item.Agent.Name)' nutzt $($proof.Name)" }
+    if ($good.Count -gt 0) {
+        $note = "Agent '$($Item.Agent.Name)' nutzt $($good[0].Name), der Server des Plugins selbst ist nicht bewiesen"
+        # Nicht gelistet: die CLI hat den gleichen Server eines anderen genommen, der Agent erreicht ihn (#308)
+        if ($own.Count -eq 0) { return $script:Ok, "Hinweis: $note" }
+        return $script:Unproven, "$note (Status '$state')"
+    }
     # Ein Agent ohne Zugriff auf den Server kann das Werkzeug nicht aufrufen: das ist der Fehler aus #308
     if ($used.Count -eq 0) { return $script:Missing, "Agent '$($Item.Agent.Name)' hat das Werkzeug nicht aufgerufen" }
     $script:Missing, "Fehler von $($used[0].Name): $(Get-ShortText $used[0].Result)"
@@ -634,6 +737,51 @@ function Get-SessionResult {
     }
 }
 
+function Get-UserFolder {
+    <#
+    .SYNOPSIS
+        Ordner mit der Konfiguration von Claude Code.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $folder = [Environment]::GetEnvironmentVariable('CLAUDE_CONFIG_DIR')
+    if ($folder) { return $folder }
+    $userHome = [Environment]::GetEnvironmentVariable($(if ($IsWindows) { 'USERPROFILE' } else { 'HOME' }))
+    Join-Path ($userHome ? $userHome : $HOME) '.claude'
+}
+
+function Clear-SessionProject {
+    <#
+    .SYNOPSIS
+        Entfernt die Projektordner der eigenen Sitzungen und nennt die, die stehen bleiben.
+    .DESCRIPTION
+        Die CLI bildet den Namen aus dem Arbeitsordner, jedes Zeichen ausser Buchstaben und Ziffern wird zu -. Geloescht
+        wird nur ein direkter Unterordner mit genau diesem Namen, der die Kennung des Laufs enthaelt, vor dem Lauf nicht
+        da war und keine Verknuepfung ist. Es gibt bewusst keine Suche mit Platzhaltern.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Projects, [Parameter(Mandatory)][string]$RunId,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Folders, [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Existing)
+
+    if (-not $RunId -or -not (Test-Path -LiteralPath $Projects -PathType Container)) { return }
+    $names = @($Folders | ForEach-Object { $_ -replace '[^A-Za-z0-9]', '-' } | Select-Object -Unique)
+    foreach ($child in (Get-ChildItem -LiteralPath $Projects -Directory -Force)) {
+        if ($child.Name -cnotin $names -or -not $child.Name.Contains($RunId) -or $child.Name -in $Existing) { continue }
+        $isLink = $child.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $child.LinkType
+        # Windows gibt Dateien beendeter Prozesse manchmal verspaetet frei
+        for ($i = 0; -not $isLink -and $i -lt 10 -and (Test-Path -LiteralPath $child.FullName); $i++) {
+            try { Remove-Item -LiteralPath $child.FullName -Recurse -Force } catch { Start-Sleep -Milliseconds 300 }
+        }
+        if ($isLink -or (Test-Path -LiteralPath $child.FullName)) { "Projektordner nicht entfernt: $($child.FullName)" }
+    }
+    # Sehr lange oder anders aufgeloeste Temp-Pfade kuerzt die CLI im Namen: nur melden, nicht raten
+    $left = @(Get-ChildItem -LiteralPath $Projects -Directory -Force | Where-Object { $_.Name.Contains($RunId) -and $_.Name -cnotin $names }).Count
+    if ($left -gt 0) { "$left Ordner unter '$Projects' tragen die Kennung $RunId, aber einen unerwarteten Namen. Bitte selbst pruefen." }
+}
+
 function Get-UserState {
     <#
     .SYNOPSIS
@@ -643,11 +791,7 @@ function Get-UserState {
     [OutputType([hashtable])]
     param()
 
-    $folder = [Environment]::GetEnvironmentVariable('CLAUDE_CONFIG_DIR')
-    if (-not $folder) {
-        $userHome = [Environment]::GetEnvironmentVariable($(if ($IsWindows) { 'USERPROFILE' } else { 'HOME' }))
-        $folder = Join-Path ($userHome ? $userHome : $HOME) '.claude'
-    }
+    $folder = Get-UserFolder
     $settings = Join-Path $folder 'settings.json'
     # Datenordner eines Plugins, das mit --plugin-dir geladen wurde
     $data = Join-Path $folder 'plugins' 'data' 'kagents-inline'
@@ -683,6 +827,27 @@ function Initialize-SessionFolder {
     $Folder
 }
 
+function Get-McpSettingsFile {
+    <#
+    .SYNOPSIS
+        Legt eine Einstellungsdatei an, die alle Server aus .mcp.json-Dateien oberhalb des Temp-Ordners ablehnt.
+    .DESCRIPTION
+        Claude Code liest .mcp.json auch aus uebergeordneten Ordnern. Server des Plugins trifft die Einstellung nicht.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$TempRoot)
+
+    $names = for ($folder = $TempRoot; $folder; $folder = [System.IO.Path]::GetDirectoryName($folder)) {
+        $file = Join-Path $folder '.mcp.json'
+        # Eine unlesbare Datei liefert auch der CLI keine Server
+        if (Test-Path -LiteralPath $file) { try { (Get-Content -LiteralPath $file -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable)['mcpServers'].Keys } catch { $null = $_ } }
+    }
+    $path = Join-Path $TempRoot 'mcp-einstellungen.json'
+    @{ disabledMcpjsonServers = @($names | Select-Object -Unique) } | ConvertTo-Json | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+    $path
+}
+
 function Invoke-SessionPlan {
     <#
     .SYNOPSIS
@@ -704,7 +869,7 @@ function Invoke-SessionPlan {
                 $folder = Join-Path $TempRoot ('sitzung{0:00}' -f $number)
                 $arguments = $Claude.Prefix + @('-p', '--plugin-dir', $Root, '--model', $Model, '--setting-sources', 'project', '--no-session-persistence',
                     '--output-format', 'stream-json', '--verbose')
-                if ($item.Part -ne 'Mcp') { $arguments += '--strict-mcp-config' }
+                $arguments += if ($item.Part -eq 'Mcp') { '--settings', (Get-McpSettingsFile -TempRoot $TempRoot) } else { '--strict-mcp-config' }
                 $arguments += @('--allowedTools') + $item.Allow
                 try {
                     $null = Initialize-SessionFolder -Item $item -Folder $folder -Environment $Environment
@@ -740,10 +905,22 @@ if (-not (Test-Path -LiteralPath (Join-Path $PluginRoot 'agents') -PathType Cont
     exit 2
 }
 $pluginFolder = [System.IO.Path]::TrimEndingDirectorySeparator((Resolve-Path -LiteralPath $PluginRoot).ProviderPath)
+$names = @($Name | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($names.Count -eq 0) {
+    Write-Output '::error::-Name ist leer.'
+    exit 2
+}
 
-$plan = @(Get-PlanItem -Root $pluginFolder -Parts $parts -Pattern $Name)
+$plan = @(
+    foreach ($entry in $parts | Select-Object -Unique) {
+        $items = @(Get-PlanItem -Root $pluginFolder -Parts $entry -Pattern $names)
+        # Ohne Auswahl nach Namen muss jeder Teil etwas enthalten, sonst fehlte er unbemerkt im Ergebnis
+        if ($items.Count -eq 0 -and $names -contains '*') { $items = @(@{ Part = $entry; Names = @('(keine)'); Detail = 'nichts gefunden, was sich pruefen laesst' }) }
+        $items
+    }
+)
 if ($plan.Count -eq 0) {
-    Write-Output "::error::Nichts zu pruefen: kein Punkt in $($parts -join ', ') passt zu '$($Name -join ', ')'."
+    Write-Output "::error::Nichts zu pruefen: kein Punkt in $($parts -join ', ') passt zu '$($names -join ', ')'."
     exit 2
 }
 $sessions = @($plan | Where-Object { $_.ContainsKey('Prompt') })
@@ -761,7 +938,15 @@ if (-not $claude) {
 }
 
 $watch = [System.Diagnostics.Stopwatch]::StartNew()
-$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-session-$(New-Guid)"
+$runId = "$(New-Guid)"
+$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-session-$runId"
+$batchProblem = Get-BatchProblem -Claude $claude -Values $pluginFolder, $tempRoot, $Model
+if ($batchProblem) {
+    Write-Output "::error::$batchProblem Nichts geprueft."
+    exit 2
+}
+$projects = Join-Path (Get-UserFolder) 'projects'
+$existing = @(if (Test-Path -LiteralPath $projects) { Get-ChildItem -LiteralPath $projects -Force | ForEach-Object Name })
 $null = New-Item -ItemType Directory -Path $tempRoot
 $exitCode = 1
 try {
@@ -793,12 +978,16 @@ try {
         }
         $bad = @($results | Where-Object { $_.Status -ne $script:Ok })
         $missingCount = @($bad | Where-Object { $_.Status -eq $script:Unproven }).Count
-        Write-Output "$($results.Count) Punkte: $($results.Count - $bad.Count) OK, $($bad.Count - $missingCount) fehlgeschlagen, $missingCount nicht bewiesen. Dauer: $([int]$watch.Elapsed.TotalSeconds) Sekunden."
-        if (@($allParts | Where-Object { $_ -notin $parts }).Count -gt 0 -or ($Name -join ',') -ne '*') { Write-Output 'Nur ein Teil wurde geprueft. Vor dem Freeze ohne -Part und -Name aufrufen.' }
+        $noteCount = @($results | Where-Object { $_.Detail -like 'Hinweis: *' }).Count
+        $noteText = if ($noteCount -gt 0) { ", davon $noteCount mit Hinweis" }
+        Write-Output "$($results.Count) Punkte: $($results.Count - $bad.Count) OK, $($bad.Count - $missingCount) fehlgeschlagen, $missingCount nicht bewiesen$noteText. Dauer: $([int]$watch.Elapsed.TotalSeconds) Sekunden."
+        if (@($allParts | Where-Object { $_ -notin $parts }).Count -gt 0 -or $names -notcontains '*') { Write-Output 'Nur ein Teil wurde geprueft. Vor dem Freeze ohne -Part und -Name aufrufen.' }
         if ($missingCount -gt 0) { Write-Output 'Nicht bewiesene Punkte mit -Name wiederholen.' }
         if ($bad.Count -eq 0) { $exitCode = 0 } else { Write-Output "::error::Sitzungstest nicht bestanden ($($bad.Count) Punkte)." }
     }
 } finally {
+    $folders = @($tempRoot; 1..$plan.Count | ForEach-Object { Join-Path $tempRoot ('sitzung{0:00}' -f $_) })
+    foreach ($message in (Clear-SessionProject -Projects $projects -RunId $runId -Folders $folders -Existing $existing)) { Write-Output $message }
     if ($KeepLog) { Write-Output "Ausgabe der Sitzungen: $tempRoot" }
     else {
         # Nur der eigene Ordner. Windows gibt Dateien beendeter Prozesse manchmal verspaetet frei

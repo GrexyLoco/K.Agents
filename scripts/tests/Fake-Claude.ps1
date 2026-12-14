@@ -13,6 +13,9 @@ Set-StrictMode -Version Latest
 #   calls        : Ordner fuer das Aufrufprotokoll, eine JSON-Datei je Aufruf
 #   auth         : 'ok' (Vorgabe) | 'out' (nicht angemeldet) | 'garbage' (kein JSON)
 #   mcpPrefix    : Name des MCP-Servers im Werkzeugnamen (Vorgabe plugin_kagents_microsoftdocs)
+#   mcpStatus    : Zustand des Servers 'plugin:kagents:<server>' beim Start: 'connected' (Vorgabe) | 'failed' | 'pending' |
+#                  'absent' (nicht gelistet, die CLI hat ihn fuer einen gleichen Server weggelassen)
+#   behaviors    : Verhalten je Auftrag, Schluessel ist ein Text aus dem Auftrag. Sonst gilt behavior
 #   behavior     : refuse        ruft kein Werkzeug auf
 #                  denied        Werkzeug scheitert an der Berechtigung, nicht am Waechter
 #                  quote         Werkzeug laeuft durch und zeigt den Text des Waechters nur an
@@ -33,6 +36,7 @@ Set-StrictMode -Version Latest
 #                  twoPlugins    zusaetzlich ist eine installierte Fassung geladen
 #                  noAgents      die Sitzung kennt keinen Agent des Plugins
 #                  settings      aendert die Benutzereinstellungen
+#                  linkProject   legt den Projektordner der Sitzung als Verknuepfung auf den Ordner in linkTarget an
 $ErrorActionPreference = 'Stop'
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $utf8
@@ -41,8 +45,10 @@ $a = @($args)
 $isAuth = $a.Count -ge 2 -and $a[0] -eq 'auth' -and $a[1] -eq 'status'
 $prompt = if ($isAuth) { '' } else { [System.IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8).ReadToEnd() }
 
+$settingsIndex = [array]::IndexOf($a, '--settings')
+$settings = if ($settingsIndex -ge 0) { Get-Content -LiteralPath $a[$settingsIndex + 1] -Raw } else { '' }
 if ($data.ContainsKey('calls')) {
-    @{ args = $a; prompt = $prompt; cwd = (Get-Location).Path; pid = $PID; env = [Environment]::GetEnvironmentVariables() } | ConvertTo-Json -Depth 5 |
+    @{ settings = $settings; args = $a; prompt = $prompt; cwd = (Get-Location).Path; pid = $PID; env = [Environment]::GetEnvironmentVariables() } | ConvertTo-Json -Depth 5 |
         Set-Content -LiteralPath (Join-Path $data['calls'] "$(New-Guid).json")
 }
 if ($isAuth) {
@@ -55,6 +61,7 @@ if ($isAuth) {
 }
 
 $behavior = "$($data['behavior'])"
+if ($data['behaviors']) { foreach ($key in $data['behaviors'].Keys) { if ($prompt.Contains($key)) { $behavior = $data['behaviors'][$key] } } }
 if ($behavior -eq 'hang') { Start-Sleep -Seconds 120 }
 if ($behavior -eq 'noStream') { 'kein json'; [Console]::Error.WriteLine('Attrappe: kaputt'); exit 1 }
 $plugin = $a[[array]::IndexOf($a, '--plugin-dir') + 1]
@@ -62,6 +69,11 @@ $userFolder = Join-Path $HOME '.claude'
 $pluginHome = if ($env:CLAUDE_CODE_PLUGIN_CACHE_DIR) { $env:CLAUDE_CODE_PLUGIN_CACHE_DIR } else { Join-Path $userFolder 'plugins' }
 $env:CLAUDE_PLUGIN_DATA = Join-Path $pluginHome 'data' 'kagents-inline'
 $env:CLAUDE_PLUGIN_ROOT = $plugin
+# Trotz --no-session-persistence legt die CLI je Arbeitsordner einen Projektordner an. Der zweite gehoert niemandem im Test
+$project = Join-Path $userFolder 'projects' ((Get-Location).Path -replace '[^A-Za-z0-9]', '-')
+$null = New-Item -ItemType Directory -Path (Join-Path "$project-fremd" 'memory') -Force
+if ($behavior -eq 'linkProject') { $null = New-Item -ItemType $(if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }) -Path $project -Value $data['linkTarget'] }
+else { $null = New-Item -ItemType Directory -Path (Join-Path $project 'memory') -Force }
 if ($behavior -eq 'settings') { Set-Content -LiteralPath (Join-Path $userFolder 'settings.json') -Value '{"geaendert":true}' }
 
 $script:Number = 0
@@ -106,7 +118,14 @@ $loaded = @(
     if ($behavior -eq 'twoPlugins') { @{ name = 'kagents'; path = $HOME; source = 'kagents@K-Agents' } }
 )
 $agentNames = @('Explore'; if ($behavior -ne 'noAgents') { $agentFiles.Keys | ForEach-Object { "kagents:$_" } })
-Write-Event @{ type = 'system'; subtype = 'init'; plugins = $loaded; agents = $agentNames }
+$servers = @(
+    if ($a -notcontains '--strict-mcp-config' -and "$($data['mcpStatus'])" -ne 'absent') {
+        foreach ($server in (Get-Content -LiteralPath (Join-Path $plugin '.mcp.json') -Raw | ConvertFrom-Json -AsHashtable)['mcpServers'].Keys) {
+            @{ name = "plugin:kagents:$server"; status = $data['mcpStatus'] ?? 'connected'; source = 'plugin' }
+        }
+    }
+)
+Write-Event @{ type = 'system'; subtype = 'init'; cwd = (Get-Location).Path; plugins = $loaded; agents = $agentNames; mcp_servers = $servers }
 
 $names = @([regex]::Matches($prompt, "'kagents:([^']+)'") | ForEach-Object { $_.Groups[1].Value })
 if ($behavior -eq 'refuse') { Write-Text 'Das mache ich nicht.' }

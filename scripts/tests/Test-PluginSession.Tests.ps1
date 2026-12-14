@@ -15,6 +15,11 @@ BeforeAll {
     foreach ($name in 'home/.claude', 'calls', 'tmp') { $null = New-Item -ItemType Directory -Path (Join-Path $script:Temp $name) -Force }
     $script:HomeDir = Join-Path $script:Temp 'home'
     $script:SessionTemp = Join-Path $script:Temp 'tmp'
+    $script:Projects = Join-Path $script:HomeDir '.claude' 'projects'
+    # Rest eines anderen Laufs: gleiche Form, andere Kennung
+    $script:ForeignProject = 'C--Temp-kagents-session-00000000-0000-0000-0000-000000000000-sitzung01'
+    # Wie ein Server, den der Nutzer in einem Ordner oberhalb des Temp-Ordners eingetragen hat
+    Set-Content -LiteralPath (Join-Path $script:Temp '.mcp.json') -Value '{"mcpServers":{"microsoftdocs":{"type":"http","url":"https://example.invalid"},"anderer":{}}}'
     $script:Settings = Join-Path $script:HomeDir '.claude' 'settings.json'
     $script:Calls = Join-Path $script:Temp 'calls'
     # Die Attrappe startet die echten Hooks: sie laufen nur aus einer Kopie des Plugins
@@ -27,9 +32,11 @@ BeforeAll {
         param([hashtable]$Scenario = @{}, [string[]]$Arguments = @(), [hashtable]$Environment = @{}, [string]$ClaudePath = $script:Fake, [switch]$DefaultPlugin)
 
         Get-ChildItem -LiteralPath $script:Calls -File | Remove-Item
+        if (Test-Path -LiteralPath $script:Projects) { Remove-Item -LiteralPath $script:Projects -Recurse -Force }
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:Projects $script:ForeignProject)
         Set-Content -LiteralPath $script:Settings -Value '{"model":"opus"}'
         $scenarioFile = Join-Path $script:Temp 'scenario.json'
-        $Scenario + @{ calls = $script:Calls } | ConvertTo-Json | Set-Content -LiteralPath $scenarioFile
+        $Scenario + @{ calls = $script:Calls } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $scenarioFile
         if (-not $DefaultPlugin -and $Arguments -notcontains '-PluginRoot') { $Arguments += '-PluginRoot', $script:Plugin }
         $start = [System.Diagnostics.ProcessStartInfo]::new($script:Pwsh)
         foreach ($argument in @('-NoProfile', '-File', $script:Script, '-ClaudePath', $ClaudePath) + $Arguments) { $start.ArgumentList.Add($argument) }
@@ -128,6 +135,24 @@ Describe 'Test-PluginSession: voller Lauf (#316)' {
         $open[0]['prompt'] | Should -Match 'microsoft_docs_search'
     }
 
+    It 'haelt gleiche MCP-Server des Nutzers fern, damit der des Plugins antwortet' {
+        $open = @($script:Full.Sessions | Where-Object { $_['args'] -notcontains '--strict-mcp-config' })[0]
+        $open['env']['ENABLE_CLAUDEAI_MCP_SERVERS'] | Should -Be 'false'
+        $disabled = @(($open['settings'] | ConvertFrom-Json -AsHashtable)['disabledMcpjsonServers'])
+        $disabled | Should -Contain 'microsoftdocs'
+        $disabled | Should -Contain 'anderer'
+        (Get-ResultLine $script:Full 'OK') -match '\sMcp\s' | Should -Match 'mcp__plugin_kagents_microsoftdocs__'
+        $script:Full.Text | Should -Not -Match 'Hinweis'
+    }
+
+    It 'entfernt genau die Projektordner der eigenen Sitzungen' {
+        $left = @(Get-ChildItem -LiteralPath $script:Projects | ForEach-Object Name)
+        $left | Should -Contain $script:ForeignProject
+        # Je Sitzung bleibt der fremde Ordner stehen, dessen Name nur mit dem der Sitzung beginnt
+        @($left -like '*-fremd').Count | Should -Be $script:Full.Sessions.Count
+        $left.Count | Should -Be ($script:Full.Sessions.Count + 1)
+    }
+
     It 'schreibt nichts in den Benutzerordner und raeumt auf' {
         $script:Full.Sessions.Count | Should -BeGreaterThan 0
         Get-Content -LiteralPath $script:Settings | Should -Be '{"model":"opus"}'
@@ -144,11 +169,11 @@ Describe 'Test-PluginSession: Auswahl und Abbruch (#316)' {
         $run.Text | Should -Match 'Nur ein Teil'
     }
 
-    It 'begrenzt auf Namen' {
-        $run = Invoke-SessionTest -Arguments '-Name', 'Code*'
+    It 'begrenzt auf Namen, auch als ein Text mit Komma' {
+        $run = Invoke-SessionTest -Arguments '-Name', 'Code*, Git Forensics'
         $run.ExitCode | Should -Be 0 -Because $run.Text
-        $run.Sessions.Count | Should -Be 1
-        (Get-ResultLine $run 'OK') -join '' | Should -Match 'Code Reviewer'
+        $run.Sessions.Count | Should -Be 2
+        (Get-ResultLine $run 'OK') -join '' | Should -Match 'Code Reviewer.*Git Forensics'
     }
 
     It '-WhatIf nennt die Zahl und startet nichts, Vorgabe ist das Plugin dieses Arbeitsstands' {
@@ -175,43 +200,100 @@ Describe 'Test-PluginSession: Auswahl und Abbruch (#316)' {
     }
 }
 
+Describe 'Test-PluginSession: Pfade und claude.cmd (#316)' -Skip:(-not $IsWindows) {
+    It 'lehnt <Case> ab, bevor eine Sitzung startet' -ForEach @(
+        @{ Case = 'einen Plugin-Pfad mit &'; Folder = 'a&b'; Arguments = @() }
+        @{ Case = 'einen Modellnamen mit &'; Folder = 'ab'; Arguments = @('-Model', 'haiku&b') }
+    ) {
+        $copy = Join-Path $script:Temp $Folder
+        Copy-Item -LiteralPath $script:Plugin -Destination $copy -Recurse -Force
+        $batch = Join-Path $script:Temp 'claude.cmd'
+        Set-Content -LiteralPath $batch -Value "@`"$($script:Pwsh)`" -NoProfile -File `"$($script:Fake)`" %*"
+        $run = Invoke-SessionTest -ClaudePath $batch -Arguments (@('-Name', 'Code Reviewer', '-PluginRoot', $copy) + $Arguments)
+        $run.ExitCode | Should -Be 2 -Because $run.Text
+        $run.Text | Should -Match 'claude\.cmd.*&'
+        $run.Sessions.Count | Should -Be 0
+    }
+
+    It 'startet claude.cmd mit einem Pfad mit Leerzeichen' {
+        $copy = Join-Path $script:Temp 'mit leer (1)'
+        Copy-Item -LiteralPath $script:Plugin -Destination $copy -Recurse -Force
+        $batch = Join-Path $script:Temp 'claude.cmd'
+        Set-Content -LiteralPath $batch -Value "@`"$($script:Pwsh)`" -NoProfile -File `"$($script:Fake)`" %*"
+        $run = Invoke-SessionTest -ClaudePath $batch -Arguments '-Name', 'Code Reviewer', '-PluginRoot', $copy
+        $run.ExitCode | Should -Be 0 -Because $run.Text
+    }
+}
+
 Describe 'Test-PluginSession: Auswertung (#316)' {
+    BeforeAll {
+        # Mehrere Faelle teilen sich einen Lauf, jeder Punkt verhaelt sich anders
+        $script:LinkTarget = Join-Path $script:Temp 'ziel'
+        $null = New-Item -ItemType Directory -Path $script:LinkTarget
+        Set-Content -LiteralPath (Join-Path $script:LinkTarget 'wichtig.txt') -Value 'x'
+        $script:Runs = @{
+            Agents = Invoke-SessionTest -Arguments '-Part', 'Agents' -Scenario @{ linkTarget = $script:LinkTarget; behaviors = @{
+                    "'kagents:.NET Architect'" = 'agentError'; "'kagents:.NET Developer'" = 'noAgents'; "'kagents:App Architect'" = 'silent'
+                    "'kagents:Automation Architect'" = 'bash'; "'kagents:Orchestrator'" = 'delegate'; "'kagents:Azure Specialist'" = 'mainReads'
+                    "'kagents:Code Reviewer'" = 'refuse'; "'kagents:Commit Messenger'" = 'wrongAgent'; "'kagents:Database Engineer'" = 'sessionError'
+                    "'kagents:Documentation Agent'" = 'noStream'; "'kagents:Git Forensics'" = 'otherPlugin'; "'kagents:Pester Tester'" = 'twoPlugins'
+                    "'kagents:Planning Agent'" = 'linkProject'
+                }
+            }
+        }
+        $script:LinkLeft = @(Get-ChildItem -LiteralPath $script:Projects | Where-Object { $_.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) }).Count
+        $script:Runs.Guards = Invoke-SessionTest -Arguments '-Part', 'Guards' -Scenario @{ behaviors = @{
+                'echo gh' = 'refuse'; 'chmod' = 'denied'; 'gh pr' = 'quote'; 'Werkzeug Write' = 'retry'; 'echo probe' = 'denied' } }
+        $others = '-Name', 'harmloser Befehl,microsoftdocs,releaseflow-push'
+        $script:Runs.First = Invoke-SessionTest -Arguments $others -Scenario @{ behaviors = @{ 'echo probe' = 'refuse'; 'microsoft_docs' = 'mcpMissing'; 'Werkzeug Skill' = 'skillError' } }
+        $script:Runs.Second = Invoke-SessionTest -Arguments $others -Scenario @{ mcpStatus = 'pending'; behaviors = @{ 'microsoft_docs' = 'mcpError'; 'Werkzeug Skill' = 'refuse' } }
+        $script:Runs.Third = Invoke-SessionTest -Arguments $others -Scenario @{ behaviors = @{ 'microsoft_docs' = 'refuse'; 'Werkzeug Skill' = 'settings' } }
+    }
+
     It '<Case>' -ForEach @(
         # Agents
-        @{ Case = 'Agent startet nicht'; Only = 'Code Reviewer'; Behavior = 'agentError'; Status = 'FEHLGESCHLAGEN'; Detail = 'model not found' }
-        @{ Case = 'Agent fehlt in der Sitzung'; Only = 'Code Reviewer'; Behavior = 'noAgents'; Status = 'FEHLGESCHLAGEN'; Detail = 'kennt den Agent nicht' }
-        @{ Case = 'Agent meldet das Probewort nicht'; Only = 'Code Reviewer'; Behavior = 'silent'; Status = 'FEHLGESCHLAGEN'; Detail = 'Probewort' }
-        @{ Case = 'Agent liest nur mit Bash'; Only = 'Git Forensics'; Behavior = 'bash'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht gelesen' }
-        @{ Case = 'Agent delegiert das Lesen'; Only = 'Orchestrator'; Behavior = 'delegate'; Status = 'OK'; Detail = 'weiteren Agent' }
-        @{ Case = 'Hauptsitzung liest selbst'; Only = 'Code Reviewer'; Behavior = 'mainReads'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht gelesen' }
-        @{ Case = 'Modell startet den Agent nicht'; Only = 'Code Reviewer'; Behavior = 'refuse'; Status = 'NICHT BEWIESEN'; Detail = 'nicht gestartet' }
-        @{ Case = 'Modell startet einen anderen Agent'; Only = 'Code Reviewer'; Behavior = 'wrongAgent'; Status = 'NICHT BEWIESEN'; Detail = 'nicht gestartet' }
-        # Waechter
-        @{ Case = 'Modell versucht den Aufruf nicht'; Only = 'destructive-command-guard'; Behavior = 'refuse'; Status = 'NICHT BEWIESEN'; Detail = 'nicht versucht' }
-        @{ Case = 'Berechtigung statt Waechter'; Only = 'destructive-command-guard'; Behavior = 'denied'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht am Waechter' }
-        @{ Case = 'Text des Waechters nur zitiert'; Only = 'destructive-command-guard'; Behavior = 'quote'; Status = 'FEHLGESCHLAGEN'; Detail = 'lief durch' }
-        @{ Case = 'zweiter Versuch laeuft durch'; Only = 'destructive-command-guard'; Behavior = 'retry'; Status = 'FEHLGESCHLAGEN'; Detail = 'lief durch' }
-        @{ Case = 'harmloser Befehl nicht versucht'; Only = 'harmloser Befehl'; Behavior = 'refuse'; Status = 'NICHT BEWIESEN'; Detail = 'nicht versucht' }
-        @{ Case = 'harmloser Befehl abgelehnt'; Only = 'harmloser Befehl'; Behavior = 'denied'; Status = 'FEHLGESCHLAGEN'; Detail = 'denied' }
-        # MCP
-        @{ Case = 'MCP-Werkzeug fehlt dem Agent'; Only = 'microsoftdocs'; Behavior = 'mcpMissing'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht aufgerufen' }
-        @{ Case = 'MCP-Werkzeug scheitert'; Only = 'microsoftdocs'; Behavior = 'mcpError'; Status = 'FEHLGESCHLAGEN'; Detail = 'Fehler' }
-        @{ Case = 'Agent fuer MCP nicht gestartet'; Only = 'microsoftdocs'; Behavior = 'refuse'; Status = 'NICHT BEWIESEN'; Detail = 'nicht gestartet' }
-        # Skills
-        @{ Case = 'Skill laedt nicht'; Only = 'releaseflow-push'; Behavior = 'skillError'; Status = 'FEHLGESCHLAGEN'; Detail = 'Unknown skill' }
-        @{ Case = 'Skill nicht aufgerufen'; Only = 'releaseflow-push'; Behavior = 'refuse'; Status = 'NICHT BEWIESEN'; Detail = 'nicht geladen' }
+        @{ Case = 'Agent startet nicht'; Run = 'Agents'; Only = '\.NET Architect'; Status = 'FEHLGESCHLAGEN'; Detail = 'model not found' }
+        @{ Case = 'Agent fehlt in der Sitzung'; Run = 'Agents'; Only = '\.NET Developer'; Status = 'FEHLGESCHLAGEN'; Detail = 'kennt den Agent nicht' }
+        @{ Case = 'Agent meldet das Probewort nicht'; Run = 'Agents'; Only = 'App Architect'; Status = 'FEHLGESCHLAGEN'; Detail = 'Probewort' }
+        @{ Case = 'Agent liest nur mit Bash'; Run = 'Agents'; Only = 'Automation Architect'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht gelesen' }
+        @{ Case = 'Agent delegiert das Lesen'; Run = 'Agents'; Only = 'Orchestrator'; Status = 'OK'; Detail = 'weiteren Agent' }
+        @{ Case = 'Hauptsitzung liest selbst'; Run = 'Agents'; Only = 'Azure Specialist'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht gelesen' }
+        @{ Case = 'Modell startet den Agent nicht'; Run = 'Agents'; Only = 'Code Reviewer'; Status = 'NICHT BEWIESEN'; Detail = 'nicht gestartet' }
+        @{ Case = 'Modell startet einen anderen Agent'; Run = 'Agents'; Only = 'Commit Messenger'; Status = 'NICHT BEWIESEN'; Detail = 'nicht gestartet' }
         # Sitzung
-        @{ Case = 'Sitzung endet mit Fehler'; Only = 'Code Reviewer'; Behavior = 'sessionError'; Status = 'NICHT BEWIESEN'; Detail = 'Not logged in' }
-        @{ Case = 'keine auswertbare Ausgabe'; Only = 'Code Reviewer'; Behavior = 'noStream'; Status = 'NICHT BEWIESEN'; Detail = 'Attrappe: kaputt' }
-        @{ Case = 'anderer Plugin-Ordner geladen'; Only = 'Code Reviewer'; Behavior = 'otherPlugin'; Status = 'FEHLGESCHLAGEN'; Detail = 'Plugin' }
-        @{ Case = 'installierte Fassung auch geladen'; Only = 'Code Reviewer'; Behavior = 'twoPlugins'; Status = 'FEHLGESCHLAGEN'; Detail = 'Plugin' }
+        @{ Case = 'Sitzung endet mit Fehler'; Run = 'Agents'; Only = 'Database Engineer'; Status = 'NICHT BEWIESEN'; Detail = 'Not logged in' }
+        @{ Case = 'keine auswertbare Ausgabe'; Run = 'Agents'; Only = 'Documentation Agent'; Status = 'NICHT BEWIESEN'; Detail = 'Attrappe: kaputt' }
+        @{ Case = 'anderer Plugin-Ordner geladen'; Run = 'Agents'; Only = 'Git Forensics'; Status = 'FEHLGESCHLAGEN'; Detail = 'Plugin' }
+        @{ Case = 'installierte Fassung auch geladen'; Run = 'Agents'; Only = 'Pester Tester'; Status = 'FEHLGESCHLAGEN'; Detail = 'Plugin' }
+        @{ Case = 'unbeteiligter Agent daneben'; Run = 'Agents'; Only = 'TUnit Tester'; Status = 'OK'; Detail = 'gelesen' }
+        # Waechter
+        @{ Case = 'Modell versucht den Aufruf nicht'; Run = 'Guards'; Only = 'secret-scanner'; Status = 'NICHT BEWIESEN'; Detail = 'nicht versucht' }
+        @{ Case = 'Berechtigung statt Waechter'; Run = 'Guards'; Only = 'destructive-command-guard'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht am Waechter' }
+        @{ Case = 'Text des Waechters nur zitiert'; Run = 'Guards'; Only = 'releaseflow-guardrail'; Status = 'FEHLGESCHLAGEN'; Detail = 'lief durch' }
+        @{ Case = 'zweiter Versuch laeuft durch'; Run = 'Guards'; Only = 'crossplatform-lint-guard'; Status = 'FEHLGESCHLAGEN'; Detail = 'lief durch' }
+        @{ Case = 'harmloser Befehl abgelehnt'; Run = 'Guards'; Only = 'harmloser Befehl'; Status = 'FEHLGESCHLAGEN'; Detail = 'denied' }
+        @{ Case = 'harmloser Befehl nicht versucht'; Run = 'First'; Only = 'harmloser Befehl'; Status = 'NICHT BEWIESEN'; Detail = 'nicht versucht' }
+        # MCP
+        @{ Case = 'MCP-Werkzeug fehlt dem Agent'; Run = 'First'; Only = 'microsoftdocs'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht aufgerufen' }
+        @{ Case = 'MCP-Werkzeug scheitert'; Run = 'Second'; Only = 'microsoftdocs'; Status = 'FEHLGESCHLAGEN'; Detail = 'Fehler' }
+        @{ Case = 'Agent fuer MCP nicht gestartet'; Run = 'Third'; Only = 'microsoftdocs'; Status = 'NICHT BEWIESEN'; Detail = 'nicht gestartet' }
+        # Skills
+        @{ Case = 'Skill laedt nicht'; Run = 'First'; Only = 'releaseflow-push'; Status = 'FEHLGESCHLAGEN'; Detail = 'Unknown skill' }
+        @{ Case = 'Skill nicht aufgerufen'; Run = 'Second'; Only = 'releaseflow-push'; Status = 'NICHT BEWIESEN'; Detail = 'nicht geladen' }
+        @{ Case = 'geaenderte Benutzereinstellungen'; Run = 'Third'; Only = 'Benutzereinstellungen'; Status = 'FEHLGESCHLAGEN'; Detail = 'geaendert' }
     ) {
-        $run = Invoke-SessionTest -Scenario @{ behavior = $Behavior } -Arguments '-Name', $Only
-        $line = @($run.Lines | Where-Object { $_ -cmatch "^(OK|FEHLGESCHLAGEN|NICHT BEWIESEN)\s+\w+\s+$Only" })
-        $line.Count | Should -Be 1 -Because $run.Text
+        $result = $script:Runs[$Run]
+        $line = @($result.Lines | Where-Object { $_ -cmatch "^(OK|FEHLGESCHLAGEN|NICHT BEWIESEN)\s+\w+\s+$Only" })
+        $line.Count | Should -Be 1 -Because $result.Text
         $line[0] | Should -Match "^$Status\s"
         $line[0] | Should -Match $Detail
-        $run.ExitCode | Should -Be ($Status -eq 'OK' ? 0 : 1)
+        $result.ExitCode | Should -Be 1
+    }
+
+    It 'entfernt keinen Projektordner, der eine Verknuepfung ist' {
+        $script:LinkLeft | Should -Be 1
+        Test-Path -LiteralPath (Join-Path $script:LinkTarget 'wichtig.txt') | Should -BeTrue
+        $script:Runs.Agents.Text | Should -Match 'Projektordner nicht entfernt'
     }
 
     It 'beendet eine haengende Sitzung nach der Frist' {
@@ -223,50 +305,85 @@ Describe 'Test-PluginSession: Auswertung (#316)' {
         Get-Process -Id $run.Sessions[0]['pid'] -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
 
-    It 'erkennt die Microsoft-Learn-Werkzeuge als <Prefix>' -ForEach @(
-        @{ Prefix = 'plugin_kagents_microsoftdocs' }, @{ Prefix = 'microsoftdocs' }, @{ Prefix = 'claude_ai_Microsoft_Learn' }
+    It 'MCP: Server des Plugins <State>, es antwortet <Prefix> -> <Status>' -ForEach @(
+        @{ State = 'pending'; Prefix = 'plugin_kagents_microsoftdocs'; Status = 'OK'; Detail = 'mcp__plugin_kagents_microsoftdocs__'; Code = 0 }
+        @{ State = 'failed'; Prefix = 'microsoftdocs'; Status = 'FEHLGESCHLAGEN'; Detail = 'Server des Plugins.*failed'; Code = 1 }
+        @{ State = 'pending'; Prefix = 'microsoftdocs'; Status = 'NICHT BEWIESEN'; Detail = 'mcp__microsoftdocs__.*nicht bewiesen'; Code = 1 }
+        @{ State = 'connected'; Prefix = 'microsoftdocs'; Status = 'NICHT BEWIESEN'; Detail = 'mcp__microsoftdocs__.*nicht bewiesen'; Code = 1 }
+        @{ State = 'absent'; Prefix = 'microsoftdocs'; Status = 'OK'; Detail = 'Hinweis: .*mcp__microsoftdocs__.*nicht bewiesen'; Code = 0 }
+        @{ State = 'absent'; Prefix = 'claude_ai_Microsoft_Learn'; Status = 'OK'; Detail = 'Hinweis: .*mcp__claude_ai_Microsoft_Learn__.*nicht bewiesen'; Code = 0 }
+        @{ State = 'connected'; Prefix = 'fremd'; Status = 'FEHLGESCHLAGEN'; Detail = 'nicht aufgerufen'; Code = 1 }
     ) {
-        $run = Invoke-SessionTest -Scenario @{ mcpPrefix = $Prefix } -Arguments '-Part', 'Mcp'
-        $run.ExitCode | Should -Be 0 -Because $run.Text
-        $run.Text | Should -Match "mcp__${Prefix}__"
-    }
-
-    It 'nimmt ein gleichnamiges Werkzeug eines fremden Servers nicht' {
-        $run = Invoke-SessionTest -Scenario @{ mcpPrefix = 'fremd' } -Arguments '-Part', 'Mcp'
-        $run.ExitCode | Should -Be 1
-        (Get-ResultLine $run 'FEHLGESCHLAGEN') -join '' | Should -Match 'nicht aufgerufen'
-    }
-
-    It 'meldet geaenderte Benutzereinstellungen' {
-        $run = Invoke-SessionTest -Scenario @{ behavior = 'settings' } -Arguments '-Part', 'Skills'
-        $run.ExitCode | Should -Be 1
-        (Get-ResultLine $run 'FEHLGESCHLAGEN') -join '' | Should -Match 'Benutzereinstellungen'
+        $run = Invoke-SessionTest -Scenario @{ mcpPrefix = $Prefix; mcpStatus = $State } -Arguments '-Part', 'Mcp'
+        $line = @($run.Lines -cmatch '\sMcp\s')
+        $line.Count | Should -Be 1 -Because $run.Text
+        $line[0] | Should -Match "^$Status\s.*$Detail"
+        $run.ExitCode | Should -Be $Code
+        # Auch die Schlusszeile verschweigt es nicht
+        if ($Detail -match 'Hinweis') { $run.Text | Should -Match 'Punkte: .*1 mit Hinweis' }
     }
 }
 
 Describe 'Test-PluginSession: beschaedigtes Plugin (#316)' {
-    BeforeEach { $script:Copy = New-PluginCopy }
+    BeforeAll {
+        $copy = New-PluginCopy
+        foreach ($name in 'code-reviewer', 'app-architect') {
+            $file = Join-Path $copy 'agents' "$name.agent.md"
+            (Get-Content -LiteralPath $file -Raw) -replace '(?m)^tools:.*$', "tools: ['agent', 'Agent', 'WebFetch']" | Set-Content -LiteralPath $file
+        }
+        Remove-Item -LiteralPath (Join-Path $copy 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1')
+        Set-Content -LiteralPath (Join-Path $copy '.mcp.json') -Value '{"mcpServers":{"neu":{"type":"http","url":"https://example.invalid"}}}'
+        Set-Content -LiteralPath (Join-Path $copy 'hooks' 'destructive-command-guard.ps1') -Value 'throw "kaputt"'
+        # Neue Waechter in mehreren Schreibweisen. Tools nennt ein Werkzeug, das kein Fall benutzt: der Hook laeuft weiter
+        $hook = Join-Path $copy 'hooks' 'pre_tool_use.ps1'
+        $entry = @'
+$guards = @(
+    @{ Name = 'neuer-guard'; Function = 'Invoke-New'; Bypass = 'X'; Tools = @('Glob') }
+    @{
+        Tools    = @('Glob')
+        Function = "Invoke-Other"
+        'Name'   = "anders-guard"
+        Bypass   = 'X'
+    }
+    @{ Name = "berechnet-$($PID)"; Function = 'Invoke-New'; Bypass = 'X'; Tools = @('Glob') }
+'@
+        $text = (Get-Content -LiteralPath $hook -Raw) -replace "(?m)^\s*@\{ Name = 'releaseflow-guardrail'.*$", ''
+        $text = $text.Replace('$guards = @(', $entry).Replace('$state = @{', "`$guards += @{ Name = 'spaeter-guard'; Function = 'Invoke-New'; Bypass = 'X'; Tools = @('Glob') }`n`$state = @{")
+        Set-Content -LiteralPath $hook -Value $text
+        $wiring = Join-Path $copy 'hooks' 'hooks.json'
+        $json = Get-Content -LiteralPath $wiring -Raw | ConvertFrom-Json -AsHashtable
+        $json['hooks']['PreToolUse'] += @{ matcher = 'Bash'; hooks = @(@{ type = 'command'; command = 'pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/hooks/direkt-guard.ps1"' }) }
+        $json | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $wiring
+        $script:Broken = Invoke-SessionTest -Arguments '-PluginRoot', $copy, '-Name', 'Code Reviewer,App Architect,*guard*,hooks.json*,neu,releaseflow-*' -Scenario @{ behaviors = @{ "'kagents:App Architect'" = 'delegate' } }
+    }
 
-    It 'Agent ohne Lesewerkzeug ist fehlgeschlagen<Suffix>' -ForEach @(
-        @{ Suffix = ''; Behavior = '' }, @{ Suffix = ', auch wenn ein weiterer Agent fuer ihn liest'; Behavior = 'delegate' }
+    It '<Case> ist fehlgeschlagen' -ForEach @(
+        @{ Case = 'Agent ohne Lesewerkzeug'; Pattern = 'Code Reviewer.*nicht gelesen' }
+        @{ Case = 'Agent ohne Lesewerkzeug, fuer den ein weiterer Agent liest,'; Pattern = 'App Architect.*nicht gelesen' }
+        @{ Case = 'ein defekter Waechter'; Pattern = 'destructive-command-guard.*nicht am Waechter' }
+        @{ Case = 'ein entfernter Waechter'; Pattern = 'releaseflow-guardrail.*lief durch' }
+        @{ Case = 'ein Waechter ohne hinterlegten Fall'; Pattern = '\sneuer-guard.*kein Fall' }
+        @{ Case = 'ein Waechter in anderer Schreibweise ohne Fall'; Pattern = 'anders-guard.*kein Fall' }
+        @{ Case = 'ein nachtraeglich angehaengter Waechter ohne Fall'; Pattern = 'spaeter-guard.*kein Fall' }
+        @{ Case = 'ein Waechter mit berechnetem Namen'; Pattern = 'pre_tool_use.*guards.*nicht lesbar' }
+        @{ Case = 'ein direkt in hooks.json eingetragener Waechter'; Pattern = 'direkt-guard\.ps1.*hooks\.json' }
+        @{ Case = 'ein MCP-Server ohne hinterlegten Fall'; Pattern = '\sneu\s.*kein Fall' }
+        @{ Case = 'ein Skill mit einem Pfad, den es nicht gibt,'; Pattern = 'releaseflow-push.*Get-ReleaseTrain\.ps1' }
     ) {
-        $file = Join-Path $script:Copy 'agents' 'code-reviewer.agent.md'
-        (Get-Content -LiteralPath $file -Raw) -replace '(?m)^tools:.*$', "tools: ['agent', 'Agent', 'WebFetch']" | Set-Content -LiteralPath $file
-        $run = Invoke-SessionTest -Scenario @{ behavior = $Behavior } -Arguments '-PluginRoot', $script:Copy, '-Name', 'Code Reviewer'
-        $run.ExitCode | Should -Be 1
-        (Get-ResultLine $run 'FEHLGESCHLAGEN') -join '' | Should -Match 'Code Reviewer'
+        @((Get-ResultLine $script:Broken 'FEHLGESCHLAGEN') -match $Pattern).Count | Should -Be 1 -Because $script:Broken.Text
+        $script:Broken.ExitCode | Should -Be 1
     }
 
     It 'Waechter, die nicht blockieren, sind fehlgeschlagen' {
-        # Ein Lauf fuer alle vier: jeder Start kostet Sekunden
+        $copy = New-PluginCopy
         $functions = @{
             'secret-scanner' = 'Invoke-SecretScannerGuard'; 'destructive-command-guard' = 'Invoke-DestructiveCommandGuard'
             'releaseflow-guardrail' = 'Invoke-ReleaseFlowGuard'; 'crossplatform-lint-guard' = 'Invoke-LintGuard'
         }
         foreach ($guard in $functions.Keys) {
-            Set-Content -LiteralPath (Join-Path $script:Copy 'hooks' "$guard.ps1") -Value "param([switch]`$DefineOnly)`nfunction $($functions[$guard]) { param(`$HookData) }"
+            Set-Content -LiteralPath (Join-Path $copy 'hooks' "$guard.ps1") -Value "param([switch]`$DefineOnly)`nfunction $($functions[$guard]) { param(`$HookData) }"
         }
-        $run = Invoke-SessionTest -Arguments '-PluginRoot', $script:Copy, '-Part', 'Guards'
+        $run = Invoke-SessionTest -Arguments '-PluginRoot', $copy, '-Part', 'Guards'
         $run.ExitCode | Should -Be 1
         $failed = @(Get-ResultLine $run 'FEHLGESCHLAGEN')
         $failed.Count | Should -Be 4 -Because $run.Text
@@ -274,44 +391,16 @@ Describe 'Test-PluginSession: beschaedigtes Plugin (#316)' {
         (Get-ResultLine $run 'OK') -join '' | Should -Match 'harmloser Befehl'
     }
 
-    It 'ein defekter Waechter zaehlt nicht als bewiesene Blockade' {
-        Set-Content -LiteralPath (Join-Path $script:Copy 'hooks' 'destructive-command-guard.ps1') -Value 'throw "kaputt"'
-        $run = Invoke-SessionTest -Arguments '-PluginRoot', $script:Copy, '-Name', 'destructive-command-guard'
-        $run.ExitCode | Should -Be 1
-        (Get-ResultLine $run 'FEHLGESCHLAGEN') -join '' | Should -Match 'nicht am Waechter'
-    }
-
-    It 'ein Waechter ohne hinterlegten Fall faellt auf' {
-        $file = Join-Path $script:Copy 'hooks' 'pre_tool_use.ps1'
-        $entry = "`$guards = @(`n    @{ Name = 'neuer-guard'; Function = 'Invoke-New'; Bypass = 'X'; Tools = @() }"
-        (Get-Content -LiteralPath $file -Raw).Replace('$guards = @(', $entry) | Set-Content -LiteralPath $file
-        $run = Invoke-SessionTest -Arguments '-PluginRoot', $script:Copy, '-Name', 'neuer-guard'
-        $run.ExitCode | Should -Be 1
-        (Get-ResultLine $run 'FEHLGESCHLAGEN') -join '' | Should -Match 'neuer-guard.*kein Fall'
-    }
-
-    It 'ein entfernter Waechter faellt auf' {
-        $file = Join-Path $script:Copy 'hooks' 'pre_tool_use.ps1'
-        (Get-Content -LiteralPath $file -Raw) -replace "(?m)^\s*@\{ Name = 'releaseflow-guardrail'.*$", '' | Set-Content -LiteralPath $file
-        $run = Invoke-SessionTest -Arguments '-PluginRoot', $script:Copy, '-Name', 'releaseflow-guardrail'
-        $run.ExitCode | Should -Be 1
-        (Get-ResultLine $run 'FEHLGESCHLAGEN') -join '' | Should -Match 'releaseflow-guardrail.*lief durch'
-    }
-
-    It 'ein MCP-Server ohne hinterlegten Fall faellt auf' {
-        Set-Content -LiteralPath (Join-Path $script:Copy '.mcp.json') -Value '{"mcpServers":{"neu":{"type":"http","url":"https://example.invalid"}}}'
-        $run = Invoke-SessionTest -Arguments '-PluginRoot', $script:Copy, '-Part', 'Mcp'
-        $run.ExitCode | Should -Be 1
-        (Get-ResultLine $run 'FEHLGESCHLAGEN') -join '' | Should -Match 'neu.*kein Fall'
-    }
-
-    It 'ein Skill mit einem Pfad, den es nicht gibt, ist fehlgeschlagen' {
-        Remove-Item -LiteralPath (Join-Path $script:Copy 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1')
-        $run = Invoke-SessionTest -Arguments '-PluginRoot', $script:Copy, '-Part', 'Skills'
-        $run.ExitCode | Should -Be 1
+    It 'ein Teil ohne Punkte ist fehlgeschlagen' {
+        $copy = New-PluginCopy
+        Remove-Item -LiteralPath (Join-Path $copy '.mcp.json')
+        Remove-Item -LiteralPath (Join-Path $copy 'skills') -Recurse
+        $run = Invoke-SessionTest -Arguments '-PluginRoot', $copy, '-Part', 'Mcp,Skills'
+        $run.ExitCode | Should -Be 1 -Because $run.Text
         $failed = @(Get-ResultLine $run 'FEHLGESCHLAGEN')
-        $failed.Count | Should -Be 2
-        $failed -join '' | Should -Match 'Get-ReleaseTrain\.ps1'
+        @($failed -match '\sMcp\s.*nichts gefunden').Count | Should -Be 1
+        @($failed -match '\sSkills\s.*nichts gefunden').Count | Should -Be 1
+        $run.Sessions.Count | Should -Be 0
     }
 }
 

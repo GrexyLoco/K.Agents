@@ -93,11 +93,12 @@ Die CI prüft Skripte und Manifeste, aber keine echte Claude-Sitzung. Vor dem Fr
 pwsh -File scripts/Test-PluginSession.ps1
 ```
 
-- **Was geprüft wird:** Jeder Agent startet und liest eine Datei, jeder Wächter blockiert einen harmlosen Fall, ein Agent erreicht den MCP-Server, und jeder Skill mit Plugin-Pfaden lädt mit gültigen Pfaden. Weiter geht es erst mit Exitcode 0.
+- **Was geprüft wird:** Jeder Agent startet und liest eine Datei, jeder Wächter blockiert einen harmlosen Fall, ein Agent erreicht den MCP-Server des Plugins, und jeder Skill mit Plugin-Pfaden lädt mit gültigen Pfaden. Weiter geht es erst mit Exitcode 0.
 - **Voraussetzung:** eine angemeldete Claude-CLI und `git`. Der Lauf verbraucht Kontingent. `-WhatIf` zeigt nur die Zahl der Sitzungen.
 - **Nur ein Teil:** `-Part Guards,Mcp` oder `-Name 'Code Reviewer'`, zum Beispiel nach einer Korrektur. Das ersetzt nicht den vollen Lauf.
 - **`FEHLGESCHLAGEN`:** Der Fehler ist belegt. Mit `-Name <Punkt> -KeepLog` wiederholen und die Ausgabe der Sitzung lesen. Sie enthält lokale Pfade und gehört in keinen Vorgang.
 - **`NICHT BEWIESEN`:** Das Modell hat den Schritt nicht versucht, oder die Sitzung brach ab. Den Punkt mit `-Name` wiederholen.
-- **Neuer Wächter oder MCP-Server:** In `scripts/Test-PluginSession.ps1` einen Fall ergänzen (`Get-GuardCase`, `$McpCases`), sonst meldet das Skript ihn als fehlgeschlagen. Der Fall darf auch ohne den Wächter keinen Schaden anrichten.
+- **`Hinweis` beim MCP-Server:** Der Agent erreicht Microsoft Learn, aber über einen gleichen Server aus der eigenen Konfiguration. Der Server des Plugins selbst ist dann nicht bewiesen.
+- **Neuer Wächter oder MCP-Server:** In `scripts/Test-PluginSession.ps1` einen Fall ergänzen (`Get-GuardCase`, `$McpCases`), sonst meldet das Skript ihn als fehlgeschlagen. Das gilt für Einträge der Liste `$guards` in `pre_tool_use.ps1` und für jeden PreToolUse-Eintrag in `hooks.json`, der nicht über `pre_tool_use.ps1` läuft. Der Fall darf auch ohne den Wächter keinen Schaden anrichten.
 
 Die Auswertung selbst prüft die CI mit einer nachgestellten CLI (`scripts/tests/Test-PluginSession.Tests.ps1`).
