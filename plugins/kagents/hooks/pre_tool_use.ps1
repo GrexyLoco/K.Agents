@@ -24,7 +24,7 @@
     Fehler enden nie still in "erlaubt": Fehlt ein Waechter, ist er defekt, wirft er oder ruft er exit auf, blockiert der
     Aufruf, wenn dieser Waechter etwas zu pruefen gehabt haette. Die uebrigen pruefen trotzdem. Nicht lesbare Eingabe
     blockiert. Jede Umgehungsvariable wirkt nur fuer ihren Waechter. Ein Fehler im Protokoll blockiert nie.
-    Liegt es an einer fehlenden oder defekten Datei des Plugins, nennt die Antwort am Ende die Datei und alle Variablen,
+    Liegt es an einer fehlenden oder defekten Datei des Plugins, nennt die Antwort am Ende alle diese Dateien und die Variablen,
     die zusammen die Blockade dieses Aufrufs aufheben (#308).
 
 .NOTES
@@ -50,7 +50,7 @@ $state = @{
     Reasons = [System.Collections.Generic.List[string]]::new()
     Queue   = [System.Collections.Generic.Queue[hashtable]]::new()
     # Fehlende oder defekte Dateien des Plugins und die Umgehungsvariablen der Waechter, die blockiert haben
-    Damaged = [System.Collections.Generic.List[string]]::new()
+    Damaged = [ordered]@{}
     Bypass  = [System.Collections.Generic.List[string]]::new()
 }
 
@@ -115,8 +115,35 @@ function Add-DamagedFile {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Cause)
 
-    $detail = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $Name)) { "defekt, $Cause" } else { 'fehlt' }
-    $state.Damaged.Add("hooks/$Name ($detail)")
+    if ($state.Damaged.Contains($Name)) { return }
+    $state.Damaged[$Name] = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $Name)) { "defekt, $Cause" } else { 'fehlt' }
+}
+
+function Find-DamagedFile {
+    <#
+    .SYNOPSIS
+        Ergaenzt vor einer Blockade alle uebrigen fehlenden oder defekten Dateien, die dieses Werkzeug braucht (#308).
+    .DESCRIPTION
+        Wer nur die erste Datei nennt, laesst den Nutzer eine nach der anderen reparieren. Fehlende Dateien zu finden
+        kostet nichts. Auf Fehler gelesen werden die Dateien erst, wenn schon ein Schaden feststeht.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $libraries = Get-Variable -Name FailedLibrary -Scope Script -ValueOnly -ErrorAction Ignore
+    if ($libraries) { foreach ($name in $libraries.Keys) { Add-DamagedFile -Name $name -Cause ($libraries[$name] -replace '^defekt, ') } }
+    $names = @('HookHelpers.ps1'
+        if ($tool -in $shellTools) { 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1' }
+        foreach ($entry in $guards) { if ($entry.Tools.Count -eq 0 -or $tool -in $entry.Tools) { "$($entry.Name).ps1" } })
+    foreach ($name in $names) { if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $name))) { Add-DamagedFile -Name $name -Cause 'fehlt' } }
+    if ($state.Damaged.Count -eq 0) { return }
+    foreach ($name in $names) {
+        if ($state.Damaged.Contains($name)) { continue }
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $name), [ref]$null, [ref]$errors)
+        if ($errors.Count -gt 0) { Add-DamagedFile -Name $name -Cause 'ParseException' }
+        elseif (-not $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { Add-DamagedFile -Name $name -Cause 'ohne Funktionen' }
+    }
 }
 
 function Add-GuardFailure {
@@ -130,8 +157,8 @@ function Add-GuardFailure {
 
     if ([Environment]::GetEnvironmentVariable($Guard.Bypass) -eq '1' -or -not (Test-GuardNeeded -Name $Guard.Name)) { return }
     $state.Reasons.Add("K.Agents: $($Guard.Name) konnte nicht pruefen ($Cause), deshalb ist der Aufruf blockiert. Break-Glass: $($Guard.Bypass)=1")
-    # Ohne HookHelpers.ps1 scheitern die Waechter, auch wenn ihre eigene Datei in Ordnung ist
-    if ($state.Damaged.Count -eq 0) { Add-DamagedFile -Name "$($Guard.Name).ps1" -Cause $Cause }
+    # Ohne HookHelpers.ps1 scheitern die Waechter, auch wenn ihre eigene Datei in Ordnung ist. Ob sie es ist, prueft Find-DamagedFile
+    if (-not $state.Damaged.Contains('HookHelpers.ps1')) { Add-DamagedFile -Name "$($Guard.Name).ps1" -Cause $Cause }
 }
 
 function Invoke-Guard {
@@ -268,9 +295,11 @@ try {
 } finally {
     [Console]::SetOut($console)
     if ($state.Reasons.Count -gt 0) {
+        # Scheitert die Suche, bleibt es bei den schon bekannten Dateien: die Blockade darf daran nicht haengen
+        if ($tool) { try { Find-DamagedFile } catch { $null = $_ } }
         if ($state.Damaged.Count -gt 0) {
             $lift = if ($state.Bypass.Count -gt 0) { " Bis dahin heben diese Variablen zusammen die Blockade dieses Aufrufs ($tool) auf: $(@($state.Bypass | ForEach-Object { "$_=1" }) -join ', ')." }
-            $state.Reasons.Add("K.Agents: Das kagents-Plugin ist beschaedigt: $($state.Damaged -join ', '). Plugin neu installieren oder aktualisieren.$lift")
+            $state.Reasons.Add("K.Agents: Das kagents-Plugin ist beschaedigt: $(@($state.Damaged.Keys | ForEach-Object { "hooks/$_ ($($state.Damaged[$_]))" }) -join ', '). Plugin neu installieren oder aktualisieren.$lift")
         }
         # Nur ASCII: die Antwort haengt so nicht von der Codepage der Konsole ab
         $answer = ConvertTo-Json ([ordered]@{ decision = 'block'; reason = $state.Reasons -join "`n`n" }) -Compress -EscapeHandling EscapeNonAscii

@@ -69,6 +69,10 @@ $script:McpServerTools = @{
     microsoftdocs = @('microsoft_docs_search', 'microsoft_code_sample_search', 'microsoft_docs_fetch')
 }
 
+# Dieselben Server als claude.ai-Connector: Anzeigename dort. Hat der Nutzer den Connector, laesst Claude Code den Server
+# des Plugins weg, weil beide dieselbe Adresse haben (in echten Sitzungen geprueft, #308).
+$script:McpConnectorNames = @{ microsoftdocs = 'Microsoft Learn' }
+
 # Alias oder volle Kennung mit Versionsziffer (claude-opus-5-5). Anzeigenamen wie
 # 'Claude Opus 4.6' verhindern in Claude Code den Start.
 $script:ClaudeModelPattern = '^(sonnet|opus|haiku|fable|inherit|claude-[a-z0-9-]*[0-9][a-z0-9-]*(\[1m\])?)$'
@@ -148,8 +152,8 @@ function Get-McpToolPattern {
     .DESCRIPTION
         Werkzeuge eines Plugin-Servers heissen mcp__plugin_<plugin>_<server>__<werkzeug>, dabei wird jedes Zeichen
         ausser A-Z, a-z, 0-9, _ und - zu _. Richtet der Nutzer denselben Server selbst ein, heissen sie
-        mcp__<server>__<werkzeug>. Unbekannte Namen ignorieren Claude Code und Copilot, beide Formen duerfen also
-        nebeneinander stehen. Referenz: https://code.claude.com/docs/en/mcp#plugin-mcp-tool-names
+        mcp__<server>__<werkzeug>, als claude.ai-Connector mcp__claude_ai_<Anzeigename>__<werkzeug>. Unbekannte Namen
+        ignorieren Claude Code und Copilot, alle Formen duerfen also nebeneinander stehen. Referenz: https://code.claude.com/docs/en/mcp#plugin-mcp-tool-names
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -161,7 +165,9 @@ function Get-McpToolPattern {
     $plugin = (Get-Content -LiteralPath $manifest -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable)['name']
     foreach ($server in (Get-Content -LiteralPath $mcpFile -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable)['mcpServers'].Keys) {
         $tools = if ($script:McpServerTools.ContainsKey($server)) { $script:McpServerTools[$server] -join '|' } else { '[A-Za-z0-9_-]+' }
-        foreach ($prefix in "plugin_${plugin}_$server", $server) { "^mcp__$($prefix -creplace '[^A-Za-z0-9_-]', '_')__(?:$tools|\*)$" }
+        $prefixes = @("plugin_${plugin}_$server", $server)
+        if ($script:McpConnectorNames.ContainsKey($server)) { $prefixes += "claude_ai_$($script:McpConnectorNames[$server])" }
+        foreach ($prefix in $prefixes) { "^mcp__$($prefix -creplace '[^A-Za-z0-9_-]', '_')__(?:$tools|\*)$" }
     }
 }
 

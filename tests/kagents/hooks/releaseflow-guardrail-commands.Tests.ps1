@@ -214,10 +214,31 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
         Set-Scenario 'Milestone ohne Draft' @{ current = 'dev/v1.0.0' }
         try { Invoke-Guard $_ 'PowerShell' | Should -Match 'gh pr merge auf master' } finally { Set-Scenario 'Milestone ohne Draft' }
     }
+    It '<Tool>: kennt bei gh pr merge ein Repo aus einer Variable nicht und blockiert: <Cmd>' -TestCases @(
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 -R $REPO' }
+        @{ Tool = 'Bash'; Cmd = 'gh -R "$REPO" pr merge 12 --squash' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 --repo=$REPO' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 --repo "o/$REPO"' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 -sR$REPO' }
+        @{ Tool = 'PowerShell'; Cmd = 'gh pr merge 12 -R $repo' }
+        @{ Tool = 'PowerShell'; Cmd = 'gh pr merge 12 --repo (Get-Content repo.txt)' }
+        # Nicht sicher lesbar: Textsuche
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 -R $REPO; $X; echo "a' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge 12 -s --repo=$REPO; $X; echo "a' }
+        @{ Tool = 'Bash'; Cmd = 'gh pr merge \<NL> 13; $X; echo "a' }
+    ) {
+        Set-Scenario 'Milestone ohne Draft' @{ current = 'dev/v1.0.0'; '12' = 'dev/v1.0.0'; '13' = 'master' }
+        try {
+            Invoke-Guard $Cmd $Tool | Should -Match 'gh pr merge auf master'
+            Invoke-Guard 'gh pr merge 12 -R Owner/Repo' $Tool | Should -BeNullOrEmpty
+        } finally { Set-Scenario 'Milestone ohne Draft' }
+    }
     It 'laesst in der Textsuche einen erlaubten Aufruf durch: <Cmd>' -TestCases @(
         @{ Cmd = 'gh pr merge 12 --squash; $X; echo "a' }
         @{ Cmd = 'gh pr merge --squash; $X; echo "a' }
         @{ Cmd = 'gh pr create --base dev/v1.0.0; $X; echo "a' }
+        @{ Cmd = 'gh pr create \<NL> --base dev/v1.0.0; $X; echo "a' }
+        @{ Cmd = 'gh pr create --base dev/v1.0.0; git rev-list --base=master; $X; echo "a' }
     ) {
         Set-Scenario 'Milestone ohne Draft' @{ current = 'dev/v1.0.0'; '12' = 'dev/v1.0.0' }
         try { Invoke-Guard $Cmd | Should -BeNullOrEmpty } finally { Set-Scenario 'Milestone ohne Draft' }

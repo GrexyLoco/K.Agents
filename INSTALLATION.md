@@ -241,7 +241,7 @@ Kann ein Guard nicht prüfen (Datei fehlt oder ist defekt, Fehler), prüfen die 
 - Der `secret-scanner` blockiert dann jeden Aufruf.
 - Die anderen Guards blockieren nur, wenn ihre schnelle Vorprüfung anschlägt: ein riskantes Wort im Befehl, `git push` oder `gh pr …`, das Schreiben einer `.ps1`-Datei. Harmlose Aufrufe laufen weiter.
 - Ist die Eingabe nicht lesbar, blockiert der Aufruf immer.
-- Die Antwort nennt den Grund. Liegt es an einer Datei des Plugins, nennt sie auch die Datei und die Bypass-Variablen, die zusammen die Blockade aufheben.
+- Die Antwort nennt den Grund. Liegt es an einer Datei des Plugins, nennt sie auch alle fehlenden oder defekten Dateien und die Bypass-Variablen, die zusammen die Blockade aufheben.
 
 **Ganz ohne Prüfung** läuft ein Aufruf, wenn `pwsh` fehlt oder `pre_tool_use.ps1` selbst nicht vorhanden oder defekt ist: Claude Code meldet dann höchstens einen Hook-Fehler und blockiert nicht.
 
@@ -538,10 +538,10 @@ Alle Programme nutzen dieselben Agent-Dateien. Das Feld `tools` nennt deshalb di
 | `edit` | `Edit`, `Write` |
 | `execute` | `Bash`, `PowerShell` |
 | `web` | `WebFetch`, `WebSearch` |
-| — (nur vier Agents) | `mcp__plugin_kagents_microsoftdocs__…` und `mcp__microsoftdocs__…` (siehe unten) |
+| — (nur vier Agents) | `mcp__plugin_kagents_microsoftdocs__…`, `mcp__microsoftdocs__…` und `mcp__claude_ai_Microsoft_Learn__…` (siehe unten) |
 | `agent` (nur Orchestrator) | `Agent`, dazu `Read`, `Grep`, `Glob` |
 
-`azure-specialist`, `database-engineer`, `dotnet-developer` und `powershell-engineer` nennen die drei Werkzeuge des Microsoft-Learn-Servers. In Claude Code heißen sie mit Plugin `mcp__plugin_kagents_microsoftdocs__<werkzeug>` ([Quelle](https://code.claude.com/docs/en/mcp#plugin-mcp-tool-names)); wer denselben Server selbst einrichtet, bekommt `mcp__microsoftdocs__<werkzeug>`. Beide Formen stehen in der Liste: Claude Code startet einen Agent, solange ein Eintrag passt, und Copilot ignoriert unbekannte Namen ([Quelle](https://docs.github.com/en/copilot/reference/custom-agents-configuration)).
+`azure-specialist`, `database-engineer`, `dotnet-developer` und `powershell-engineer` nennen die drei Werkzeuge des Microsoft-Learn-Servers. In Claude Code heißen sie mit Plugin `mcp__plugin_kagents_microsoftdocs__<werkzeug>` ([Quelle](https://code.claude.com/docs/en/mcp#plugin-mcp-tool-names)); wer denselben Server selbst einrichtet, bekommt `mcp__microsoftdocs__<werkzeug>`. Mit dem claude.ai-Connector „Microsoft Learn“ lässt Claude Code den Server des Plugins weg, und die Werkzeuge heißen `mcp__claude_ai_Microsoft_Learn__<werkzeug>`. Alle drei Formen stehen in der Liste: Claude Code startet einen Agent, solange ein Eintrag passt, und Copilot ignoriert unbekannte Namen ([Quelle](https://docs.github.com/en/copilot/reference/custom-agents-configuration)).
 
 Agents ohne `edit` haben kein Datei-Schreibwerkzeug. Mit `execute` können sie trotzdem Befehle ausführen.
 

@@ -57,9 +57,10 @@ function Get-PhaseFromTag {
 
     if ([string]::IsNullOrEmpty($Tag)) { return 'None' }
 
-    if ($Tag -match '-alpha\d+$')       { return 'Alpha'  }
+    # Die Nummer steht ohne oder mit Punkt: -beta1 und -beta.1
+    if ($Tag -match '-alpha\.?\d+$')    { return 'Alpha'  }
     if ($Tag -match '-freeze$')         { return 'Freeze' }
-    if ($Tag -match '-beta\d+$')        { return 'Beta'   }
+    if ($Tag -match '-beta\.?\d+$')     { return 'Beta'   }
     if ($Tag -match '^v\d+\.\d+\.\d+$') { return 'Stable' }
 
     return 'None'
@@ -68,9 +69,10 @@ function Get-PhaseFromTag {
 function Get-TrainPhase {
     <#
     .SYNOPSIS
-        Phase eines laufenden Trains aus seinen Pre-Release-Tags (andere Tags werden ignoriert).
+        Phase eines laufenden Trains aus seinen Git-Tags vX.Y.Z-... (andere Tags werden ignoriert).
     .DESCRIPTION
-        Tags werden nicht geloescht (z.B. -freeze UND -beta1), und ihre Reihenfolge ist nicht garantiert:
+        Wie auto-pr.yml: massgeblich sind die Tags, nicht die Releases. Der Freeze ist nur ein Tag, ein Release
+        gibt es dazu nicht. Tags werden nicht geloescht (z.B. -freeze UND -beta1), und ihre Reihenfolge ist nicht garantiert:
         die fortgeschrittenste Phase zaehlt. Ohne Pre-Release-Tag ist der Train frisch geplant: Alpha.
     #>
     [CmdletBinding()]
@@ -153,6 +155,21 @@ function Get-TrainStateObject {
     }
 }
 
+function Get-TrainTag {
+    <#
+    .SYNOPSIS
+        Liefert die Git-Tags vX.Y.Z-... eines Trains. Wirft, wenn die Abfrage scheitert oder nicht auswertbar ist.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Version)
+
+    # matching-refs liefert alle Treffer in einer Antwort, ohne Treffer eine leere Liste
+    $refs = Invoke-GhApiRaw -GhArgs @('api', "repos/$Repo/git/matching-refs/tags/v${Version}-")
+    if ($refs.ExitCode -ne 0) { throw 'Tags nicht abfragbar.' }
+    foreach ($item in (ConvertFrom-JsonArray $refs.Output)) { $item.ref -replace '^refs/tags/', '' }
+}
+
 function ConvertFrom-JsonArray {
     # Liefert die Elemente eines JSON-Arrays; wirft, wenn die Ausgabe kein JSON-Array ist
     [CmdletBinding()]
@@ -181,8 +198,8 @@ function Get-ActiveReleaseTrain {
         HTTP 404 als nicht vorhanden; jeder andere Fehler ergibt Unknown.
 
         API-Aufrufe: Milestones, Releases, Schreibrecht (nur wenn kein passender Draft sichtbar ist),
-        dann dev- und release-Branch des Gewinners. Aktiv mit sichtbarem Draft: 4 Aufrufe; kein Draft
-        bei Schreibrecht: 3; ohne Schreibrecht: 5; ohne Milestone: 1. Weitere Kandidaten kosten je
+        dann dev- und release-Branch und die Tags des Gewinners (fuer die Phase). Aktiv mit sichtbarem Draft:
+        5 Aufrufe; kein Draft bei Schreibrecht: 3; ohne Schreibrecht: 6; ohne Milestone: 1. Weitere Kandidaten kosten je
         hoechstens 2 Branch-Aufrufe.
 
     .PARAMETER Repo
@@ -213,7 +230,6 @@ function Get-ActiveReleaseTrain {
         $draftTags = @($releaseItems |
             Where-Object { $_.draft -eq $true -and $_.tag_name -match '^v\d+\.\d+\.\d+$' } |
             ForEach-Object { $_.tag_name })
-        $preReleaseTags = @($releaseItems | Where-Object { $_.draft -ne $true -and $_.prerelease } | ForEach-Object { $_.tag_name })
 
         $withDraft = @($candidates | Where-Object { $draftTags -contains $_.title })
         if ($withDraft.Count -gt 0) {
@@ -246,10 +262,12 @@ function Get-ActiveReleaseTrain {
                 return Get-TrainStateObject -State Unknown -Reason "Branch $branch nicht abfragbar."
             }
             if (-not $missing) {
+                # Ohne Tags ist die Phase offen: Unknown (catch), nie Alpha
+                $phase = Get-TrainPhase -Version $v -Tag @(Get-TrainTag -Repo $Repo -Version $v)
                 $reason = if ($draftVisible) { 'Milestone, Draft-Release und Branches vorhanden.' }
                           else { 'Draft-Release ohne Schreibrecht nicht sichtbar; Milestone und Branches vorhanden.' }
                 return Get-TrainStateObject -State Active -DraftVisible $draftVisible -Version $v `
-                    -MilestoneUrl "$($m.html_url)" -Reason $reason -Phase (Get-TrainPhase -Version $v -Tag $preReleaseTags)
+                    -MilestoneUrl "$($m.html_url)" -Reason $reason -Phase $phase
             }
         }
         return Get-TrainStateObject -State None -DraftVisible $draftVisible -Reason "Branch $firstMissing fehlt."
@@ -300,7 +318,7 @@ function Invoke-GetReleaseTrain {
         if (-not $relOk) {
             Write-Warning 'Release-Liste konnte nicht gelesen werden.'
             $releases = @()
-            # Ein aktiver Train ohne Release-Liste hat keine verlaessliche Phase
+            # Ohne Release-Liste ist die Antwort unvollstaendig (LatestTag): im Zweifel unbekannt
             if ($trainState -eq 'Active') { $trainState = 'Unknown'; $trainInfo.Reason = 'Release-Liste nicht abfragbar.' }
         }
         # Neuesten Non-Draft Release-Tag finden (Fallback-Quelle)
@@ -328,12 +346,9 @@ function Invoke-GetReleaseTrain {
 
     # ── 2. Phase + Version ───────────────────────────────────────────────────
     if ($activeTrain) {
-        # Aktiver Train gefunden: Phase aus Pre-Release-Tags des Trains bestimmen
+        # Aktiver Train gefunden: Phase steht schon fest (Get-ActiveReleaseTrain, aus den Tags des Trains)
         $version = $activeTrain.Version
-        $trainPreReleaseTags = @($releases | Where-Object {
-            $_.isPrerelease -and (-not $_.isDraft)
-        } | ForEach-Object { $_.tagName })
-        $phase = Get-TrainPhase -Version $version -Tag $trainPreReleaseTags
+        $phase   = $trainInfo.Phase
     } elseif ($trainState -eq 'Unknown') {
         $phase   = 'Unknown'
         $version = ''

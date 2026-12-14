@@ -4,7 +4,7 @@ description: "EF Core database engineering — DbContext design, entity configur
 skills:
   - efcore-patterns
   - database-performance
-tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch']
+tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_code_sample_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_fetch']
 model: sonnet
 handoffs:
   - label: Service-Layer implementieren

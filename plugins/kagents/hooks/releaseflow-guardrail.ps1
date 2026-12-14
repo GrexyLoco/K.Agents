@@ -58,6 +58,8 @@ $script:ReleasePattern = '^release/v'
 $script:DevPattern     = '^dev/v'
 # Platzhalter: hier zaehlt die Textsuche ueber den ganzen Befehl. Get-GuardedCall sucht nur einmal, egal wie oft er vorkommt (#306)
 $script:WholeTextCall  = [pscustomobject]@{ Kind = 'text'; Base = ''; Target = ''; Repo = ''; Path = '' }
+# Fest angegebenes Repo bei --repo: owner/repo, host/owner/repo oder URL
+$script:RepoPattern    = '^\w[\w./:-]*$'
 # Ziel von gh pr merge, das sich nicht bestimmen laesst (Variable). Kein gueltiger Branchname
 $script:UnknownTarget  = '?'
 
@@ -115,6 +117,11 @@ function Resolve-GuardedRepo {
 }
 
 # --- Geschuetzte Aufrufe finden ---
+# Textsuche: ein Aufruf reicht bis zum naechsten Trennzeichen, ueber fortgesetzte Zeilen hinweg
+$script:CallRestPattern       = '(?:[\\`]\r?\n|[^;&|\r\n])*'
+# Dasselbe, aber Trennzeichen in Anfuehrungszeichen beenden ihn nicht
+$script:QuotedCallRestPattern = '(?:[\\`]\r?\n|"[^"]*"|''[^'']*''|[^;&|\r\n])*'
+
 function Get-MergeTarget {
     <#
     .SYNOPSIS
@@ -138,18 +145,27 @@ function Get-TextCall {
     param([AllowEmptyString()][string]$Text, [string]$Cwd)
 
     if ($Text -match '\bgit\s+push\b') { [pscustomobject]@{ Kind = 'push'; Base = ''; Target = ''; Repo = ''; Path = $Cwd } }
-    if ($Text -match '\bgh\s+pr\s+create\b') {
-        # Ein Trennzeichen direkt hinter dem Wert gehoert nicht zum Branch (--base master;). -B zaehlt nur mit master/main,
-        # sonst koennte es die Option eines anderen Programms sein. Nennt der Text mehrere Ziele, gewinnt master/main.
-        $bases = @([regex]::Matches($Text, '--base(?:\s+|=)[''"]?([^\s''"`;&|()<>{}\\]+)') | ForEach-Object { $_.Groups[1].Value })
-        $bases += @([regex]::Matches($Text, '\s-B\s*=?[''"]?((?i:master|main))(?![\w./-])') | ForEach-Object { $_.Groups[1].Value })
+    foreach ($match in [regex]::Matches($Text, '(?i)\bgh\s+pr\s+create\b')) {
+        # Nur das --base dieses Aufrufs zaehlt, nicht das eines anderen Befehls daneben. Ein Trennzeichen direkt hinter dem
+        # Wert gehoert nicht zum Branch (--base master;). master/main zaehlt auch hinter einem Trennzeichen in
+        # Anfuehrungszeichen (-t "a; b" --base master) und gewinnt bei mehreren Zielen.
+        $start = $match.Index + $match.Length
+        $valuePattern = '(?:--base(?:\s+|=)|\s-B\s*=?)[''"]?([^\s''"`;&|()<>{}\\]+)'
+        $bases = @(foreach ($pattern in $script:CallRestPattern, $script:QuotedCallRestPattern) {
+                $rest = [regex]::new("\G$pattern").Match($Text, $start).Value
+                $found = @([regex]::Matches($rest, $valuePattern) | ForEach-Object { $_.Groups[1].Value })
+                if ($pattern -eq $script:CallRestPattern) { $found } else { $found -match $script:MasterPattern }
+            })
         $base = @($bases -match $script:MasterPattern) + $bases | Select-Object -First 1
         [pscustomobject]@{ Kind = 'create'; Base = "$base"; Target = ''; Repo = ''; Path = $Cwd }
     }
-    foreach ($match in [regex]::Matches($Text, '(?i)\bgh\s+pr\s+merge\b(?<rest>[^;&|\r\n]*)')) {
+    foreach ($match in [regex]::Matches($Text, "(?i)\bgh\s+pr\s+merge\b(?<rest>$script:CallRestPattern)")) {
         $words = @($match.Groups['rest'].Value -split '\s+' | ForEach-Object { $_.Trim('"', "'", '(', ')', '`', '}', '\') } | Where-Object { $_ })
-        # Hinter einer Option ist offen, ob ein Wort ihr Wert oder das Ziel ist
-        $target = if (-not @($words -notmatch '^-').Count) { '' } else { Get-MergeTarget -Text $words[0] }
+        # Hinter einer Option ist offen, ob ein Wort ihr Wert oder das Ziel ist. Ein anderes Repo (-R) fragt die Textsuche
+        # nicht ab: dieselbe Nummer im eigenen Repo waere ein anderer PR
+        $target = if (@($words -cmatch '^(?:-[a-z]*R|--repo)').Count) { $script:UnknownTarget }
+        elseif (-not @($words -notmatch '^-').Count) { '' }
+        else { Get-MergeTarget -Text $words[0] }
         [pscustomobject]@{ Kind = 'merge'; Base = ''; Target = $target; Repo = ''; Path = $Cwd }
     }
 }
@@ -219,6 +235,7 @@ function Get-GhPrCall {
     $bases = [System.Collections.Generic.List[string]]::new()
     $repo = ''
     $target = ''
+    $isRepoUnknown = $false
     # Optionen mit Wert: --head x. -F, -t, -b, -R gibt es in create und merge, der Rest nur in einem davon
     $longValue = '--base', '--repo', '--title', '--body', '--body-file', '--head', '--assignee', '--label', '--milestone', '--project', '--reviewer',
         '--template', '--recover', '--subject', '--author-email', '--match-head-commit'
@@ -252,9 +269,14 @@ function Get-GhPrCall {
             $given = if ($i -lt $Arguments.Count) { $Arguments[$i].Value } else { '' }
         }
         if ($option -cin '--base', '-B' -and $given) { $bases.Add($given) }
-        if ($option -cin '--repo', '-R') { $repo = $given }
+        if ($option -cin '--repo', '-R') {
+            $repo = $given
+            if ($given -notmatch $script:RepoPattern -or ($i -lt $Arguments.Count -and $Arguments[$i].Dynamic)) { $isRepoUnknown = $true }
+        }
     }
     if ($words.Count -lt 2) { return }
+    # Ein Repo aus einer Variable: dieselbe Nummer im eigenen Repo waere ein anderer PR (#308)
+    if ($isRepoUnknown) { $target = $script:UnknownTarget }
     $base = @(@($bases) -match $script:MasterPattern) + @($bases) | Select-Object -First 1
     [pscustomobject]@{ Kind = $words[1].ToLowerInvariant(); Base = "$base"; Target = $target; Repo = $repo; Path = $Cwd }
 }
@@ -505,11 +527,11 @@ Break-Glass (falls beabsichtigt):
         try {
             Push-Location $call.Path -ErrorAction Stop
             if ($call.Target -eq $script:UnknownTarget) {
-                # Variable: welcher PR gemeint ist, steht nicht fest. Nicht den PR des aktuellen Branches abfragen
+                # Variable als PR oder Repo: welcher PR gemeint ist, steht nicht fest. Nicht den PR des aktuellen Branches abfragen
                 $baseBranch = ''
             } elseif ($call.Target) {
                 $prTarget = $call.Target
-                $repoArguments = @(if ($call.Repo -match '^\w[\w./:-]*$') { '--repo', $call.Repo })
+                $repoArguments = @(if ($call.Repo) { '--repo', $call.Repo })
                 # 2>$null: gh-Fehler (kein Auth, PR nicht gefunden) werden bewusst ignoriert
                 $ghResult = & gh pr view $prTarget @repoArguments --json baseRefName --jq '.baseRefName' 2>$null
                 if ($LASTEXITCODE -eq 0) { $baseBranch = $ghResult.Trim() }

@@ -220,6 +220,7 @@ Describe 'destructive-command-guard' {
                 $answer = $result.Out | ConvertFrom-Json
                 $answer.decision | Should -Be 'block' -Because $result.Cmd
                 $answer.reason | Should -Match 'nicht verfuegbar' -Because $result.Cmd
+                $answer.reason | Should -Match ([regex]::Escape($File)) -Because $result.Cmd
             }
         }
         It 'beachtet Break-Glass auch ohne HookHelpers.ps1' {

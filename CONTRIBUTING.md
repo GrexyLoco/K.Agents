@@ -23,7 +23,7 @@ model: opus
 
 - Zuordnung der Namen: [INSTALLATION.md](INSTALLATION.md#188-tool-namen-und-modelle)
 - Ohne `edit` kein `Edit`, `Write` oder `NotebookEdit`
-- MCP-Werkzeuge nur von Servern aus `plugins/kagents/.mcp.json`, als `mcp__plugin_kagents_<server>__<werkzeug>` und `mcp__<server>__<werkzeug>`. Die gültigen Werkzeuge stehen in `scripts/Test-PluginFrontmatter.ps1`
+- MCP-Werkzeuge nur von Servern aus `plugins/kagents/.mcp.json`, als `mcp__plugin_kagents_<server>__<werkzeug>` und `mcp__<server>__<werkzeug>`, dazu `mcp__claude_ai_<Connector>__<werkzeug>`, wenn es den Server auch als claude.ai-Connector gibt. Die gültigen Werkzeuge und Connector-Namen stehen in `scripts/Test-PluginFrontmatter.ps1`
 - `model` ist genau ein Wert: `opus`, `sonnet`, `haiku`, `fable`, `inherit` oder eine volle Kennung wie `claude-opus-5-5`. Ein Anzeigename (`Claude Opus 4.6`) verhindert in Claude Code den Start, eine Liste wird ignoriert
 - Keine lokalen Modellnamen (`local-…`)
 

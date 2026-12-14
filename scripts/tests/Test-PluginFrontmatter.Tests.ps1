@@ -179,6 +179,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Agent-Koepfe' {
             @{ Case = 'Agent mit Typliste und Copilot-MCP-Werkzeuge'; Set = @{ Tools = "tools: ['agent', 'Agent(worker, helper)', 'github/*']" } }
             @{ Case = 'MCP-Werkzeuge eines Plugin-Servers'; Set = @{ Tools = "tools: ['Read', 'mcp__plugin_my_plugin_microsoftdocs__microsoft_docs_search', 'mcp__plugin_my_plugin_microsoftdocs__*']" } }
             @{ Case = 'MCP-Werkzeuge desselben Servers ohne Plugin'; Set = @{ Tools = "tools: ['Read', 'mcp__microsoftdocs__microsoft_docs_fetch']" } }
+            @{ Case = 'MCP-Werkzeuge desselben Servers als claude.ai-Connector'; Set = @{ Tools = "tools: ['Read', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_search']" } }
             @{ Case = 'eine volle Modellkennung'; Set = @{ Model = 'model: claude-opus-5-5' } }
             @{ Case = 'model inherit'; Set = @{ Model = 'model: inherit' } }
             @{ Case = 'einen vorhandenen Skill'; Set = @{ Extra = "skills:`n  - good" } }
@@ -201,6 +202,8 @@ Describe 'Test-PluginFrontmatter.ps1 - Agent-Koepfe' {
             @{ Case = 'Tippfehler im MCP-Server'; Set = @{ Tools = "tools: ['Read', 'mcp__plugin_my_plugin_microsoftdoc__microsoft_docs_search']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__plugin_my_plugin_microsoftdoc__" }
             @{ Case = 'Tippfehler im Plugin-Namen'; Set = @{ Tools = "tools: ['Read', 'mcp__plugin_myplugin_microsoftdocs__microsoft_docs_search']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__plugin_myplugin_" }
             @{ Case = 'nur ein Unterstrich vor dem MCP-Werkzeug'; Set = @{ Tools = "tools: ['Read', 'mcp__microsoftdocs_microsoft_docs_search']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__microsoftdocs_" }
+            @{ Case = 'Tippfehler im Connector'; Set = @{ Tools = "tools: ['Read', 'mcp__claude_ai_Microsoft_Lern__microsoft_docs_search']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__claude_ai_Microsoft_Lern__" }
+            @{ Case = 'Tippfehler im Connector-Werkzeug'; Set = @{ Tools = "tools: ['Read', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_serch']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_serch'" }
             @{ Case = 'MCP-Server, den das Plugin nicht mitliefert'; Set = @{ Tools = "tools: ['Read', 'mcp__srv__*']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__srv__*'" }
             @{ Case = 'MCP-Werkzeug in falscher Schreibweise'; Set = @{ Tools = "tools: ['Read', 'Mcp__microsoftdocs__microsoft_docs_search']" }; Message = "Unbekannter Werkzeugname 'Mcp__microsoftdocs__" }
             @{ Case = 'Schreibwerkzeug ohne edit'; Set = @{ Tools = "tools: ['read', 'Read', 'Write']" }; Message = "'Write' ohne 'edit'" }
@@ -266,9 +269,9 @@ Describe 'Test-PluginFrontmatter.ps1 - Agent-Koepfe' {
             }
         }
 
-        It 'genau die Agents, deren Text Microsoft Learn nennt, haben dessen Werkzeuge, mit und ohne Plugin (#308)' {
+        It 'genau die Agents, deren Text Microsoft Learn nennt, haben dessen Werkzeuge unter allen drei Namen (#308)' {
             $names = 'microsoft_docs_search', 'microsoft_code_sample_search', 'microsoft_docs_fetch'
-            $expected = @(foreach ($prefix in 'mcp__plugin_kagents_microsoftdocs__', 'mcp__microsoftdocs__') { foreach ($name in $names) { "$prefix$name" } }) | Sort-Object
+            $expected = @(foreach ($prefix in 'mcp__plugin_kagents_microsoftdocs__', 'mcp__microsoftdocs__', 'mcp__claude_ai_Microsoft_Learn__') { foreach ($name in $names) { "$prefix$name" } }) | Sort-Object
             $found = foreach ($file in $script:AgentFiles) {
                 $text = Get-Content -LiteralPath $file.FullName -Raw -Encoding utf8
                 $mcp = @((Get-AgentHead -Path $file.FullName).tools | Where-Object { $_ -clike 'mcp__*' } | Sort-Object)

@@ -32,7 +32,7 @@ Interpretiere den Output:
 |-------|-----------|-------------------|-----------------|
 | `None` | Kein Train aktiv | — | `plan-release.yml` dispatchen |
 | `Alpha` | Alpha-Phase | `feature/*, fix/*` → `dev/vX.Y.Z` | Feature-Branches mergen |
-| `Freeze` | Feature-Freeze | nur `fix/*` → `release/vX.Y.Z` | Nur Bugfixes |
+| `Freeze` | Feature-Freeze (Tag `vX.Y.Z-freeze`, dazu gibt es kein Release) | nur `fix/*` → `release/vX.Y.Z` | Nur Bugfixes |
 | `Beta` | Beta-Phase | nur `fix/*` → `release/vX.Y.Z` | Nur Bugfixes |
 | `Stable` | Kein aktiver Train | — | Neues `plan-release` starten |
 | `Unknown` | GitHub nicht erreichbar (`PushAllowed` = `UNKNOWN`) | — | Erneut abfragen, nicht blind pushen |

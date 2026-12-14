@@ -137,6 +137,25 @@ Describe 'Fehler in einem Waechter (#306)' {
             Get-Reason (Invoke-Hook $json $hooks) | Should -BeNullOrEmpty
         } finally { foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) } }
     }
+    It 'nennt alle fehlenden und defekten Dateien: <Name> (#308)' -TestCases @(
+        @{ Name = 'zwei Waechter'; Cmd = 'git push --force'; Missing = 'secret-scanner', 'releaseflow-guardrail'; Broken = @(); Empty = @() }
+        @{ Name = 'Hilfsdatei, Waechter und Zerlegung'; Cmd = 'git push --force'; Missing = 'HookHelpers', 'secret-scanner', 'BashCommand'; Broken = @('releaseflow-guardrail'); Empty = @('DestructiveCommand') }
+        @{ Name = 'zwei Dateien der Zerlegung'; Cmd = 'git reset --hard'; Missing = @('ExecutedCommand'); Broken = @('DestructiveCommand'); Empty = @() }
+        @{ Name = 'eine Datei der Zerlegung'; Cmd = 'git reset --hard'; Missing = @('DestructiveCommand'); Broken = @(); Empty = @() }
+        @{ Name = 'leere Datei der Zerlegung'; Cmd = 'git reset --hard'; Missing = @(); Broken = @(); Empty = @('DestructiveCommand') }
+        @{ Name = 'Textsuche statt Zerlegung'; Cmd = 'git push'; Missing = @(); Broken = @('ExecutedCommand'); Empty = @() }
+    ) {
+        $hooks = New-Plugin
+        foreach ($file in $Missing) { Remove-Item -LiteralPath (Join-Path $hooks "$file.ps1") }
+        foreach ($file in $Broken) { Set-Content -LiteralPath (Join-Path $hooks "$file.ps1") -Value 'function defekt {' }
+        foreach ($file in $Empty) { Set-Content -LiteralPath (Join-Path $hooks "$file.ps1") -Value '' }
+        $summary = @((Invoke-Shell $Cmd 'Bash' $hooks) -split "`n" | Where-Object { $_ -match 'kagents-Plugin ist beschaedigt' })
+        $summary.Count | Should -Be 1
+        $named = @([regex]::Matches($summary[0], 'hooks/([\w-]+)\.ps1 \((fehlt|defekt)') | ForEach-Object { "$($_.Groups[1].Value) $($_.Groups[2].Value)" } | Sort-Object)
+        $expected = @(@($Missing | ForEach-Object { "$_ fehlt" }) + @(@($Broken) + @($Empty) | ForEach-Object { "$_ defekt" }) | Sort-Object)
+        $named | Should -Be $expected
+        $summary[0] | Should -Match '_BYPASS=1'
+    }
     It 'BashCommand.ps1 <_>: nennt bei einer Commit-Nummer die Datei statt nur ein Geheimnis (#308)' -ForEach 'fehlt', 'leer' {
         $hooks = New-BrokenPlugin 'BashCommand' $_
         $command = "git show $('a1' * 20)"

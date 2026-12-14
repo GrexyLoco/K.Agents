@@ -126,7 +126,7 @@ Describe 'Check 0: git push und Zug-Erkennung (#285)' {
 
     Context 'Nach dem Freeze (#308)' {
         It '<Scenario>: feature/* wird blockiert, fix/* nicht' -TestCases @(
-            @{ Scenario = 'Freeze' }, @{ Scenario = 'Beta (Freeze- und Beta-Tag)' }
+            @{ Scenario = 'Freeze' }, @{ Scenario = 'Beta (Freeze- und Beta-Tag)' }, @{ Scenario = 'Beta mit Punkt im Tag' }
         ) {
             $data = ($script:Scenarios | Where-Object { $_.Name -eq $Scenario }).Data
             $out = Use-FakeGh $data { Invoke-Guard 'git push origin feature/x' }
@@ -146,25 +146,41 @@ Describe 'Check 0: git push und Zug-Erkennung (#285)' {
             $answer.AllowedBranches | Should -Be 'fix/* only'
             $answer.AllowedTarget | Should -Be 'release/v1.22.0'
         }
+        It '<Scenario>: Phase <Phase>' -TestCases @(
+            @{ Scenario = 'Alpha'; Phase = 'Alpha' }
+            @{ Scenario = 'Beta (Freeze- und Beta-Tag)'; Phase = 'Beta' }
+            @{ Scenario = 'Beta mit Punkt im Tag'; Phase = 'Beta' }
+            @{ Scenario = 'API-Fehler bei Tags'; Phase = 'Unknown' }
+        ) {
+            (Use-FakeGh ($script:Scenarios | Where-Object { $_.Name -eq $Scenario }).Data { Get-TrainAnswer }).Phase | Should -Be $Phase
+        }
     }
 
     Context 'Aufrufe der GitHub-API pro Push-Pruefung' {
-        It 'braucht bei aktivem Zug hoechstens 4 Aufrufe' {
+        It 'braucht bei aktivem Zug genau 5 Aufrufe' {
             $calls = @(Use-FakeGh $script:Scenarios[0].Data {
                 param($callsFile)
                 Invoke-Guard 'git push origin feature/x' | Out-Null
                 @(Get-Content -LiteralPath $callsFile)
             })
-            $calls.Count | Should -BeLessOrEqual 4
-            $calls.Count | Should -BeGreaterThan 0
+            $calls.Count | Should -Be 5
+            @($calls -match 'matching-refs').Count | Should -Be 1
         }
-        It 'braucht ohne Zug hoechstens 4 Aufrufe' {
+        It 'braucht ohne Zug genau 3 Aufrufe' {
             $calls = @(Use-FakeGh $script:Scenarios[4].Data {
                 param($callsFile)
                 Invoke-Guard 'git push origin feature/x' | Out-Null
                 @(Get-Content -LiteralPath $callsFile)
             })
-            $calls.Count | Should -BeLessOrEqual 4
+            $calls.Count | Should -Be 3
+        }
+        It 'fragt bei einem harmlosen Befehl nichts ab' {
+            $calls = @(Use-FakeGh $script:Scenarios[0].Data {
+                param($callsFile)
+                Invoke-Guard 'git status' | Out-Null
+                if (Test-Path -LiteralPath $callsFile) { Get-Content -LiteralPath $callsFile }
+            })
+            $calls.Count | Should -Be 0
         }
     }
 
