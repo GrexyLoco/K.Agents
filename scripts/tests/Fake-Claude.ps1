@@ -42,7 +42,7 @@ $isAuth = $a.Count -ge 2 -and $a[0] -eq 'auth' -and $a[1] -eq 'status'
 $prompt = if ($isAuth) { '' } else { [System.IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8).ReadToEnd() }
 
 if ($data.ContainsKey('calls')) {
-    @{ args = $a; prompt = $prompt; cwd = (Get-Location).Path; env = [Environment]::GetEnvironmentVariables() } | ConvertTo-Json -Depth 5 |
+    @{ args = $a; prompt = $prompt; cwd = (Get-Location).Path; pid = $PID; env = [Environment]::GetEnvironmentVariables() } | ConvertTo-Json -Depth 5 |
         Set-Content -LiteralPath (Join-Path $data['calls'] "$(New-Guid).json")
 }
 if ($isAuth) {

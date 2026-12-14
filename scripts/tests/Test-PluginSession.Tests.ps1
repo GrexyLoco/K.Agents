@@ -7,10 +7,8 @@ Set-StrictMode -Version Latest
 BeforeAll {
     $script:Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $script:Script = Join-Path $script:Root 'scripts' 'Test-PluginSession.ps1'
-    $script:Plugin = Join-Path $script:Root 'plugins' 'kagents'
     $script:Fake = Join-Path $PSScriptRoot 'Fake-Claude.ps1'
     $script:Pwsh = (Get-Process -Id $PID).Path
-    $script:AgentCount = @(Get-ChildItem -LiteralPath (Join-Path $script:Plugin 'agents') -Filter '*.md').Count
 
     $script:Temp = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-sitzung-$(New-Guid)"
     # Eigener Temp-Ordner fuer das Skript: so faellt auf, wenn es etwas liegen laesst
@@ -19,15 +17,20 @@ BeforeAll {
     $script:SessionTemp = Join-Path $script:Temp 'tmp'
     $script:Settings = Join-Path $script:HomeDir '.claude' 'settings.json'
     $script:Calls = Join-Path $script:Temp 'calls'
+    # Die Attrappe startet die echten Hooks: sie laufen nur aus einer Kopie des Plugins
+    $script:Plugin = Join-Path $script:Temp 'plugin'
+    Copy-Item -LiteralPath (Join-Path $script:Root 'plugins' 'kagents') -Destination $script:Plugin -Recurse -Force
+    $script:AgentCount = @(Get-ChildItem -LiteralPath (Join-Path $script:Plugin 'agents') -Filter '*.md').Count
 
     function script:Invoke-SessionTest {
         # Startet das Skript in einem eigenen Prozess mit umgelenktem Heimatverzeichnis
-        param([hashtable]$Scenario = @{}, [string[]]$Arguments = @(), [hashtable]$Environment = @{}, [string]$ClaudePath = $script:Fake)
+        param([hashtable]$Scenario = @{}, [string[]]$Arguments = @(), [hashtable]$Environment = @{}, [string]$ClaudePath = $script:Fake, [switch]$DefaultPlugin)
 
         Get-ChildItem -LiteralPath $script:Calls -File | Remove-Item
         Set-Content -LiteralPath $script:Settings -Value '{"model":"opus"}'
         $scenarioFile = Join-Path $script:Temp 'scenario.json'
         $Scenario + @{ calls = $script:Calls } | ConvertTo-Json | Set-Content -LiteralPath $scenarioFile
+        if (-not $DefaultPlugin -and $Arguments -notcontains '-PluginRoot') { $Arguments += '-PluginRoot', $script:Plugin }
         $start = [System.Diagnostics.ProcessStartInfo]::new($script:Pwsh)
         foreach ($argument in @('-NoProfile', '-File', $script:Script, '-ClaudePath', $ClaudePath) + $Arguments) { $start.ArgumentList.Add($argument) }
         $start.RedirectStandardOutput = $true
@@ -148,8 +151,8 @@ Describe 'Test-PluginSession: Auswahl und Abbruch (#316)' {
         (Get-ResultLine $run 'OK') -join '' | Should -Match 'Code Reviewer'
     }
 
-    It '-WhatIf nennt die Zahl und startet nichts' {
-        $run = Invoke-SessionTest -Arguments '-WhatIf'
+    It '-WhatIf nennt die Zahl und startet nichts, Vorgabe ist das Plugin dieses Arbeitsstands' {
+        $run = Invoke-SessionTest -Arguments '-WhatIf' -DefaultPlugin
         $run.Text | Should -Match "$($script:AgentCount + 7) Claude-Sitzungen"
         $run.Text | Should -Match 'nichts geprueft'
         $run.Sessions.Count | Should -Be 0
@@ -212,11 +215,12 @@ Describe 'Test-PluginSession: Auswertung (#316)' {
     }
 
     It 'beendet eine haengende Sitzung nach der Frist' {
-        $watch = [System.Diagnostics.Stopwatch]::StartNew()
         $run = Invoke-SessionTest -Scenario @{ behavior = 'hang' } -Arguments '-Name', 'Code Reviewer', '-TimeoutSeconds', '5'
-        $watch.Elapsed.TotalSeconds | Should -BeLessThan 60
         $run.ExitCode | Should -Be 1
         (Get-ResultLine $run 'NICHT BEWIESEN') -join '' | Should -Match '5 Sekunden'
+        # Die Attrappe schliefe sonst weiter
+        $run.Sessions.Count | Should -Be 1
+        Get-Process -Id $run.Sessions[0]['pid'] -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
 
     It 'erkennt die Microsoft-Learn-Werkzeuge als <Prefix>' -ForEach @(
