@@ -13,7 +13,8 @@
     Jede *.md unter agents/ (auch in Unterordnern, dort sucht auch Claude Code)
     muss zusaetzlich erfuellen:
       - 'tools' nennt mindestens ein Claude-Code-Werkzeug in exakter Schreibweise
-        und nur bekannte Namen (Claude Code, Copilot-Alias, MCP)
+        und nur bekannte Namen (Claude Code, Copilot-Alias, MCP). Namen mit 'mcp__'
+        muessen zu einem Server in .mcp.json und einem seiner Werkzeuge passen
       - Schreibwerkzeuge nur zusammen mit dem Copilot-Alias 'edit'
       - 'model' ist genau ein Wert, den Claude Code kennt
       - jeder Eintrag in 'skills' hat einen Ordner unter skills/
@@ -61,6 +62,12 @@ $script:ClaudeCodeWriteTools = @('Edit', 'Write', 'NotebookEdit')
 
 # Referenz: https://docs.github.com/en/copilot/reference/custom-agents-configuration#tool-aliases
 $script:CopilotToolAliases = @('agent', 'edit', 'execute', 'read', 'search', 'todo', 'web')
+
+# Werkzeuge der mitgelieferten MCP-Server. Ein Server ohne Eintrag erlaubt jeden Werkzeugnamen.
+# Referenz: https://learn.microsoft.com/en-us/training/support/mcp
+$script:McpServerTools = @{
+    microsoftdocs = @('microsoft_docs_search', 'microsoft_code_sample_search', 'microsoft_docs_fetch')
+}
 
 # Alias oder volle Kennung mit Versionsziffer (claude-opus-5-5). Anzeigenamen wie
 # 'Claude Opus 4.6' verhindern in Claude Code den Start.
@@ -134,13 +141,40 @@ function Test-SkillFrontmatter {
     @($errors | Where-Object { $_ })
 }
 
+function Get-McpToolPattern {
+    <#
+    .SYNOPSIS
+        Liefert die Muster der gueltigen MCP-Werkzeugnamen des Plugins (Server aus .mcp.json).
+    .DESCRIPTION
+        Werkzeuge eines Plugin-Servers heissen mcp__plugin_<plugin>_<server>__<werkzeug>, dabei wird jedes Zeichen
+        ausser A-Z, a-z, 0-9, _ und - zu _. Richtet der Nutzer denselben Server selbst ein, heissen sie
+        mcp__<server>__<werkzeug>. Unbekannte Namen ignorieren Claude Code und Copilot, beide Formen duerfen also
+        nebeneinander stehen. Referenz: https://code.claude.com/docs/en/mcp#plugin-mcp-tool-names
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$PluginRoot)
+
+    $mcpFile = Join-Path $PluginRoot '.mcp.json'
+    $manifest = Join-Path $PluginRoot '.claude-plugin' 'plugin.json'
+    if (-not (Test-Path -LiteralPath $mcpFile) -or -not (Test-Path -LiteralPath $manifest)) { return }
+    $plugin = (Get-Content -LiteralPath $manifest -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable)['name']
+    foreach ($server in (Get-Content -LiteralPath $mcpFile -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable)['mcpServers'].Keys) {
+        $tools = if ($script:McpServerTools.ContainsKey($server)) { $script:McpServerTools[$server] -join '|' } else { '[A-Za-z0-9_-]+' }
+        foreach ($prefix in "plugin_${plugin}_$server", $server) { "^mcp__$($prefix -creplace '[^A-Za-z0-9_-]', '_')__(?:$tools|\*)$" }
+    }
+}
+
 function Test-AgentTool {
     <#
     .SYNOPSIS
         Prueft das Feld 'tools' eines Agents; liefert Fehlertexte.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][System.Collections.IDictionary]$Data)
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Data,
+        [AllowNull()][AllowEmptyCollection()][string[]]$McpToolPattern = @()
+    )
 
     # Ohne 'tools' erbt ein Subagent alle Werkzeuge, auch die schreibenden
     if (-not $Data.Contains('tools')) { return "Pflichtfeld 'tools' fehlt." }
@@ -153,7 +187,13 @@ function Test-AgentTool {
         "In 'tools' steht kein gueltiger Claude-Code-Werkzeugname (z. B. Read, Grep, Glob)."
     }
     foreach ($name in $names) {
-        $isMcp = $name -clike 'mcp__*' -or $name.Contains('/')
+        if ($name -clike 'mcp__*') {
+            if (-not @($McpToolPattern | Where-Object { $name -cmatch $_ }).Count) {
+                "Unbekanntes MCP-Werkzeug '$name' (Server aus .mcp.json und Werkzeug muessen stimmen; bei einem gueltigen Namen `$McpServerTools erweitern)."
+            }
+            continue
+        }
+        $isMcp = $name.Contains('/')
         if (-not $isMcp -and ($script:ClaudeCodeTools + $script:CopilotToolAliases) -cnotcontains $name) {
             "Unbekannter Werkzeugname '$name' (Gross-/Kleinschreibung zaehlt; nicht in der erlaubten Liste, bei einem gueltigen Namen `$ClaudeCodeTools erweitern)."
         }
@@ -171,7 +211,8 @@ function Test-AgentFrontmatter {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$SkillNames
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$SkillNames,
+        [AllowNull()][AllowEmptyCollection()][string[]]$McpToolPattern = @()
     )
 
     $fm = Get-Frontmatter -Path $Path
@@ -180,7 +221,7 @@ function Test-AgentFrontmatter {
         foreach ($key in 'name', 'description', 'model') {
             Test-RequiredText -Data $fm.Data -Key $key
         }
-        Test-AgentTool -Data $fm.Data
+        Test-AgentTool -Data $fm.Data -McpToolPattern $McpToolPattern
         $model = $fm.Data['model']
         if ($model -is [string] -and $model.Trim() -and $model -cnotmatch $script:ClaudeModelPattern) {
             "Ungueltiges Modell '$model' (erlaubt: sonnet, opus, haiku, fable, inherit oder eine Kennung wie claude-opus-5-5)."
@@ -228,8 +269,9 @@ if ($agentFiles.Count -eq 0) {
 }
 
 $skillNames = @($skillFiles | ForEach-Object { Split-Path -Leaf (Split-Path -Parent $_) })
+$mcpToolPattern = @(Get-McpToolPattern -PluginRoot $PluginRoot)
 foreach ($file in $agentFiles) {
-    foreach ($err in Test-AgentFrontmatter -Path $file -SkillNames $skillNames) {
+    foreach ($err in Test-AgentFrontmatter -Path $file -SkillNames $skillNames -McpToolPattern $mcpToolPattern) {
         $failures.Add("::error file=$file::$err")
     }
 }

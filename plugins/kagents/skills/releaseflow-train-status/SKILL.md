@@ -23,7 +23,8 @@ Die Felder folgen `TrainState`: bei `None` sind `PushAllowed` = `NO`, `AllowedBr
 sind `PushAllowed` = `UNKNOWN`, `AllowedBranches` = `unknown`, `Phase` = `Unknown`. Bei `UNKNOWN` war GitHub
 nicht erreichbar: später erneut abfragen, nicht blind pushen.
 Draft-Releases sehen nur Nutzer mit Schreibrecht: ohne sie ist `DraftVisible` = `False`, und der
-Train wird aus Milestone und Branches erkannt. Der Push-Guardrail nutzt dieselbe Regel.
+Train wird aus Milestone und Branches erkannt. Der Push-Guardrail nutzt dieselbe Regel und blockiert nach
+dem Freeze zusätzlich `feature/*`.
 
 Interpretiere den Output:
 
@@ -38,4 +39,6 @@ Interpretiere den Output:
 
 **BlockingIssues vorhanden?** → Freeze noch nicht möglich (alle Issues brauchen Label `phase:in-alpha`).
 
-**PushAllowed = NO?** → Ursache aus `Phase` und `BlockingIssues` lesen, korrigieren, erneut prüfen.
+**PushAllowed = YES?** → Gilt nur für `AllowedBranches`. In `Freeze` und `Beta` steht dort `fix/* only`: kein `feature/*` pushen, der Guardrail blockiert es.
+
+**PushAllowed = NO?** → Kein Train aktiv: Ursache aus `TrainReason` lesen, korrigieren, erneut prüfen.

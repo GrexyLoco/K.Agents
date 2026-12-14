@@ -17,12 +17,15 @@
 
     Die Waechter bleiben eigene Dateien mit einer Funktion, die die Begruendung einer Blockade liefert. Mit -DefineOnly
     geladen pruefen sie nichts, allein gestartet arbeiten sie wie bisher. Jeder laeuft in einem eigenen
-    Gueltigkeitsbereich mit eigenen Eingabedaten. Ordner, Umgebung, Funktionen und Aliase werden danach zurueckgesetzt.
+    Gueltigkeitsbereich mit eigenen Eingabedaten. Ordner, Umgebung, Funktionen, Aliase und die Kodierung der Konsole
+    werden danach zurueckgesetzt.
     Was ein Waechter an PowerShell vorbei auf die Konsole schreibt, wird verworfen: auf stdout steht nur die Antwort.
 
     Fehler enden nie still in "erlaubt": Fehlt ein Waechter, ist er defekt, wirft er oder ruft er exit auf, blockiert der
     Aufruf, wenn dieser Waechter etwas zu pruefen gehabt haette. Die uebrigen pruefen trotzdem. Nicht lesbare Eingabe
     blockiert. Jede Umgehungsvariable wirkt nur fuer ihren Waechter. Ein Fehler im Protokoll blockiert nie.
+    Liegt es an einer fehlenden oder defekten Datei des Plugins, nennt die Antwort am Ende die Datei und alle Variablen,
+    die zusammen die Blockade dieses Aufrufs aufheben (#308).
 
 .NOTES
     Antwort: hoechstens ein JSON-Objekt {"decision":"block","reason":"..."} auf stdout, bei mehreren Blockaden mit allen
@@ -46,6 +49,9 @@ $state = @{
     Json    = ''
     Reasons = [System.Collections.Generic.List[string]]::new()
     Queue   = [System.Collections.Generic.Queue[hashtable]]::new()
+    # Fehlende oder defekte Dateien des Plugins und die Umgehungsvariablen der Waechter, die blockiert haben
+    Damaged = [System.Collections.Generic.List[string]]::new()
+    Bypass  = [System.Collections.Generic.List[string]]::new()
 }
 
 function ConvertFrom-HookJson {
@@ -101,6 +107,18 @@ function Test-GuardNeeded {
     $true
 }
 
+function Add-DamagedFile {
+    <#
+    .SYNOPSIS
+        Merkt sich eine fehlende oder defekte Datei des Plugins fuer die Antwort.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Cause)
+
+    $detail = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $Name)) { "defekt, $Cause" } else { 'fehlt' }
+    $state.Damaged.Add("hooks/$Name ($detail)")
+}
+
 function Add-GuardFailure {
     <#
     .SYNOPSIS
@@ -111,7 +129,9 @@ function Add-GuardFailure {
     param([Parameter(Mandatory)][hashtable]$Guard, [Parameter(Mandatory)][string]$Cause)
 
     if ([Environment]::GetEnvironmentVariable($Guard.Bypass) -eq '1' -or -not (Test-GuardNeeded -Name $Guard.Name)) { return }
-    $state.Reasons.Add("K.Agents: $($Guard.Name) konnte nicht pruefen ($Cause), deshalb ist der Aufruf blockiert. Plugin neu installieren oder aktualisieren. Break-Glass: $($Guard.Bypass)=1")
+    $state.Reasons.Add("K.Agents: $($Guard.Name) konnte nicht pruefen ($Cause), deshalb ist der Aufruf blockiert. Break-Glass: $($Guard.Bypass)=1")
+    # Ohne HookHelpers.ps1 scheitern die Waechter, auch wenn ihre eigene Datei in Ordnung ist
+    if ($state.Damaged.Count -eq 0) { Add-DamagedFile -Name "$($Guard.Name).ps1" -Cause $Cause }
 }
 
 function Invoke-Guard {
@@ -158,11 +178,10 @@ function Invoke-GuardQueue {
             if ($state.Reasons.Count -eq $before) { Add-GuardFailure -Guard $guard -Cause $cause }
         } finally {
             Restore-HookState -State $saved
-            if (-not $isDone) {
-                # exit, break und continue kommen nicht im catch an und wuerden auch diese Schleife verlassen
-                if ($state.Reasons.Count -eq $before) { Add-GuardFailure -Guard $guard -Cause 'vorzeitig beendet' }
-                Invoke-GuardQueue
-            }
+            # exit, break und continue kommen nicht im catch an und wuerden auch diese Schleife verlassen
+            if (-not $isDone -and $state.Reasons.Count -eq $before) { Add-GuardFailure -Guard $guard -Cause 'vorzeitig beendet' }
+            if ($state.Reasons.Count -gt $before) { $state.Bypass.Add($guard.Bypass) }
+            if (-not $isDone) { Invoke-GuardQueue }
         }
     }
 }
@@ -170,7 +189,7 @@ function Invoke-GuardQueue {
 function Get-HookState {
     <#
     .SYNOPSIS
-        Merkt sich Arbeitsordner, Umgebungsvariablen, Funktionen und Aliase vor einem Waechter.
+        Merkt sich Arbeitsordner, Umgebungsvariablen, Kodierung der Konsole, Funktionen und Aliase vor einem Waechter.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -179,7 +198,7 @@ function Get-HookState {
     $commands = @{ Function = @{}; Alias = @{} }
     foreach ($item in (Get-ChildItem -Path Function:)) { $commands.Function[$item.Name] = $item.ScriptBlock }
     foreach ($item in (Get-ChildItem -Path Alias:)) { $commands.Alias[$item.Name] = $item.Definition }
-    @{ Location = (Get-Location).Path; Environment = [Environment]::GetEnvironmentVariables(); Commands = $commands }
+    @{ Location = (Get-Location).Path; Environment = [Environment]::GetEnvironmentVariables(); Encoding = [Console]::OutputEncoding; Commands = $commands }
 }
 
 function Restore-HookState {
@@ -194,6 +213,8 @@ function Restore-HookState {
     param([Parameter(Mandatory)][hashtable]$State)
 
     try { Set-Location -LiteralPath $State.Location } catch { $null = $_ }
+    # Bestimmt, wie PowerShell die Ausgabe von git und gh liest
+    try { if (-not [Console]::OutputEncoding.Equals($State.Encoding)) { [Console]::OutputEncoding = $State.Encoding } } catch { $null = $_ }
     $environment = $State.Environment
     $now = [Environment]::GetEnvironmentVariables()
     foreach ($name in $now.Keys) { if (-not $environment.Contains($name)) { [Environment]::SetEnvironmentVariable($name, $null) } }
@@ -235,7 +256,9 @@ try {
     }
     if ($tool) {
         # Fehlt die Datei oder ist sie defekt, melden es die Waechter, die sie brauchen
-        try { . (Join-Path $PSScriptRoot 'HookHelpers.ps1') } catch { $null = $_ }
+        $cause = 'unvollstaendig'
+        try { . (Join-Path $PSScriptRoot 'HookHelpers.ps1') } catch { $cause = $_.Exception.GetType().Name }
+        if ($cause -ne 'unvollstaendig' -or -not (Test-Path Function:Find-SecretPattern)) { Add-DamagedFile -Name 'HookHelpers.ps1' -Cause $cause }
         foreach ($entry in $guards) { if ($entry.Tools.Count -eq 0 -or $tool -in $entry.Tools) { $state.Queue.Enqueue($entry) } }
         [Console]::SetOut([System.IO.TextWriter]::Null)
         Invoke-GuardQueue
@@ -245,6 +268,10 @@ try {
 } finally {
     [Console]::SetOut($console)
     if ($state.Reasons.Count -gt 0) {
+        if ($state.Damaged.Count -gt 0) {
+            $lift = if ($state.Bypass.Count -gt 0) { " Bis dahin heben diese Variablen zusammen die Blockade dieses Aufrufs ($tool) auf: $(@($state.Bypass | ForEach-Object { "$_=1" }) -join ', ')." }
+            $state.Reasons.Add("K.Agents: Das kagents-Plugin ist beschaedigt: $($state.Damaged -join ', '). Plugin neu installieren oder aktualisieren.$lift")
+        }
         # Nur ASCII: die Antwort haengt so nicht von der Codepage der Konsole ab
         $answer = ConvertTo-Json ([ordered]@{ decision = 'block'; reason = $state.Reasons -join "`n`n" }) -Compress -EscapeHandling EscapeNonAscii
         [Console]::Out.WriteLine($answer)

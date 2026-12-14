@@ -281,3 +281,16 @@ Invoke-Pester -FullNameFilter '*gh pr create*'
 Import-Module Pester; git commit -m 'git push'
 Set-Content notiz.md 'git push'; Invoke-Pester ./tests
 iex "git status $b"; Write-Output 'git push'
+## Nicht sicher lesbar (Anfuehrungszeichen offen): die Textsuche findet das Ziel auch vor einem Trennzeichen (#308)
+[block]
+gh pr create --base master; $X; echo "a
+gh pr create --base master&& x; $X; echo "a
+gh pr create --base master|| x; $X; echo "a
+gh pr create --base master| x; $X; echo "a
+gh pr create --base master) ; $X; echo "a
+gh pr create --base master`; $X; echo "a
+gh pr create --base master>x; $X; echo "a
+gh pr create --base master\<NL>; $X; echo "a
+gh pr create --base=main; $X; echo "a
+gh pr create --base dev/v1.0.0; gh pr create --base master; $X; echo "a
+gh pr create -t x --base dev/v1.0.0; gh pr create -B master; $X; echo "a

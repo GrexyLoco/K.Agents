@@ -166,13 +166,19 @@ Describe 'Test-PluginFrontmatter.ps1 - Agent-Koepfe' {
         BeforeEach {
             $script:Root = Join-Path $TestDrive "plugin-$(New-Guid)"
             New-TestSkill -Root $script:Root -Name 'good' -Content "---`nname: good`ndescription: `"ok`"`n---`n"
+            # Der Punkt im Namen wird in Werkzeugnamen zu _
+            $null = New-Item -ItemType Directory -Path (Join-Path $script:Root '.claude-plugin')
+            Set-Content -LiteralPath (Join-Path $script:Root '.claude-plugin' 'plugin.json') -Value '{ "name": "my.plugin" }'
+            Set-Content -LiteralPath (Join-Path $script:Root '.mcp.json') -Value '{ "mcpServers": { "microsoftdocs": { "type": "http" } } }'
         }
 
         It 'akzeptiert <Case>' -ForEach @(
             @{ Case = 'eine gemischte Werkzeugliste'; Set = @{} }
             @{ Case = 'Schreibwerkzeuge zusammen mit edit'; Set = @{ Tools = "tools: ['edit', 'Edit', 'Write']" } }
             @{ Case = 'Werkzeuge als Text mit Komma'; Set = @{ Tools = 'tools: Read, Grep' } }
-            @{ Case = 'Agent mit Typliste und MCP-Werkzeuge'; Set = @{ Tools = "tools: ['agent', 'Agent(worker, helper)', 'mcp__srv__*', 'github/*']" } }
+            @{ Case = 'Agent mit Typliste und Copilot-MCP-Werkzeuge'; Set = @{ Tools = "tools: ['agent', 'Agent(worker, helper)', 'github/*']" } }
+            @{ Case = 'MCP-Werkzeuge eines Plugin-Servers'; Set = @{ Tools = "tools: ['Read', 'mcp__plugin_my_plugin_microsoftdocs__microsoft_docs_search', 'mcp__plugin_my_plugin_microsoftdocs__*']" } }
+            @{ Case = 'MCP-Werkzeuge desselben Servers ohne Plugin'; Set = @{ Tools = "tools: ['Read', 'mcp__microsoftdocs__microsoft_docs_fetch']" } }
             @{ Case = 'eine volle Modellkennung'; Set = @{ Model = 'model: claude-opus-5-5' } }
             @{ Case = 'model inherit'; Set = @{ Model = 'model: inherit' } }
             @{ Case = 'einen vorhandenen Skill'; Set = @{ Extra = "skills:`n  - good" } }
@@ -191,6 +197,12 @@ Describe 'Test-PluginFrontmatter.ps1 - Agent-Koepfe' {
             @{ Case = 'tools leer'; Set = @{ Tools = 'tools: []' }; Message = 'kein gueltiger Claude-Code-Werkzeugname' }
             @{ Case = 'nur Copilot-Namen'; Set = @{ Tools = "tools: ['search', 'read', 'web']" }; Message = 'kein gueltiger Claude-Code-Werkzeugname' }
             @{ Case = 'falsche Gross-/Kleinschreibung'; Set = @{ Tools = "tools: ['Read', 'Webfetch']" }; Message = "Unbekannter Werkzeugname 'Webfetch' (Gross-/Kleinschreibung zaehlt; nicht in der erlaubten Liste, bei einem gueltigen Namen `$ClaudeCodeTools erweitern)." }
+            @{ Case = 'Tippfehler im MCP-Werkzeug'; Set = @{ Tools = "tools: ['Read', 'mcp__plugin_my_plugin_microsoftdocs__microsoft_doc_search']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__plugin_my_plugin_microsoftdocs__microsoft_doc_search'" }
+            @{ Case = 'Tippfehler im MCP-Server'; Set = @{ Tools = "tools: ['Read', 'mcp__plugin_my_plugin_microsoftdoc__microsoft_docs_search']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__plugin_my_plugin_microsoftdoc__" }
+            @{ Case = 'Tippfehler im Plugin-Namen'; Set = @{ Tools = "tools: ['Read', 'mcp__plugin_myplugin_microsoftdocs__microsoft_docs_search']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__plugin_myplugin_" }
+            @{ Case = 'nur ein Unterstrich vor dem MCP-Werkzeug'; Set = @{ Tools = "tools: ['Read', 'mcp__microsoftdocs_microsoft_docs_search']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__microsoftdocs_" }
+            @{ Case = 'MCP-Server, den das Plugin nicht mitliefert'; Set = @{ Tools = "tools: ['Read', 'mcp__srv__*']" }; Message = "Unbekanntes MCP-Werkzeug 'mcp__srv__*'" }
+            @{ Case = 'MCP-Werkzeug in falscher Schreibweise'; Set = @{ Tools = "tools: ['Read', 'Mcp__microsoftdocs__microsoft_docs_search']" }; Message = "Unbekannter Werkzeugname 'Mcp__microsoftdocs__" }
             @{ Case = 'Schreibwerkzeug ohne edit'; Set = @{ Tools = "tools: ['read', 'Read', 'Write']" }; Message = "'Write' ohne 'edit'" }
             @{ Case = 'NotebookEdit ohne edit'; Set = @{ Tools = "tools: ['read', 'Read', 'NotebookEdit']" }; Message = "'NotebookEdit' ohne 'edit'" }
             @{ Case = 'model fehlt'; Set = @{ Model = '' }; Message = "Pflichtfeld 'model' fehlt" }
@@ -249,9 +261,24 @@ Describe 'Test-PluginFrontmatter.ps1 - Agent-Koepfe' {
                 $tools = @((Get-AgentHead -Path $file.FullName).tools)
                 $copilot = @($tools | Where-Object { $map.Keys -ccontains $_ })
                 $expected = @($copilot | ForEach-Object { $map[$_] } | Sort-Object)
-                $actual = @($tools | Where-Object { $copilot -cnotcontains $_ } | Sort-Object)
+                $actual = @($tools | Where-Object { $copilot -cnotcontains $_ -and $_ -cnotlike 'mcp__*' } | Sort-Object)
                 ($actual -join ',') | Should -BeExactly ($expected -join ',') -Because $file.Name
             }
+        }
+
+        It 'genau die Agents, deren Text Microsoft Learn nennt, haben dessen Werkzeuge, mit und ohne Plugin (#308)' {
+            $names = 'microsoft_docs_search', 'microsoft_code_sample_search', 'microsoft_docs_fetch'
+            $expected = @(foreach ($prefix in 'mcp__plugin_kagents_microsoftdocs__', 'mcp__microsoftdocs__') { foreach ($name in $names) { "$prefix$name" } }) | Sort-Object
+            $found = foreach ($file in $script:AgentFiles) {
+                $text = Get-Content -LiteralPath $file.FullName -Raw -Encoding utf8
+                $mcp = @((Get-AgentHead -Path $file.FullName).tools | Where-Object { $_ -clike 'mcp__*' } | Sort-Object)
+                if ($text -notmatch 'Microsoft Learn') { $mcp | Should -BeNullOrEmpty -Because $file.Name; continue }
+                $file.Name -replace '\.agent\.md$'
+                ($mcp -join ',') | Should -BeExactly ($expected -join ',') -Because $file.Name
+                $body = ($text -split '(?m)^---\r?$', 3)[2]
+                foreach ($name in $names) { $body | Should -MatchExactly "``$name``" -Because $file.Name }
+            }
+            $found | Sort-Object | Should -Be 'azure-specialist', 'database-engineer', 'dotnet-developer', 'powershell-engineer'
         }
 
         It 'die Routing-Tabelle des Orchestrators nennt jeden anderen Agent mit beiden Namen' {

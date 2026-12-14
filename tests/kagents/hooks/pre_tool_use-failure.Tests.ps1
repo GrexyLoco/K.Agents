@@ -100,13 +100,57 @@ Describe 'Fehler in einem Waechter (#306)' {
     }
     It 'HookHelpers.ps1 <_>: blockiert, statt still durchzulassen' -ForEach 'fehlt', 'Syntaxfehler', 'leer' {
         $hooks = New-BrokenPlugin 'HookHelpers' $_
-        Invoke-Shell 'git reset --hard' 'Bash' $hooks | Should -Match 'Secret Scanner: Pattern .Pruefung fehlgeschlagen'
+        $reason = Invoke-Shell 'git reset --hard' 'Bash' $hooks
+        $reason | Should -Match 'Secret Scanner: Pruefung nicht moeglich'
+        $reason | Should -Not -Match 'Entferne den Secret'
         $env:KAGENTS_SECRET_BYPASS = '1'
         try {
             # Der destructive-command-guard hat seine eigene grobe Pruefung und braucht die Hilfsdatei nicht
             Invoke-Shell 'git reset --hard' 'Bash' $hooks | Should -Match 'nicht verfuegbar'
             Invoke-Shell 'git push' 'Bash' $hooks | Should -Match 'releaseflow-guardrail konnte nicht pruefen'
         } finally { $env:KAGENTS_SECRET_BYPASS = $null }
+    }
+    It '<File> <State>, Werkzeug <Tool>: nennt die Datei und genau die Variablen, die zusammen aufheben (#308)' -TestCases @(
+        @{ File = 'HookHelpers'; State = 'fehlt'; Tool = 'PowerShell'; ToolInput = @{ command = 'git push --force' } }
+        @{ File = 'HookHelpers'; State = 'Syntaxfehler'; Tool = 'Bash'; ToolInput = @{ command = 'ls' } }
+        @{ File = 'HookHelpers'; State = 'leer'; Tool = 'Write'; ToolInput = @{ file_path = 'x.ps1'; content = 'x' } }
+        @{ File = 'secret-scanner'; State = 'fehlt'; Tool = 'Read'; ToolInput = @{ file_path = 'x.md' } }
+        @{ File = 'secret-scanner'; State = 'Ausnahme'; Tool = 'Bash'; ToolInput = @{ command = 'git reset --hard' } }
+        @{ File = 'releaseflow-guardrail'; State = 'Syntaxfehler'; Tool = 'Bash'; ToolInput = @{ command = 'git push' } }
+        @{ File = 'crossplatform-lint-guard'; State = 'exit 0'; Tool = 'Write'; ToolInput = @{ file_path = 'x.ps1'; content = 'x' } }
+    ) {
+        $hooks = New-BrokenPlugin $File $State
+        $json = ConvertTo-HookInput $Tool $ToolInput
+        $reason = Get-Reason (Invoke-Hook $json $hooks)
+        $reason | Should -Match 'kagents-Plugin ist beschaedigt'
+        $reason | Should -Match ([regex]::Escape("hooks/$File.ps1"))
+        $reason | Should -Not -Match 'Entferne den Secret'
+        $summary = @($reason -split "`n" | Where-Object { $_ -match 'kagents-Plugin ist beschaedigt' })
+        $summary.Count | Should -Be 1
+        $names = @([regex]::Matches($summary[0], '\b[A-Z_]+_BYPASS(?==1)') | ForEach-Object Value)
+        $names.Count | Should -BeGreaterThan 0
+        try {
+            foreach ($name in $names) {
+                Get-Reason (Invoke-Hook $json $hooks) | Should -Not -BeNullOrEmpty -Because "$name fehlt noch"
+                [Environment]::SetEnvironmentVariable($name, '1')
+            }
+            Get-Reason (Invoke-Hook $json $hooks) | Should -BeNullOrEmpty
+        } finally { foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) } }
+    }
+    It 'BashCommand.ps1 <_>: nennt bei einer Commit-Nummer die Datei statt nur ein Geheimnis (#308)' -ForEach 'fehlt', 'leer' {
+        $hooks = New-BrokenPlugin 'BashCommand' $_
+        $command = "git show $('a1' * 20)"
+        $reason = Invoke-Shell $command 'Bash' $hooks
+        $reason | Should -Match 'hooks/BashCommand\.ps1'
+        $reason | Should -Match 'beschaedigt'
+        $env:KAGENTS_SECRET_BYPASS = '1'
+        try { Invoke-Shell $command 'Bash' $hooks | Should -BeNullOrEmpty } finally { $env:KAGENTS_SECRET_BYPASS = $null }
+        Invoke-Shell $command | Should -BeNullOrEmpty
+    }
+    It 'ein echtes Geheimnis behaelt bei heilem Plugin seinen Hinweis (#308)' {
+        $reason = Invoke-Shell "echo $script:Token"
+        $reason | Should -Match 'Entferne den Secret'
+        $reason | Should -Not -Match 'beschaedigt'
     }
     It '<File> fehlt: blockiert riskante Befehle, laesst harmlose durch' -TestCases @(
         @{ File = 'BashCommand.ps1' }, @{ File = 'ExecutedCommand.ps1' }, @{ File = 'DestructiveCommand.ps1' }
@@ -180,6 +224,7 @@ function Invoke-SecretScannerGuard {
     $env:KAGENTS_DESTRUCTIVE_BYPASS = '1'
     $env:RELEASEFLOW_BYPASS = '1'
     $env:KAGENTS_TEST_TRACE = 'neu'
+    [Console]::OutputEncoding = [System.Text.Encoding]::Latin1
     $HookData['tool_name'] = 'Read'
     $HookData['tool_input']['command'] = 'ls'
 }
@@ -189,7 +234,7 @@ param([switch]$DefineOnly)
 function Invoke-DestructiveCommandGuard {
     param($HookData)
     $strict = try { $null = $gibtEsNicht; 'aus' } catch { 'an' }
-    "[ort=$((Get-Location).Path)][eap=$ErrorActionPreference][strict=$strict][env=$env:KAGENTS_TEST_TRACE][bypass=$env:KAGENTS_DESTRUCTIVE_BYPASS]"
+    "[ort=$((Get-Location).Path)][eap=$ErrorActionPreference][strict=$strict][env=$env:KAGENTS_TEST_TRACE][bypass=$env:KAGENTS_DESTRUCTIVE_BYPASS][enc=$([Console]::OutputEncoding.WebName)]"
 }
 '@
         Push-Location -LiteralPath $script:TempRoot
@@ -197,7 +242,7 @@ function Invoke-DestructiveCommandGuard {
             $expected = (Get-Location).Path
             $reason = Invoke-Shell 'gh pr create --base master; rm x' 'Bash' $hooks
         } finally { Pop-Location }
-        $reason | Should -Match ([regex]::Escape("[ort=$expected][eap=Stop][strict=an][env=][bypass=]"))
+        $reason | Should -Match ([regex]::Escape("[ort=$expected][eap=Stop][strict=an][env=][bypass=][enc=utf-8]"))
         $reason | Should -Match 'ReleaseFlow-Guardrail'
     }
     It 'globale Funktionen und Aliase eines Waechters wirken nicht auf die anderen: <_>' -ForEach @(

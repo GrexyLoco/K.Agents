@@ -45,7 +45,8 @@
     Eine Zuweisung, Option, Kopfzeile oder Anmeldung direkt davor blockiert immer, auch in git und gh:
     token=<hex>, TOKEN: "<hex>", --token <hex>, Authorization: Bearer <hex>, https://user:<hex>@host.
     Alles andere blockiert, auch echo <hex> und cache-key: <hex>. Laesst sich ein Befehl nicht sicher zerlegen,
-    gilt Regel 1 nicht. Scheitert die Pruefung selbst, wird blockiert.
+    gilt Regel 1 nicht. Scheitert die Pruefung selbst, wird blockiert; die Begruendung nennt dann die fehlende oder
+    defekte Datei des Plugins statt eines Geheimnisses (#308).
 
     Break-Glass-Anleitung:
         Wenn der Scanner einen legitimen Wert faelschlicherweise blockiert, kann der
@@ -75,6 +76,18 @@ param([switch]$DefineOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-RevisionCheck {
+    <#
+    .SYNOPSIS
+        Laesst sich BashCommand.ps1 laden? Ohne sie gilt jede Commit-Nummer in einem git-Befehl als Geheimnis.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    try { Import-HookLibrary -LibraryName 'BashCommand.ps1'; Test-Path Function:Get-RevisionCommandRange } catch { $false }
+}
+
 function Invoke-SecretScannerGuard {
     <#
     .SYNOPSIS
@@ -93,9 +106,19 @@ function Invoke-SecretScannerGuard {
     # --- tool_input pruefen: Zeichenketten vor der JSON-Umwandlung und JSON-Text (HookHelpers.ps1) ---
     # Scheitert die Pruefung selbst, wird blockiert: Exit-Code 1 liesse den Aufruf durch. Der Fehlertext bleibt ungenannt,
     # er koennte Teile der Eingabe enthalten.
-    $patternName = try { Find-SecretPattern -ToolName "$($HookData['tool_name'])" -ToolInput $HookData['tool_input'] } catch { 'Pruefung fehlgeschlagen' }
+    $failure = ''
+    $patternName = try { Find-SecretPattern -ToolName "$($HookData['tool_name'])" -ToolInput $HookData['tool_input'] } catch {
+        $failure = if (Test-Path Function:Get-HexSecretRange) { $_.Exception.GetType().Name } else { 'hooks/HookHelpers.ps1 fehlt oder ist defekt' }
+        'Pruefung fehlgeschlagen'
+    }
     if (-not $patternName) { return }
-    "Secret Scanner: Pattern '$patternName' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
+    if ($failure) {
+        "Secret Scanner: Pruefung nicht moeglich ($failure), deshalb ist der Aufruf blockiert. Der Fehler liegt im kagents-Plugin, nicht im Aufruf. Break-Glass: KAGENTS_SECRET_BYPASS=1"
+    } elseif ($patternName -eq 'Generic Hex Token' -and -not (Test-RevisionCheck)) {
+        "Secret Scanner: Pattern '$patternName' erkannt. Ob es nur eine Commit-Nummer ist, laesst sich nicht pruefen: Das kagents-Plugin ist beschaedigt (hooks/BashCommand.ps1 fehlt oder ist defekt). Plugin neu installieren oder aktualisieren. Break-Glass: KAGENTS_SECRET_BYPASS=1"
+    } else {
+        "Secret Scanner: Pattern '$patternName' erkannt. Entferne den Secret vor der Ausfuehrung. Break-Glass: KAGENTS_SECRET_BYPASS=1"
+    }
     Write-GuardEvent -EventName 'secret_scanner_block' -HookData $HookData -PatternName $patternName
 }
 

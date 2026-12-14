@@ -170,6 +170,21 @@ function Test-GitRevision {
     return ((Invoke-GitRaw -GitArgs @('rev-parse', '-q', '--verify', $Ref)).ExitCode -eq 0)
 }
 
+function Get-NextCallHint {
+    <#
+    .SYNOPSIS
+        Vorschlag fuer den naechsten Aufruf. -SourceBranch steht nur dabei, wenn die Quelle nicht der Standard master ist.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string]$ReleaseBranch, [string]$SourceBranch, [string]$Switches)
+
+    # PowerShell liest auch typografische Apostrophe als Ende des Textes: verdoppeln
+    $quote = { param($text) "'" + ($text -replace "['\u2018\u2019\u201A\u201B]", '$0$0') + "'" }
+    $source = if ($SourceBranch -cne 'master') { " -SourceBranch $(& $quote $SourceBranch)" }
+    "  .\Invoke-ReleaseConflictFix.ps1 -ReleaseBranch $(& $quote $ReleaseBranch)$source $Switches"
+}
+
 # ─── Phase 1: Prepare ───────────────────────────────────────────────────────
 
 function Invoke-Prepare {
@@ -225,7 +240,7 @@ function Invoke-Prepare {
 
     Write-Information '' -InformationAction Continue
     Write-Information "PHASE 1 COMPLETE — Konflikte in den obigen Dateien beheben, dann -Complete aufrufen:" -InformationAction Continue
-    Write-Information "  .\Invoke-ReleaseConflictFix.ps1 -ReleaseBranch '${ReleaseBranch}' -SourceBranch '${SourceBranch}' -Complete" -InformationAction Continue
+    Write-Information (Get-NextCallHint -ReleaseBranch $ReleaseBranch -SourceBranch $SourceBranch -Switches '-Complete') -InformationAction Continue
 }
 
 # ─── Phase 2: Pruefungen ────────────────────────────────────────────────────
@@ -510,7 +525,8 @@ function Invoke-Complete {
         Write-Information "PHASE 2 COMPLETE — Branch '${branch}' gepusht, kein PR angelegt." -InformationAction Continue
         Write-Information "Naechster Schritt: auto-pr.yml legt den PR an. Nach dem Freeze zielt er auf ${ReleaseBranch}." -InformationAction Continue
         Write-Information "Vor dem Freeze zielt auto-pr.yml auf dev/vX.Y.Z; der Fix kaeme dann nicht in den Release-Branch." -InformationAction Continue
-        Write-Information "In dem Fall und in Repos ohne auto-pr.yml: -Complete -CreatePr erneut aufrufen." -InformationAction Continue
+        Write-Information "In dem Fall und in Repos ohne auto-pr.yml -Complete mit -CreatePr erneut aufrufen:" -InformationAction Continue
+        Write-Information (Get-NextCallHint -ReleaseBranch $ReleaseBranch -SourceBranch $SourceBranch -Switches '-Complete -CreatePr') -InformationAction Continue
         return
     }
 

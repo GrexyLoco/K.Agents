@@ -10,7 +10,7 @@
 6. Aktualisiere `README.md` (Agents-Tabelle)
 7. Prüfe den Kopf: `./scripts/Test-PluginFrontmatter.ps1 -PluginRoot plugins/kagents` (läuft auch im Quality Gate)
 
-Unter `plugins/kagents/agents/` liegen nur Agent-Dateien: Claude Code lädt dort jede `*.md`, auch aus Unterordnern. Evals gehören nach `evals/kagents/[name]/`, Tests nach `tests/kagents/`: Alles unter `plugins/kagents/` wird mit jeder Installation ausgeliefert.
+Unter `plugins/kagents/agents/` liegen nur Agent-Dateien: Claude Code lädt dort jede `*.md`, auch aus Unterordnern. Evals gehören nach `evals/kagents/[name]/`, Tests nach `tests/kagents/`: Alles unter `plugins/kagents/` wird mit jeder Installation ausgeliefert. `scripts/tests/Test-PluginPackage.Tests.ps1` schlägt fehl, wenn dort eine Test- oder Eval-Datei landet.
 
 ### 1.1.1 `tools` und `model`
 
@@ -23,6 +23,7 @@ model: opus
 
 - Zuordnung der Namen: [INSTALLATION.md](INSTALLATION.md#188-tool-namen-und-modelle)
 - Ohne `edit` kein `Edit`, `Write` oder `NotebookEdit`
+- MCP-Werkzeuge nur von Servern aus `plugins/kagents/.mcp.json`, als `mcp__plugin_kagents_<server>__<werkzeug>` und `mcp__<server>__<werkzeug>`. Die gültigen Werkzeuge stehen in `scripts/Test-PluginFrontmatter.ps1`
 - `model` ist genau ein Wert: `opus`, `sonnet`, `haiku`, `fable`, `inherit` oder eine volle Kennung wie `claude-opus-5-5`. Ein Anzeigename (`Claude Opus 4.6`) verhindert in Claude Code den Start, eine Liste wird ignoriert
 - Keine lokalen Modellnamen (`local-…`)
 

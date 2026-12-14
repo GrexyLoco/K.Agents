@@ -6,7 +6,7 @@ skills:
   - github-actions-architecture
   - powershell-module-design
   - releaseflow-coding-patterns
-tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']
+tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch']
 model: sonnet
 handoffs:
   - label: Tests schreiben (Pester)
@@ -98,7 +98,7 @@ Dieses Ökosystem nutzt K.Actions.ReleaseFlow als Referenzimplementierung. Halte
 
 ## 1.7 MCP-Tools
 
-- **Microsoft Learn MCP:** Verwende den Microsoft Learn MCP für PowerShell-Cmdlet-Referenzen, Modul-Dokumentation und GitHub Actions Workflow-Syntax.
+- **Microsoft Learn MCP:** Suche mit `microsoft_docs_search`, Code-Beispiele mit `microsoft_code_sample_search`, ganze Seiten mit `microsoft_docs_fetch`. Verwende sie für PowerShell-Cmdlet-Referenzen, Modul-Dokumentation und GitHub Actions Workflow-Syntax.
 
 ## 1.8 Workflow
 

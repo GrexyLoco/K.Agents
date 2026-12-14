@@ -236,13 +236,20 @@ Das Plugin registriert **Guards** (präventive Prüfungen vor einem Tool-Aufruf)
 
 `hooks.json` hat dafür genau einen Eintrag ohne Matcher: `pre_tool_use.ps1`. Er führt alle Prüfungen in **einem** PowerShell-Prozess aus, entscheidet nach dem Werkzeug, welche Guards prüfen, und gibt höchstens eine Antwort (bei mehreren Blockaden mit allen Begründungen). Jeder Guard bleibt eine eigene Datei und lässt sich weiterhin allein starten. Ein Befehl im Werkzeug `Monitor` wird wie `Bash` geprüft.
 
-Kann ein Guard nicht prüfen (Datei fehlt oder ist defekt, Fehler, nicht lesbare Eingabe), blockiert der Aufruf mit Angabe des Grunds; die übrigen Guards prüfen trotzdem.
+Kann ein Guard nicht prüfen (Datei fehlt oder ist defekt, Fehler), prüfen die übrigen trotzdem:
+
+- Der `secret-scanner` blockiert dann jeden Aufruf.
+- Die anderen Guards blockieren nur, wenn ihre schnelle Vorprüfung anschlägt: ein riskantes Wort im Befehl, `git push` oder `gh pr …`, das Schreiben einer `.ps1`-Datei. Harmlose Aufrufe laufen weiter.
+- Ist die Eingabe nicht lesbar, blockiert der Aufruf immer.
+- Die Antwort nennt den Grund. Liegt es an einer Datei des Plugins, nennt sie auch die Datei und die Bypass-Variablen, die zusammen die Blockade aufheben.
+
+**Ganz ohne Prüfung** läuft ein Aufruf, wenn `pwsh` fehlt oder `pre_tool_use.ps1` selbst nicht vorhanden oder defekt ist: Claude Code meldet dann höchstens einen Hook-Fehler und blockiert nicht.
 
 | Guard | Werkzeuge | Prüft | Break-Glass |
 |-------|---------|-------|-------------|
 | `secret-scanner.ps1` | — (alle Tools) | Secrets/Tokens im Tool-Input (API-Keys, GitHub-Token der Präfixe `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` auch im langen App-Token-Format, Passwörter, Zertifikate; in den Shell-Werkzeugen zusätzlich Hexfolgen ab 40 Zeichen. Genau 40 oder 64 Zeichen sind erlaubt, wenn sie erkennbar eine Commit-Nummer oder Prüfsumme sind: in `git`- und `gh`-Befehlen, hinter `sha=`, `ref=`, `sha256:` u. ä., in Pfaden wie `owner/repo@…` und `/commit/…`, bei `sha256sum` und `Get-FileHash`. `token=…`, `--token …`, `Authorization: Bearer …` und `https://user:…@host` blockieren immer) | `KAGENTS_SECRET_BYPASS=1` |
 | `destructive-command-guard.ps1` | `Bash\|PowerShell` | Destruktive Shell-Kommandos (`rm -rf` auf Wurzel, Laufwerk, Heimat-, persönliche und Systemordner, `git push --force` auch als `-f` oder `+branch`, `git reset --hard` auch mit `git -C`, `git clean -f` und `find -delete` auf geschützte Ordner, `chmod 777`, `Format-Volume`, `DROP TABLE` etc.; Text von Datenbefehlen wie `grep`, `echo`, `git commit` oder `gh` zählt nicht, außer der Befehl enthält etwas, das Text ausführt (`bash`, `eval`, `ssh`, Skriptdatei …), oder gibt ihn an ein anderes Programm weiter; im PowerShell-Werkzeug zusätzlich `Remove-Item -Recurse -Force` auf dieselben Ordner; Text, der dort nur in eine Datei geschrieben wird, zählt nicht) | `KAGENTS_DESTRUCTIVE_BYPASS=1` |
-| `releaseflow-guardrail.ps1` | `Bash\|PowerShell` | Direkte `gh pr create/merge` auf master ohne ReleaseFlow-Pfad; `git push` auf `feature/*` und `fix/*` ohne aktiven Release-Train. Es zählen nur Befehle, die ausgeführt würden, auch `git -C <pfad> push` und `bash -c "…"`; bloßer Text (Suchmuster, Commit-Nachricht, Vorgangstext) blockiert nicht | `RELEASEFLOW_BYPASS=1` |
+| `releaseflow-guardrail.ps1` | `Bash\|PowerShell` | Direkte `gh pr create/merge` auf master ohne ReleaseFlow-Pfad; `git push` auf `feature/*` und `fix/*` ohne aktiven Release-Train, nach dem Freeze auch `feature/*` mit Train. Das gilt auch in Unterordnern des Repos. Es zählen nur Befehle, die ausgeführt würden, auch `git -C <pfad> push` und `bash -c "…"`; bloßer Text (Suchmuster, Commit-Nachricht, Vorgangstext) blockiert nicht | `RELEASEFLOW_BYPASS=1` |
 | `crossplatform-lint-guard.ps1` | `Write` | Cross-Platform-Probleme in `.ps1`-Dateien (`Write-Host`, Hardcoded-Pfade etc.) | `KAGENTS_LINT_BYPASS=1` |
 | `pre_tool_call.ps1` | `Bash\|PowerShell\|Write\|Edit\|NotebookEdit` | Kein Block — Logging + Session-Wechsel-Erkennung (Session Summary) | — |
 
@@ -273,7 +280,7 @@ Die Hooks sind in `plugins/kagents/hooks/hooks.json` (Claude Code Format) defini
 - **Eine dieser Dateien ist nicht lesbar:** Das Skript ändert ebenfalls nichts (Exit-Code 4).
 - **`-Force`:** trägt in beiden Fällen trotzdem ein. Zum Ersetzen älterer Einträge ist es nicht nötig: Einträge früherer Versionen werden immer ersetzt, ein zweiter Lauf ändert nichts, fremde Hooks bleiben.
 - **Nicht erkannt** werden Plugins aus verwalteten Richtlinien, `--plugin-dir`, `~/.claude/skills` oder einem claude.ai-Konto, Plugins aus einem Marktplatz mit lokalem Pfad ohne Eintrag in `installed_plugins.json` sowie ein eigener Ordner in `CLAUDE_CONFIG_DIR`.
-- **Worktree unter Windows:** Die Erkennung liest dort unter Umständen die `.claude/settings.local.json` des Haupt-Checkouts. Passt das Ergebnis nicht, hilft `-Force` oder `-Scope user`.
+- **Worktree unter Windows oder Unterordner eines Repos:** Die Erkennung liest dort unter Umständen andere Projekt-Einstellungen als Claude Code, im Worktree die `.claude/settings.local.json` des Haupt-Checkouts. Verweigert das Skript zu Unrecht, hilft `-Force`. Trägt es ein, obwohl das Plugin aktiv ist, entfernt `-Uninstall` mit demselben `-Scope` wie bei der Installation die Einträge wieder: `-Uninstall -Scope project`, ohne `-Scope` installiert nur `-Uninstall`.
 - **Alte Einträge neben dem aktiven Plugin:** Das Skript nennt sie, lässt sie aber stehen. Sie laufen doppelt; entfernen mit `Install-Hooks.ps1 -Uninstall`.
 
 #### Git Hook (commit-msg)
@@ -531,7 +538,10 @@ Alle Programme nutzen dieselben Agent-Dateien. Das Feld `tools` nennt deshalb di
 | `edit` | `Edit`, `Write` |
 | `execute` | `Bash`, `PowerShell` |
 | `web` | `WebFetch`, `WebSearch` |
+| — (nur vier Agents) | `mcp__plugin_kagents_microsoftdocs__…` und `mcp__microsoftdocs__…` (siehe unten) |
 | `agent` (nur Orchestrator) | `Agent`, dazu `Read`, `Grep`, `Glob` |
+
+`azure-specialist`, `database-engineer`, `dotnet-developer` und `powershell-engineer` nennen die drei Werkzeuge des Microsoft-Learn-Servers. In Claude Code heißen sie mit Plugin `mcp__plugin_kagents_microsoftdocs__<werkzeug>` ([Quelle](https://code.claude.com/docs/en/mcp#plugin-mcp-tool-names)); wer denselben Server selbst einrichtet, bekommt `mcp__microsoftdocs__<werkzeug>`. Beide Formen stehen in der Liste: Claude Code startet einen Agent, solange ein Eintrag passt, und Copilot ignoriert unbekannte Namen ([Quelle](https://docs.github.com/en/copilot/reference/custom-agents-configuration)).
 
 Agents ohne `edit` haben kein Datei-Schreibwerkzeug. Mit `execute` können sie trotzdem Befehle ausführen.
 

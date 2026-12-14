@@ -180,6 +180,29 @@ Describe 'Invoke-ReleaseConflictFix Nachbesserungen' {
         }
     }
 
+    Context 'Vorschlag fuer den naechsten Aufruf (#308)' {
+        It 'Quelle <Source>: -Prepare und -Complete schlagen einen Aufruf vor, der dieselbe Quelle nutzt' -TestCases @(
+            @{ Source = 'master'; Expected = '' }
+            @{ Source = 'main'; Expected = " -SourceBranch 'main'" }
+            @{ Source = "hotfix/it's"; Expected = " -SourceBranch 'hotfix/it''s'" }
+        ) {
+            Enter-Repo
+            if ($Source -ne 'master') { Invoke-RepoGit $script:Repo.Work @('push', 'origin', "master:refs/heads/$Source") | Out-Null }
+            $out = Invoke-Prepare -ReleaseBranch 'release/v1.0.0' -SourceBranch $Source 6>&1 | Out-String -Width 4000
+            $out | Should -Match ([regex]::Escape(".\Invoke-ReleaseConflictFix.ps1 -ReleaseBranch 'release/v1.0.0'$Expected -Complete"))
+            Set-Content -LiteralPath (Join-Path $script:Repo.Work 'f.txt') -Value 'geloest' -NoNewline
+            $out = Invoke-Complete -ReleaseBranch 'release/v1.0.0' -SourceBranch $Source 6>&1 | Out-String -Width 4000
+            $out | Should -Match ([regex]::Escape(".\Invoke-ReleaseConflictFix.ps1 -ReleaseBranch 'release/v1.0.0'$Expected -Complete -CreatePr"))
+            # Der Vorschlag ist gueltiges PowerShell und nennt genau diese Quelle
+            $line = @($out -split '\r?\n' | Where-Object { $_ -match 'Invoke-ReleaseConflictFix\.ps1' })[0].Trim()
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$null, [ref]$errors)
+            $errors | Should -BeNullOrEmpty
+            $values = @($ast.EndBlock.Statements[0].PipelineElements[0].CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] } | ForEach-Object Value)
+            if ($Source -eq 'master') { $values | Should -Not -Contain 'master' } else { $values | Should -Contain $Source }
+        }
+    }
+
     Context 'Wiederholung und Zustandspruefung' {
         It '-Complete gefolgt von -Complete -CreatePr ueberspringt den Commit und legt den PR an' {
             Enter-Repo

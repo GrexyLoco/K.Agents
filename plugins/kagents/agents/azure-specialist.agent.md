@@ -4,7 +4,7 @@ description: "Azure resources, .NET Aspire integration, Application Insights, Op
 skills:
   - azure-monitoring
   - aspire-architecture
-tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']
+tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch']
 model: sonnet
 handoffs:
   - label: .NET-Integration implementieren
@@ -66,7 +66,7 @@ Jede Empfehlung einer Azure-Ressource MUSS dieses Format enthalten:
 
 ## 1.4 MCP-Tools
 
-- **Microsoft Learn MCP:** Verwende den Microsoft Learn MCP für aktuelle Azure-Service-Dokumentation, Aspire-Integrations-Referenzen, Pricing-Details und OpenTelemetry-Konfigurationsbeispiele.
+- **Microsoft Learn MCP:** Suche mit `microsoft_docs_search`, Code-Beispiele mit `microsoft_code_sample_search`, ganze Seiten mit `microsoft_docs_fetch`. Verwende sie für aktuelle Azure-Service-Dokumentation, Aspire-Integrations-Referenzen, Pricing-Details und OpenTelemetry-Konfigurationsbeispiele.
 
 ## 1.5 Workflow
 

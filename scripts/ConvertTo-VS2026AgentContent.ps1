@@ -17,7 +17,7 @@
     beide nicht kennt (siehe Kommentare unten).
 
     MCP-Tools (z. B. Microsoft Learn) werden automatisch entdeckt und muessen NICHT
-    in der tools:-Zeile aufgefuehrt werden. GitHub laeuft ueber die gh-CLI, nicht
+    in der tools:-Zeile aufgefuehrt werden; die Claude-Code-Namen (mcp__...) fallen weg. GitHub laeuft ueber die gh-CLI, nicht
     ueber einen MCP-Server (#284).
 
     Referenz: https://docs.github.com/en/copilot/reference/custom-agents-configuration#tools
@@ -72,7 +72,7 @@ function ConvertTo-VS2026AgentContent {
     # Tool-Namen aus dem YAML-Array parsen und Claude-Code-Namen entfernen
     $tools = @($toolsList -split ',' | ForEach-Object {
         $_.Trim().Trim("'").Trim('"')
-    } | Where-Object { $_ -and $_ -cnotin $script:VS2026DropTools })
+    } | Where-Object { $_ -and $_ -cnotin $script:VS2026DropTools -and $_ -cnotlike 'mcp__*' })
 
     if ($tools.Count -eq 0) {
         # Keine Tools uebrig → tools-Zeile entfernen
