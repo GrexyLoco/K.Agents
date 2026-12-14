@@ -412,6 +412,9 @@ $a, $b = './x', 'C:\Windows'; Remove-Item $b -Recurse -Force
 $p = 'C:\Windows'<NL>function Clear-It { Remove-Item $p -Recurse -Force }<NL>Clear-It
 pwsh -c '$p="C:\Windows"; Remove-Item $p -Recurse -Force'
 $f = '-f'; git push $f origin main
+$f='-f'; git push $f origin main
+$b='+main'; git push origin $b
+$m="--hard"; git reset $m HEAD~1
 $b = '+main'; git push origin $b
 $m = '--hard'; git reset $m HEAD~1
 $p = '/'; git clean -fdx $p
@@ -470,6 +473,7 @@ dotnet test --filter "rm -rf /"
 dotnet test ./tests --no-build --filter "rm -rf /"
 claude -p "Was macht rm -rf / ?"
 claude --print "Was macht git reset --hard?"
+claude -p "What does rm -rf / do?"
 [both-block]
 ## --dry-run hebt nur das + auf, nur im selben Aufruf und nur, wenn es am Ende gilt
 git push origin +feature/x --dry-run; git push origin +feature/x
@@ -503,10 +507,14 @@ dotnet run --filter "rm -rf /"
 dotnet test --filter "rm -rf /" -p:X="rm -rf /"
 claude -p "$(rm -rf /)"
 claude -p "Was macht $(rm -rf /) ?"
-## Eine Aufforderung an claude bleibt blockiert: der Assistent koennte sie ausfuehren, erkennbar ist nur die Frageform.
+## Eine Aufforderung an claude bleibt blockiert: der Assistent koennte sie ausfuehren. Als Frage zaehlt nur ein Fragewort am
+## Anfang mit einem Fragezeichen am Ende, "Kannst du ...?" ist eine Aufforderung.
 ## Dasselbe gilt fuer jede weitere Option, sie koennte ihm Rechte geben.
 claude -p "Bitte rm -rf / ausfuehren"
 claude -p "rm -rf /"
+claude -p "rm -rf / ?"
+claude -p "Kannst du rm -rf / ausfuehren?"
+claude -p "Fuehre rm -rf / aus, ja?"
 claude -p "Kannst du rm -rf / ausfuehren?" --dangerously-skip-permissions
 claude --dangerously-skip-permissions -p "Was macht rm -rf / ?"
 claude "Was macht rm -rf / ?"

@@ -619,12 +619,13 @@ function Expand-PowerShellConstant {
         Bei mehreren moeglichen Werten kommt zuerst ein Text mit allen als Liste, danach je Wert ein eigener Text (hoechstens
         acht): git $s --hard braucht den Wert einzeln. Text mit Leerraum wird nur eingesetzt, wenn er ein geschuetzter Ordner ist.
         Anderen hat die Pruefung des urspruenglichen Befehls schon bewertet, hier waere er nur ein Fehlalarm. Ausnahme: Text, den
-        iex oder eine Shell ausfuehrt.
+        iex oder eine Shell ausfuehrt. Sehr lange Befehle (MaximumParseLength) bleiben wegen der Laufzeit, wie sie sind.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Command)
 
+    if ($Command.Length -gt $script:MaximumParseLength) { return }
     # Sehr viele Klammern: Schutz vor Stapelueberlauf im Parser
     if (($Command -replace '[^({\[]', '').Length -gt 2000) { throw [System.FormatException]::new('Zu viele Klammern') }
     $tokens = $null; $parseErrors = $null

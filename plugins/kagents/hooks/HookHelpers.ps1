@@ -339,14 +339,19 @@ function Test-ConstantHint {
     .SYNOPSIS
         Billige Vorpruefung: koennte ein PowerShell-Befehl einen geprueften Befehl aus Variablen zusammensetzen (#315)?
         Nur dann laedt der Waechter Find-ConstantCommand.
+    .DESCRIPTION
+        Der riskante Teil muss irgendwo im Text stehen, auch als Wert: -r oder Recurse beim Loeschen, -f, --hard, +branch bei
+        git. git push origin $b und Remove-Item $f kosten so nichts.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([AllowNull()][AllowEmptyString()][string]$Command)
 
     if ($Command -notmatch '\$|@\w' -or $Command -notmatch '=|\||\bin\b') { return $false }
-    $Command -match '\b(?:remove-item|rm|ri|del|rd|rmdir|erase|chmod|format-volume)\b|directory\]::delete|(?<!\w)-delete\b' -or
-        ($Command -match '\bgit\b' -and $Command -match '\b(?:push|reset|clean)\b')
+    if ($Command -match '\bchmod\b|directory\]::delete|(?<!\w)-delete\b') { return $true }
+    if ($Command -match '\b(?:remove-item|rm|ri|del|rd|rmdir|erase)\b' -and $Command -match '-r|\brecurse\b') { return $true }
+    $Command -match '\bgit\b' -and $Command -match '\b(?:push|reset|clean)\b' -and
+        $Command -cmatch '[\s"''`,(]["''\\]*(?:-[a-zA-Z]*f|--(?:forc?|force|h(?:a|ar|ard)?)(?![\w-])|\+["''\w$])'
 }
 
 function Get-DestructivePattern {

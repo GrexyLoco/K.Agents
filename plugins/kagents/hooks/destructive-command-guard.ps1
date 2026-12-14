@@ -45,7 +45,7 @@
         unbekannten Programm (dotnet build && git commit -m "..."). Sie zaehlen wieder, wenn im Befehl etwas Text ausfuehrt
         (bash, eval, ssh, xargs, python -c, Skriptdatei ...) oder die Ausgabe an ein anderes Programm geht.
         Harmlos sind auch git push origin +branch --dry-run, python -c "print('...')" mit festem Text, der Suchausdruck in
-        dotnet test --filter "..." und eine Frage in claude -p "...?" ohne weitere Optionen (#315). Eine Aufforderung an claude
+        dotnet test --filter "..." und eine Frage in claude -p "Was ...?" ohne weitere Optionen (#315). Eine Aufforderung an claude
         blockiert weiter: der Assistent koennte den Befehl ausfuehren.
         Im PowerShell-Werkzeug blockiert auch Text nicht, der nur in eine Datei geschrieben wird ('...' | Set-Content x.md),
         solange daneben nur Befehle von einer kurzen Liste laufen (Dateien schreiben, git, gh issue/pr, Ausgabe).
