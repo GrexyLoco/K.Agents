@@ -53,6 +53,8 @@ $script:GitSafeConfigPattern = '^(?:user|commit|color|advice|i18n|core\.(?:quote
 $script:ShellCommands = 'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell', 'cmd', 'wsl', 'ssh', 'xargs', 'eval'
 $script:ExecutorCommands = '.', 'source', 'su', 'watch', 'parallel', 'at', 'batch', 'crontab', 'trap'
 $script:InterpreterPattern = '^(?:python[\d.]*|py|node|perl|ruby|php)$'
+# python -c "print('...')" gibt nur festen Text aus. Bewusst eng: jeder andere Code koennte etwas ausfuehren (#315)
+$script:PrintOnlyPattern = '^\s*print\(\s*(?:''[^''\\$`\n]*''|"[^"\\$`\n]*")\s*\)\s*;?\s*$'
 $script:ScriptExecutePattern = '\bsystem\b|popen|spawn|subprocess|child_process|exec|\beval\b|\bpty\b'
 
 # Vorangestellte Befehle, Schluesselwoerter und Befehle, die Text in eine Variable legen
@@ -748,6 +750,7 @@ function Get-CommandKind {
     if ($leaf -match $script:InterpreterPattern) {
         # Ein Modul (python -m pytest) oder die Versionsabfrage ist ein Programm, alles andere fuehrt Text aus
         if ($Arguments.Count -gt 0 -and $Arguments[0] -cmatch '^(?:-m|-V|-v|--version)$') { return 'unknown' }
+        if ($leaf -match '^py' -and $Arguments.Count -eq 2 -and $Arguments[0] -ceq '-c' -and $Arguments[1] -cmatch $script:PrintOnlyPattern) { return 'data' }
         return 'executor'
     }
     if ($leaf -cin $script:DataCommands) { return 'data' }
@@ -769,6 +772,30 @@ function Get-CommandKind {
     # sudo -u x bash, docker exec box sh: die Shell steht hinter eigenen Optionen
     foreach ($argument in $Arguments) { if (($argument -replace '^.*[\\/]', '' -replace '\.exe$', '') -cin $script:ShellCommands) { return 'executor' } }
     'unknown'
+}
+
+function Get-PlainTextIndex {
+    <#
+    .SYNOPSIS
+        Liefert die Stelle eines Arguments, das ein Programm nur als Text liest, sonst -1 (#315).
+    .DESCRIPTION
+        dotnet test --filter "..." ist ein Suchausdruck, claude -p "...?" ohne weitere Optionen eine Frage. Eine Aufforderung
+        an claude und jede weitere Option (--dangerously-skip-permissions) zaehlen nicht dazu: der Assistent koennte den
+        Befehl aus dem Text ausfuehren.
+    .PARAMETER Words
+        Name und Argumente mit Value und Dynamic.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param([AllowEmptyCollection()][object[]]$Words)
+
+    $index = -1
+    if ($Words.Count -eq 3 -and $Words[0].Value -ceq 'claude' -and $Words[1].Value -cin '-p', '--print' -and $Words[2].Value -match '^[^\r\n]*\?\s*$') { $index = 2 }
+    elseif ($Words.Count -gt 3 -and $Words[0].Value -ceq 'dotnet' -and $Words[1].Value -ceq 'test') {
+        for ($i = 2; $i + 1 -lt $Words.Count -and $Words[$i].Value -cne '--'; $i++) { if ($Words[$i].Value -ceq '--filter') { $index = $i + 1; break } }
+    }
+    if ($index -ge 0 -and ($Words[$index].Dynamic -or $Words[$index].Value -match '[$`]')) { return -1 }
+    $index
 }
 
 function Get-BashSegmentInfo {
@@ -1168,6 +1195,9 @@ function Get-PowerShellScan {
             }
             # Ausgabe in einer Variable oder als Argument eines anderen Befehls
             for ($parent = $call.Parent; $safe -and $parent; $parent = $parent.Parent) {
+                # (echo '...') | x: die Klammer gibt die Ausgabe an die naechste Stufe weiter (#315)
+                if ($parent -ne $pipeline -and $parent -is [System.Management.Automation.Language.PipelineAst] -and $parent.PipelineElements.Count -gt 1 -and
+                    @($parent.PipelineElements | Select-Object -Skip 1 | Where-Object { -not $calls.ContainsKey($_) -or $calls[$_] -ne 'data' }).Count -gt 0) { $safe = $false }
                 if ($parent -is [System.Management.Automation.Language.AssignmentStatementAst] -or
                     $parent -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -or
                     ($calls.ContainsKey($parent) -and $calls[$parent] -ne 'data')) { $safe = $false }
@@ -1176,6 +1206,17 @@ function Get-PowerShellScan {
             foreach ($el in $call.CommandElements) {
                 if (Test-QuotedConstantString -Ast $el) { Hide-TextRange $chars $el.Extent.StartOffset $el.Extent.EndOffset $null '_' }
             }
+        }
+        $unknown = @(foreach ($call in $order) { if ($calls[$call] -eq 'unknown') { $call } })
+        # Nur, wenn der Aufruf fuer sich steht: keine Pipe, Umleitung, Zuweisung oder Klammer
+        if ($unknown.Count -eq 1 -and "$($unknown[0].GetCommandName())" -cin 'dotnet', 'claude' -and $unknown[0].Redirections.Count -eq 0 -and
+            $unknown[0].Parent.PipelineElements.Count -eq 1 -and $unknown[0].Parent.Parent -is [System.Management.Automation.Language.NamedBlockAst]) {
+            $elements = $unknown[0].CommandElements
+            $index = Get-PlainTextIndex -Words @(foreach ($el in $elements) {
+                    $isConstant = $el -is [System.Management.Automation.Language.StringConstantExpressionAst] -or (Test-QuotedConstantString -Ast $el)
+                    [pscustomobject]@{ Value = if ($isConstant) { $el.Value } else { $el.Extent.Text }; Dynamic = -not $isConstant }
+                })
+            if ($index -ge 0) { Hide-TextRange $chars $elements[$index].Extent.StartOffset $elements[$index].Extent.EndOffset $null '_' }
         }
     }
     $result.Text = [string]::new($chars)
@@ -1204,6 +1245,15 @@ function Get-BashScan {
     $fill = [char]'_'
     foreach ($comment in $parsed.Comments) { Hide-TextRange $chars $comment[0] $comment[1] $null ' ' }
     foreach ($segment in $parsed.Segments) {
+        if ($segment.Info.Kind -eq 'unknown' -and $segment.Info.Name -cin 'dotnet', 'claude') {
+            $words = @(foreach ($word in $segment.Words) { if (-not $word.Redirect) { $word } })
+            $index = Get-PlainTextIndex -Words $words
+            # Nur neben Datenbefehlen und nur, wenn die Ausgabe nicht in eine Datei, Gruppe oder Ersetzung geht
+            if ($index -ge 0 -and -not $parsed.GroupPipe -and -not $segment.Owner -and -not $segment.Info.WritesFile -and
+                @($parsed.Segments | Where-Object { $_.Info.Kind -ne 'data' }).Count -eq 1) {
+                Hide-TextRange $chars $words[$index].Start $words[$index].End $null '_'
+            }
+        }
         # Ziele von rm mit Leerraum sind oben als Wort geprueft. Im Text zerfielen sie in falsche Ziele.
         $isRemove = $segment.Info.Name -ceq 'rm'
         if (-not $segment.Exempt -and -not $isRemove) { continue }

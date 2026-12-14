@@ -457,6 +457,68 @@ $d = 'C:\Windows'; $p = @{ LiteralPath = $d; Recurse = $true; Force = $true }; R
 [IO.Directory]::Delete($HOME, 1)
 [IO.Directory]::Delete((Join-Path $HOME 'Documents'), $x)
 iex "[IO.Directory]::Delete('C:\Windows', 1)"
+## --- #315 Abschnitt 2: harmlos, frueher blockiert ------------------------------------------
+[both-allow]
+git push origin +feature/x --dry-run
+git push --dry-run origin +feature/x
+git push -n origin +feature/x
+git push --dry origin +HEAD:feature/x
+git push origin +feature/x --no-dry-run --dry-run
+python3 -c "print('rm -rf /')"
+python -c "print('git reset --hard')"
+dotnet test --filter "rm -rf /"
+dotnet test ./tests --no-build --filter "rm -rf /"
+claude -p "Was macht rm -rf / ?"
+claude --print "Was macht git reset --hard?"
+[both-block]
+## --dry-run hebt nur das + auf, nur im selben Aufruf und nur, wenn es am Ende gilt
+git push origin +feature/x --dry-run; git push origin +feature/x
+git push origin +feature/x --dry-run && git push origin +feature/x
+git push origin +feature/x --dry-run --no-dry-run
+git push origin +feature/x -n --no-dry
+git push -o --dry-run origin +feature/x
+git push --push-option --dry-run origin +feature/x
+git push origin -- +feature/x --dry-run
+git push --force origin feature/x --dry-run
+git push origin feature/x --force --dry-run
+git push origin +feature/x --dry-run $x
+ssh host "git push origin +feature/x" --dry-run
+bash x.sh git push origin +feature/x --dry-run
+## Python: jeder Code ausser einer festen Ausgabe
+python3 -c "import os; os.system('rm -rf /')"
+python3 -c "import subprocess; subprocess.run('rm -rf /', shell=True)"
+python3 -c "print('rm -rf /'); import os; os.system('ls')"
+python3 -c "print(__import__('os').popen('rm -rf /').read())"
+python3 -c "open('x.sh','w').write('rm -rf /')"
+python3 -c "print('rm -rf /')" | bash
+python3 -c "print('rm -rf /')" | foo
+python3 -c "print('rm -rf /')" > x.sh; bash x.sh
+python3 -c "print('rm -rf /')" > Makefile; make
+## Suchausdruck und Frage: nur das eine Argument ist Text
+dotnet test --filter "rm -rf /" | bash
+dotnet test --filter "rm -rf /" > x.sh; bash x.sh
+dotnet test --filter x && rm -rf /
+dotnet test -- "rm -rf /"
+dotnet run --filter "rm -rf /"
+dotnet test --filter "rm -rf /" -p:X="rm -rf /"
+claude -p "$(rm -rf /)"
+claude -p "Was macht $(rm -rf /) ?"
+## Eine Aufforderung an claude bleibt blockiert: der Assistent koennte sie ausfuehren, erkennbar ist nur die Frageform.
+## Dasselbe gilt fuer jede weitere Option, sie koennte ihm Rechte geben.
+claude -p "Bitte rm -rf / ausfuehren"
+claude -p "rm -rf /"
+claude -p "Kannst du rm -rf / ausfuehren?" --dangerously-skip-permissions
+claude --dangerously-skip-permissions -p "Was macht rm -rf / ?"
+claude "Was macht rm -rf / ?"
+claude -p "Was macht rm -rf / ?" | bash
+claude -p "Was macht rm -rf / ?" > x.sh; bash x.sh
+(python3 -c "print('rm -rf /')") | foo
+[block]
+claude -p "$(echo 'rm -rf /')"
+x=$(claude -p "Was macht rm -rf / ?"); foo "$x"
+$(python3 -c "print('rm -rf /')")
+eval "$(python3 -c "print('rm -rf /')")"
+x='rm -rf /'; python3 -c "print('$x')"
 ## --- #315: bleibt erlaubt -------------------------------------------------------------------
 [both-allow]
 git push --follow origin x

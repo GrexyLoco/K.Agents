@@ -40,10 +40,13 @@ function Find-DestructiveGitCall {
     <#
     .SYNOPSIS
         Prueft die Argumente von git: push mit Zwang, reset --hard, clean auf geschuetzte Ordner.
+    .DESCRIPTION
+        --dry-run hebt nur ein +branch auf (#315). Nicht, wenn --no-dry-run folgt, ein Wort unbekannt ist oder der Text kein
+        sicher gelesener Befehl ist (FreeText): dort koennte --dry-run zu einem anderen Programm gehoeren.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments)
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments, [switch]$FreeText)
 
     # Globale Optionen vor dem Unterbefehl. Eine Variable dort kann leer sein.
     $folders = [System.Collections.Generic.List[string]]::new()
@@ -60,9 +63,11 @@ function Find-DestructiveGitCall {
     if ($command -ceq 'push') {
         $push = Read-GitPushArgument -Words $rest
         if ($push.Options -ccontains 'force') { return 'git push --force' }
+        $dryRun = @($push.Options -cmatch '^(?:no-)?dry-run$')
+        $isDryRun = -not $FreeText -and $dryRun.Count -gt 0 -and $dryRun[-1] -ceq 'dry-run' -and -not ($rest -match '^[$@({]')
         foreach ($word in $push.Arguments) {
             # Schalter hinter -- sind fuer git Branches. Sie zaehlen weiter, falls der Text anders gemeint war.
-            if ($word -ceq '--force' -or $word -cmatch '^-[a-np-zA-Z0-9]*f' -or $word -match '^\+.') { return 'git push --force' }
+            if ($word -ceq '--force' -or $word -cmatch '^-[a-np-zA-Z0-9]*f' -or ($word -match '^\+.' -and -not $isDryRun)) { return 'git push --force' }
         }
     } elseif ($command -ceq 'reset') {
         # git nimmt auch eindeutige Abkuerzungen
@@ -214,13 +219,15 @@ function Find-DestructiveCall {
     <#
     .SYNOPSIS
         Prueft einen Befehl mit Name und Argumenten. Liefert den Musternamen oder ''.
+    .PARAMETER FreeText
+        Name und Argumente stammen aus freiem Text (Find-DestructiveWord), nicht aus einem sicher gelesenen Befehl.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([AllowEmptyString()][string]$Name, [AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments)
+    param([AllowEmptyString()][string]$Name, [AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments, [switch]$FreeText)
 
     switch ($Name) {
-        'git' { return (Find-DestructiveGitCall -Arguments $Arguments) }
+        'git' { return (Find-DestructiveGitCall -Arguments $Arguments -FreeText:$FreeText) }
         'find' { return (Find-DestructiveFindCall -Arguments $Arguments) }
         'chmod' {
             foreach ($word in $Arguments) { if (Test-OpenMode -Mode $word) { return 'chmod 777' } }
@@ -260,7 +267,7 @@ function Find-DestructiveWord {
             if ($name -notmatch $script:GuardedNamePattern) { continue }
             # Hoechstens 60 Woerter je Fund: der Aufwand bleibt linear
             $end = [math]::Min($words.Count, $i + 61)
-            $found = Find-DestructiveCall -Name $name -Arguments ([string[]]@(for ($j = $i + 1; $j -lt $end; $j++) { $words[$j] }))
+            $found = Find-DestructiveCall -Name $name -Arguments ([string[]]@(for ($j = $i + 1; $j -lt $end; $j++) { $words[$j] })) -FreeText
             if ($found) { return $found }
         }
     }
