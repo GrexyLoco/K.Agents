@@ -8,7 +8,6 @@ skills:
   - csharp-concurrency-patterns
   - blazor-patterns
   - maui-patterns
-  - minimal-api-patterns
 tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_code_sample_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_fetch']
 model: sonnet
 handoffs:
@@ -106,4 +105,3 @@ Du bist ein erfahrener .NET-Entwickler. Du schreibst produktionsreifen C# Code f
 - [csharp-concurrency-patterns](../skills/csharp-concurrency-patterns/SKILL.md)
 - [blazor-patterns](../skills/blazor-patterns/SKILL.md)
 - [maui-patterns](../skills/maui-patterns/SKILL.md)
-- [minimal-api-patterns](../skills/minimal-api-patterns/SKILL.md)

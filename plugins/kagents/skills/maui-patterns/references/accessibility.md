@@ -1,13 +1,9 @@
----
-name: maui-accessibility
-description: ".NET MAUI accessibility — SemanticProperties, AutomationProperties, screen readers (TalkBack, VoiceOver, Narrator), heading levels, programmatic focus, WCAG 2.1 compliance. USE FOR: making MAUI apps accessible, adding screen reader support, validating WCAG compliance. DO NOT USE FOR: general MAUI UI layout (use maui-patterns) or Blazor accessibility (use blazor-patterns)."
----
-
-# 1. MAUI Accessibility
+# MAUI Accessibility
 
 Basiert auf: [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) (MIT, David Ortinau, Microsoft)
 
-## 1.1 SemanticProperties (Kern-API)
+## 1. SemanticProperties (Kern-API)
+
 ```xml
 <Image Source="logo.png"
        SemanticProperties.Description="Firmenlogo"
@@ -20,7 +16,8 @@ Basiert auf: [davidortinau/maui-skills](https://github.com/davidortinau/maui-ski
         SemanticProperties.Description="Änderungen speichern" />
 ```
 
-## 1.2 Heading Levels
+## 2. Heading Levels
+
 ```xml
 <!-- Korrekte Hierarchie einhalten -->
 <Label SemanticProperties.HeadingLevel="Level1" Text="Haupttitel" />
@@ -28,26 +25,39 @@ Basiert auf: [davidortinau/maui-skills](https://github.com/davidortinau/maui-ski
 <Label SemanticProperties.HeadingLevel="Level3" Text="Unterabschnitt" />
 ```
 
-## 1.3 AutomationProperties (Sichtbarkeit steuern)
+Nicht jede Plattform unterscheidet alle Stufen; die Hierarchie trotzdem korrekt setzen.
+
+## 3. Sichtbarkeit im Accessibility Tree
+
 ```xml
-<!-- Element für Screen Reader unsichtbar machen -->
+<!-- Element samt Kindern für Screen Reader ausblenden (z. B. verdecktes Layout) -->
+<StackLayout AutomationProperties.ExcludedWithChildren="True" />
+
+<!-- Rein dekoratives Element -->
 <BoxView AutomationProperties.IsInAccessibleTree="False" />
 
-<!-- Eigenen Namen setzen (überschreibt Text) -->
-<Entry AutomationProperties.Name="E-Mail-Adresse eingeben"
+<!-- Eigenen Namen setzen: SemanticProperties.Description, nicht AutomationProperties.Name -->
+<Entry SemanticProperties.Description="E-Mail-Adresse eingeben"
        Placeholder="E-Mail" />
 ```
 
-## 1.4 Programmatischer Fokus & Announcements
-```csharp
-// Fokus setzen
-SemanticScreenReader.Default.SetFocus(myEntry);
+- `AutomationProperties.Name` und `HelpText` sind seit .NET 8 veraltet (`[Obsolete]`); stattdessen `SemanticProperties.Description` und `Hint`
+- `IsInAccessibleTree` meist nicht setzen; auf iOS erreicht der Screen Reader die Kinder eines Elements mit `IsInAccessibleTree="True"` nicht
 
-// Ankündigung (z.B. nach Lade-Vorgang)
+## 4. Programmatischer Fokus & Announcements
+
+```csharp
+// Screen-Reader-Fokus setzen (Erweiterungsmethode auf dem Control)
+myEntry.SetSemanticFocus();
+
+// Ankündigung (z. B. nach Lade-Vorgang)
 SemanticScreenReader.Default.Announce("3 Ergebnisse geladen");
 ```
 
-## 1.5 Platform-spezifische Hinweise
+Announce wird nur gesprochen, wenn der Screen Reader der Plattform aktiv ist.
+
+## 5. Platform-spezifische Hinweise
+
 | Platform | Screen Reader | Test-Methode |
 |----------|-------------|--------------|
 | Android | TalkBack | Einstellungen → Bedienungshilfen → TalkBack |
@@ -55,11 +65,13 @@ SemanticScreenReader.Default.Announce("3 Ergebnisse geladen");
 | Windows | Narrator | Win + Ctrl + Enter |
 | macOS | VoiceOver | Cmd + F5 |
 
-## 1.6 Checkliste
+## 6. Checkliste
+
 - [ ] Alle Bilder haben `SemanticProperties.Description`
 - [ ] Heading-Hierarchie korrekt (Level1 → Level2 → Level3)
 - [ ] Interaktive Elemente haben aussagekräftige Labels
-- [ ] Dekorative Elemente sind `IsInAccessibleTree="False"`
+- [ ] Dekorative Elemente sind aus dem Accessibility Tree ausgeblendet
 - [ ] Farben haben ausreichend Kontrast (WCAG 2.1 AA: 4.5:1)
 - [ ] Touch-Targets mindestens 44x44 Punkte
 - [ ] Fokusreihenfolge ist logisch (TabIndex)
+- [ ] Mit TalkBack, VoiceOver und Narrator auf jeder Zielplattform getestet

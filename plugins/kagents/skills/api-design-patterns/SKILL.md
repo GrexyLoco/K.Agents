@@ -1,6 +1,6 @@
 ---
 name: api-design-patterns
-description: "API-Design-Muster — Minimal APIs vs. Controller, TypedResults, Versioning, DTOs, Validation. USE FOR: designing REST API structure, implementing request/response patterns, versioning strategies. DO NOT USE FOR: Minimal API syntax details (use minimal-api-patterns) or authentication (use authentication-patterns)."
+description: "API-Design-Muster und ASP.NET Core Minimal API für .NET 10 — Minimal APIs vs. Controller, MapGroup, endpoint routing, TypedResults, request/response records, DTOs, Validation (AddValidation, IValidator<T>), Versioning, OpenAPI generation. USE FOR: designing REST API structure, implementing request/response patterns, versioning strategies, building REST API endpoints with Minimal API syntax, structuring endpoint groups, implementing request validation. DO NOT USE FOR: Blazor components (use blazor-patterns), general C# patterns (use csharp-patterns), or auditing endpoint authorization (use security-audit)."
 ---
 
 # 1. API-Design-Muster
@@ -10,98 +10,50 @@ description: "API-Design-Muster — Minimal APIs vs. Controller, TypedResults, V
 | Aspekt | Minimal API | Controller |
 |---|---|---|
 | Boilerplate | Minimal | Mehr Code |
-| Testability | Einfach (pure functions) | Einfach (unit testable) |
-| Middleware Integration | Inline möglich | Global/per-controller |
-| Organizational Scale | <50 Endpoints | >100 Endpoints empfohlen |
-| OpenAPI Generation | Automatisch (mit Konfiguration) | Automatisch |
+| Testbarkeit | Einfach (statische Handler) | Einfach (unit testable) |
+| Middleware/Filter | Endpoint-Filter je Gruppe | Global/per Controller |
+| Größe (Faustregel) | <50 Endpoints | >100 Endpoints |
+| OpenAPI | Automatisch (mit TypedResults) | Automatisch |
 
-**Regel:** Minimal APIs für <50 Endpoints oder Microservices; Controller für Enterprise APIs mit vielen Cross-Cutting Concerns.
+**Regel:** Minimal APIs für <50 Endpoints oder Microservices; Controller für große APIs mit vielen Cross-Cutting Concerns.
 
-## 1.2 TypedResults Pattern
-
-Ersetze `Results.*` mit `TypedResults.*` für bessere OpenAPI-Dokumentation:
+## 1.2 Endpoint-Gruppen und TypedResults
 
 ```csharp
-// ❌ Schwach: Results
-static Task<IResult> GetUser(Guid id) =>
-    Task.FromResult<IResult>(Results.Ok(new UserDto { Id = id }));
+var users = app.MapGroup("/api/users")
+    .WithTags("Users")
+    .RequireAuthorization();
 
-// ✅ Stark: TypedResults
-static async Task<Results<Ok<UserDto>, NotFound>> GetUserAsync(
-    Guid id,
-    IUserService service)
+users.MapGet("/{id:guid}", GetUserByIdAsync);
+users.MapPost("/", CreateUserAsync);
+
+static async Task<Results<Ok<UserResponse>, NotFound>> GetUserByIdAsync(
+    Guid id, IUserService service)
 {
     var user = await service.GetByIdAsync(id);
     return user is null
         ? TypedResults.NotFound()
-        : TypedResults.Ok(user.ToDto());
+        : TypedResults.Ok(user.ToResponse());
 }
 ```
 
-**Vorteil:** Compiler validates Rückgabetypen; OpenAPI generiert korrekte Statuscode-Schemata.
+`TypedResults` statt `Results`: der Compiler prüft die Rückgabetypen, OpenAPI kennt alle Statuscodes ohne `Produces()`.
 
-## 1.3 API Versioning
+## 1.3 Regeln
+- Request/Response als Records, keine Domain Models exponieren
+- Endpoint-Handler als `static` Methoden oder in Endpoint-Klassen
+- Validation: ab .NET 10 `builder.Services.AddValidation()` mit DataAnnotations; FluentValidation (`IValidator<T>`) für komplexe Regeln
+- Filter für Cross-Cutting Concerns (Logging, Validation)
+- Versioning per URL-Pfad (`/api/v1/...`) als Standard; nur eine Strategie je API
 
-**1. Query-Parameter (einfach, deprecated)**
-```
-GET /api/users?api-version=1.0
-```
+## 1.4 REST Best Practices
 
-**2. Header (implicit)**
-```
-GET /api/users
-api-version: 1.0
-```
-
-**3. URL-Path (explicit, empfohlen)**
-```
-GET /api/v1/users
-GET /api/v2/users
-```
-
-**Mit Minimal API:**
-```csharp
-var v1 = app.MapGroup("/api/v1").WithTags("v1");
-var v2 = app.MapGroup("/api/v2").WithTags("v2");
-
-v1.MapGet("/users", GetUsersV1);
-v2.MapGet("/users", GetUsersV2);
-```
-
-## 1.4 DTOs und Validation
-
-**Request DTO:**
-```csharp
-public record CreateUserRequest(
-    [property: Required] string Email,
-    [property: MinLength(3)] string Name);
-
-public class CreateUserRequestValidator : AbstractValidator<CreateUserRequest>
-{
-    public CreateUserRequestValidator()
-    {
-        RuleFor(x => x.Email).EmailAddress();
-        RuleFor(x => x.Name).NotEmpty();
-    }
-}
-```
-
-**Validation Pipeline:**
-```csharp
-users.MapPost("/", async (CreateUserRequest req, IValidator<CreateUserRequest> val, IUserService svc) =>
-{
-    var result = await val.ValidateAsync(req);
-    if (!result.IsValid)
-        return Results.ValidationProblem(result.ToDictionary());
-    return Results.Created($"/api/users/{req.Email}", await svc.CreateAsync(req));
-});
-```
-
-## 1.5 REST Best Practices
-
-- **Naming:** Plural nouns (`/users`, `/orders`), nicht Verben (`/getUsers`)
+- **Naming:** Plural nouns (`/users`, `/orders`), keine Verben (`/getUsers`)
 - **Status Codes:** 200 OK, 201 Created, 400 Bad Request, 404 Not Found, 409 Conflict, 500 Internal Server Error
-- **Content Negotiation:** Accept header support (JSON, XML) via `Produces()`, `Accepts()`
-- **Pagination:** `?page=1&pageSize=20` mit Link headers (RFC 5988)
-- **Filtering:** `?name=john&status=active` mit strongly-typed query objects
+- **Fehler:** ProblemDetails (RFC 9457) bzw. `ValidationProblem` für 400
+- **Formate:** Minimal APIs liefern JSON; `Produces()`/`Accepts()` sind OpenAPI-Metadaten, keine Content Negotiation (XML nur mit Controllern)
+- **Pagination:** `?page=1&pageSize=20` mit Link-Header (RFC 8288)
+- **Filtering:** `?name=john&status=active` mit stark typisierten Query-Objekten (`[AsParameters]`)
 
+## 1.5 Referenzen
+- [references/minimal-api.md](references/minimal-api.md): lesen beim Bauen von Endpoints: Gruppen, TypedResults, Validation (eingebaut und FluentValidation), Versioning

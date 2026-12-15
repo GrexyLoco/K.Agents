@@ -1,6 +1,6 @@
 {
   "name": "kagents",
-  "description": "16 spezialisierte AI-Agents und 49 Skills fuer .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.",
+  "description": "16 spezialisierte AI-Agents und 31 Skills fuer .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.",
   "version": "1.23.0",
   "author": {
     "name": "GrexyLoco",
@@ -41,7 +41,6 @@
     "../skills/csharp-patterns",
     "../skills/blazor-patterns",
     "../skills/maui-patterns",
-    "../skills/minimal-api-patterns",
     "../skills/aspire-architecture",
     "../skills/efcore-patterns",
     "../skills/tunit-patterns",
@@ -56,12 +55,8 @@
     "../skills/dotnet-build-diagnosis",
     "../skills/dotnet-aot-compat",
     "../skills/maui-blazor-hybrid",
-    "../skills/maui-performance",
-    "../skills/maui-accessibility",
-    "../skills/maui-hot-reload",
     "../skills/playwright-blazor-testing",
     "../skills/aspire-integration-testing",
-    "../skills/database-performance",
     "../skills/csharp-concurrency-patterns",
     "../skills/app-architecture",
     "../skills/security-audit",
@@ -73,7 +68,6 @@
     "../skills/releaseflow-conflict-fix",
     "../skills/releaseflow-push",
     "../skills/api-design-patterns",
-    "../skills/release-notes-patterns",
-    "../skills/solution-layer-design"
+    "../skills/release-notes-patterns"
   ]
 }
