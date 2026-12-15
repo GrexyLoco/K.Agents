@@ -31,7 +31,7 @@ Reusable Workflows für Pipelines mit mehreren Jobs (Quality Gate, Release), Com
     fetch-tags: true
     token: ${{ steps.app-token.outputs.token }}
 ```
-Scoped Permissions, Audit Trail als Bot, Ruleset Bypass, löst `on: push`-Workflows aus, kein Risiko bei Mitarbeiterwechsel. `app-id` geht noch, `client-id` ist empfohlen.
+Scoped Permissions, Audit Trail als Bot, Ruleset Bypass, löst `on: push`-Workflows aus, kein Risiko bei Mitarbeiterwechsel. `client-id` erwartet die Client-ID; die App-ID wird noch akzeptiert (die Repo-Variable `RELEASEFLOW_APP_ID` enthält die App-ID).
 
 ## 1.3 Sicherheit (immer)
 - `permissions:` explizit und minimal; `write` nur für den Job, der schreibt

@@ -118,6 +118,8 @@ Für jedes Finding:
 | 🟡 **Verbesserung** | Bessere Lesbarkeit, modernerer Syntax, Naming | Kann gefixt werden |
 | 💬 **Hinweis** | Diskussionspunkt, Alternative, Learning Opportunity | Kein Fix nötig |
 
+Security-Funde in dieser Skala melden (Critical/High → Blocker, Medium → Wichtig, Low → Verbesserung); ein vollständiges Audit nur per Handoff an Security Auditor.
+
 ## 1.5 Workflow
 
 1. **Scope verstehen** — Welches Issue, welche Anforderung?

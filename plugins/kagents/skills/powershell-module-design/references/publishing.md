@@ -25,7 +25,7 @@ Publish-PSResource -Path ./MyModule -Repository 'GitHubModules' -ApiKey $env:PAC
 Publish-PSResource -Path ./MyModule -Repository PSGallery -ApiKey $env:PS_GALLERY_KEY
 ```
 
-Für GitHub Packages verlangt Microsoft Learn ein Token mit Paketrechten (PAT) als `-ApiKey` oder in einem `PSCredential` für `-Credential`. Zugangsdaten nie im Skript, sondern aus CI-Secrets oder SecretManagement.
+Für GitHub Packages verlangt Microsoft Learn ein Token mit Paketrechten (PAT) als `-ApiKey` oder in einem `PSCredential` für `-Credential`. `dotnet nuget push` geht dagegen auch mit `GITHUB_TOKEN` (github-actions-patterns, references/packages.md); für `Publish-PSResource` dokumentiert Learn nur PATs. Zugangsdaten nie im Skript, sondern aus CI-Secrets oder SecretManagement.
 
 ## 3. Authentifizierung in CI
 

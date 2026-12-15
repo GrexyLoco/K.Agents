@@ -4,7 +4,7 @@
 
 - Feed je Konto oder Organisation: `https://nuget.pkg.github.com/OWNER/index.json` (kein Feed je Repository)
 - Pakete: `OWNER/PackageName/Version`
-- Paketnamen klein, Wörter mit Bindestrich trennen
+- Paket-IDs nach .NET-Namespace-Konvention mit Punkten (`Firma.Produkt.Teil`), nicht mit Bindestrichen; eindeutig auf nuget.org bzw. im Feed (Microsoft Learn, "Create a NuGet package")
 
 ## 2. Versionen
 

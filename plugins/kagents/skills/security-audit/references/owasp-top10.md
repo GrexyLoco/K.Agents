@@ -82,6 +82,6 @@ Beispiele mit Code: [code-patterns.md](code-patterns.md).
 ## PowerShell-spezifisch
 - [ ] Keine Credentials im Klartext; Secrets aus SecretManagement oder CI-Secrets
 - [ ] `PSCredential`/`SecureString` für Passwörter; `ConvertTo-SecureString -AsPlainText` nur mit Grund (z. B. Secret aus Umgebungsvariable)
-- [ ] TLS 1.2+ erzwingen: in PowerShell 7 `Invoke-RestMethod -SslProtocol Tls12, Tls13`. `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12` stammt aus Windows PowerShell und schließt TLS 1.3 aus
+- [ ] TLS 1.2+ erzwingen: in PowerShell 7 `Invoke-RestMethod -SslProtocol Tls12, Tls13`. `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12` stammt aus Windows PowerShell; in PowerShell 7 wirkt es nicht auf `Invoke-RestMethod`/`Invoke-WebRequest` (HttpClient ignoriert ServicePointManager) und schließt TLS 1.3 aus
 - [ ] Keine unkontrollierten URLs in `Invoke-RestMethod`/`Invoke-WebRequest`
 - [ ] Kein `Invoke-Expression` mit User-Input

@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: "Sicherheitsanalyse für .NET und PowerShell — Dependency Scanning (NuGetAudit, dotnet list package --vulnerable, CVE, GitHub Advisory Database), OWASP Top 10, Code Security Review (Secrets, IDOR, Injection, Path Traversal, CSRF), Severity-Klassifizierung. USE FOR: reviewing code for security vulnerabilities, scanning dependencies, analyzing CVE severity, checking OWASP compliance, auditing endpoint authorization. DO NOT USE FOR: general code quality review (use code-reviewer agent), general dependency updates (use dotnet-build-diagnosis) or dependency architecture review (use app-architecture)."
+description: "Sicherheitsanalyse für .NET und PowerShell — Dependency Scanning (NuGetAudit, dotnet list package --vulnerable, CVE, GitHub Advisory Database), OWASP Top 10:2021, Code Security Review (Secrets, IDOR, Injection, Path Traversal, CSRF), Severity-Klassifizierung. USE FOR: reviewing code for security vulnerabilities, scanning and auditing dependencies, analyzing CVE severity and exploitability, recommending security patches, checking OWASP compliance, auditing endpoint authorization, validating input handling. DO NOT USE FOR: general code quality review (use code-reviewer agent), general dependency updates (use dotnet-build-diagnosis) or dependency architecture review (use app-architecture)."
 ---
 
 # 1. Security-Audit
