@@ -41,6 +41,11 @@ Describe 'Get-AgentSkillList' {
         @(Get-AgentSkillList -Text $text) | Should -Be @('eins', 'zwei', 'drei')
     }
 
+    It 'liest eine Block-Liste ohne Einrueckung (gueltiges YAML)' {
+        $text = "---`nname: A`nskills:`n- eins`n- zwei`nmodel: sonnet`n---`n"
+        @(Get-AgentSkillList -Text $text) | Should -Be @('eins', 'zwei')
+    }
+
     It 'liest eine Flow-Liste' {
         $text = "---`nname: A`nskills: [eins, `"zwei`"]`nmodel: sonnet`n---`n"
         @(Get-AgentSkillList -Text $text) | Should -Be @('eins', 'zwei')
@@ -86,6 +91,35 @@ Describe 'Measure-SkillLoad (Arbeitskopie)' {
 
     It 'gibt Agents ohne skills: die Last 0' {
         ($script:Rows | Where-Object { $_.Kind -eq 'Agent' -and $_.Name -eq 'none' }).Chars | Should -Be 0
+    }
+}
+
+Describe 'Measure-SkillLoad (git-Stand mit -Ref)' {
+    BeforeAll {
+        $script:Repo = Join-Path $TestDrive 'repo'
+        $plugin = Join-Path $script:Repo 'plugin'
+        New-FixtureFile -Path (Join-Path $plugin 'skills' 'alpha' 'SKILL.md') -Text "---`r`nname: alpha`r`n---`r`nabc`r`n"
+        New-FixtureFile -Path (Join-Path $plugin 'agents' 'one.agent.md') -Text "---`nskills:`n  - alpha`n---`n"
+        $null = & git -C $script:Repo init -q 2>$null
+        $null = & git -C $script:Repo add -A 2>$null
+        $null = & git -C $script:Repo -c user.name=test -c user.email=test@example.invalid -c core.autocrlf=false commit -q -m 'fixture' 2>$null
+        # Arbeitskopie danach aendern: -Ref HEAD muss den committeten Stand messen
+        New-FixtureFile -Path (Join-Path $plugin 'skills' 'alpha' 'SKILL.md') -Text ('y' * 100)
+        $script:Rows = @(Measure-SkillLoad -Root $plugin -GitRef HEAD)
+        $script:Work = @(Measure-SkillLoad -Root $plugin)
+    }
+
+    It 'misst den git-Stand, nicht die Arbeitskopie' {
+        ($script:Rows | Where-Object { $_.Kind -eq 'Skill' -and $_.Name -eq 'alpha' }).Chars | Should -Be 24
+        ($script:Work | Where-Object { $_.Kind -eq 'Skill' -and $_.Name -eq 'alpha' }).Chars | Should -Be 100
+    }
+
+    It 'summiert die Startlast aus dem git-Stand' {
+        ($script:Rows | Where-Object { $_.Kind -eq 'Agent' -and $_.Name -eq 'one' }).Chars | Should -Be 24
+    }
+
+    It 'bricht bei unbekanntem Ref ab' {
+        { Measure-SkillLoad -Root (Join-Path $script:Repo 'plugin') -GitRef 'gibt-es-nicht' } | Should -Throw
     }
 }
 

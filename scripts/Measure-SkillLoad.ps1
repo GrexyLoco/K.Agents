@@ -55,7 +55,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Zeilen und Zeichen eines Texts; CRLF zaehlt wie LF, ein Zeilenumbruch am Ende
-# erzeugt keine zusaetzliche Zeile.
+# erzeugt keine zusaetzliche Zeile. Zeichen = .NET-String-Laenge, also UTF-16-
+# Codeeinheiten: Umlaute zaehlen 1, Zeichen ausserhalb der BMP (z. B. Emoji) 2.
 function Measure-SkillText {
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
@@ -87,7 +88,8 @@ function Get-AgentSkillList {
         }
         if ($line -match '^skills:[ \t]*$') { $inSkills = $true; continue }
         if ($inSkills) {
-            if ($line -match '^[ \t]+-[ \t]*(.+?)[ \t]*$') { $result.Add($Matches[1].Trim('"', "'")); continue }
+            # YAML erlaubt Listenpunkte auch ohne Einrueckung unter dem Schluessel
+            if ($line -match '^[ \t]*-[ \t]+(.+?)[ \t]*$') { $result.Add($Matches[1].Trim('"', "'")); continue }
             if ($line -match '^\S') { $inSkills = $false }
         }
     }
