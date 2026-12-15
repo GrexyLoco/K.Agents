@@ -13,6 +13,8 @@ Set-StrictMode -Version Latest
 #   calls        : Ordner fuer das Aufrufprotokoll, eine JSON-Datei je Aufruf
 #   auth         : 'ok' (Vorgabe) | 'out' (nicht angemeldet) | 'garbage' (kein JSON)
 #   mcpPrefix    : Name des MCP-Servers im Werkzeugnamen (Vorgabe plugin_kagents_microsoftdocs)
+#   skillFor     : Auswahl fuer Measure-SkillSelection.ps1: Schluessel ist ein Text aus dem Auftrag, Wert der Skill, den die
+#                  Sitzung laedt ('' = keiner). Geladen wird er nur, wenn --plugin-dir ihn enthaelt
 #   mcpStatus    : Zustand des Servers 'plugin:kagents:<server>' beim Start: 'connected' (Vorgabe) | 'failed' | 'pending' |
 #                  'absent' (nicht gelistet, die CLI hat ihn fuer einen gleichen Server weggelassen)
 #   behaviors    : Verhalten je Auftrag, Schluessel ist ein Text aus dem Auftrag. Sonst gilt behavior
@@ -167,6 +169,12 @@ elseif ($prompt -match 'Werkzeug Agent') {
         $text = (Get-Content -LiteralPath (Join-Path $folder 'SKILL.md') -Raw).Replace('${CLAUDE_PLUGIN_ROOT}', $plugin.Replace('\', '/'))
         Write-Event @{ type = 'user'; isSynthetic = $true; parent_tool_use_id = $null; message = @{ content = @(@{ type = 'text'; text = "Base directory for this skill: $folder`n`n$text" }) } }
     }
+} elseif ($data['skillFor'] -and @($data['skillFor'].Keys | Where-Object { $prompt.Contains($_) }).Count -gt 0) {
+    $skill = $data['skillFor'][@($data['skillFor'].Keys | Where-Object { $prompt.Contains($_) })[0]]
+    if ($skill -and (Test-Path -LiteralPath (Join-Path $plugin 'skills' $skill 'SKILL.md'))) {
+        Write-ToolResult (Write-ToolUse 'Skill' @{ skill = "kagents:$skill" }) "Launching skill: kagents:$skill"
+    }
+    Write-Text 'fertig'
 } elseif ($prompt -match 'Werkzeug Write') {
     $content = "$($prompt -split '\r?\n' | Where-Object { $_.StartsWith('$p') })"
     $path = Join-Path (Get-Location).Path 'probe.ps1'
