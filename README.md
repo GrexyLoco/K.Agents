@@ -144,7 +144,7 @@ Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude 
 | PowerShell | `powershell-module-design` |
 | Azure | `azure-monitoring` |
 | Security | `owasp-dotnet` |
-| Release | `release-management`, `conventional-commits` |
+| Release | `release-notes-patterns`, `conventional-commits` |
 | ReleaseFlow | `releaseflow-domain`, `releaseflow-coding-patterns` |
 
 ### 1.5.2 OSS-adaptierte Skills (10)

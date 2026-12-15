@@ -1,122 +1,57 @@
 ---
 name: release-notes-patterns
-description: "Release-Notes-Muster — User-fokussierte Notizen, Format, Audience-Perspektive. USE FOR: writing release notes, planning user communication, understanding user-centric documentation. DO NOT USE FOR: technical changelogs (use CHANGELOG.md with Keep a Changelog) or API docs."
+description: "Release Notes und Changelogs — user-fokussierte Release Notes, Audience-Perspektive, Breaking-Change-Kommunikation, Keep-a-Changelog-Format, Changelog aus Conventional Commits (feat → Added, fix → Fixed), Issue-Referenzen. USE FOR: writing release notes, planning user communication, generating or structuring changelogs from commits. DO NOT USE FOR: commit format validation (use conventional-commits) or tags, versions and release process (use releaseflow-domain)."
 ---
 
 # 1. Release-Notes-Muster
 
-## 1.1 User-facing Release Notes
+## 1.1 Zwei Texte, zwei Leser
 
-**Kern-Prinzip:** Was hat sich für Benutzer geändert? Nicht: "Refactored DbContext factory"
+| | Release Notes | Changelog (`CHANGELOG.md`) |
+|---|---|---|
+| Leser | Benutzer, Admins, Betrieb | Entwickler, Paketnutzer |
+| Inhalt | was sich für den Leser ändert | jede nennenswerte Änderung je Version |
+| Quelle | Changelog und PRs, umformuliert | Conventional Commits und PRs |
 
-**Gut:**
-- "Exports können jetzt als ZIP-Datei heruntergeladen werden"
-- "Datumsangaben in der API folgen jetzt ISO 8601 (bisher nur Ticks)"
-- "Performance: Listenseiten sind 40% schneller"
+## 1.2 Release Notes
 
-**Nicht gut:**
-- "Updated System.Collections.Immutable to 9.0"
-- "Reduced allocations in query parser"
-- "Refactored authentication service"
+**Kernfrage:** Was hat sich für den Benutzer geändert? Nicht: wie es umgesetzt wurde.
 
-## 1.2 Format & Template
+- Gut: „Exports können jetzt als ZIP-Datei heruntergeladen werden", „Listenseiten laden 40 % schneller"
+- Nicht: „Refactored DbContext factory", „Updated System.Collections.Immutable to 9.0"
 
-```markdown
-# Release 1.5.0 – 2026-04-29
+Abschnitte: Neue Features, Verbesserungen, Bugfixes, Breaking Changes, Sicherheit, Installation/Downloads. Je Rolle schreiben: Endbenutzer (was kann ich Neues?), Admin (was muss ich konfigurieren?), Entwickler (welche API ändert sich?), Betrieb (was braucht Deployment oder Upgrade?).
 
-## Neue Features
+## 1.3 Breaking Changes (immer vollständig)
 
-- **CSV-Export:** Alle Listen können jetzt als CSV exportiert werden
-  - Unterstützt Custom Columns
-  - Link: https://docs.example.com/csv-export
+1. **Was** ändert sich, kurz und klar
+2. **Warum:** fachlicher oder technischer Grund
+3. **Migration:** Schritt für Schritt oder Link
+4. **Frist:** bis wann die alte Variante unterstützt wird
 
-- **Dark Mode:** Neue optionale Dark-Theme Einstellung
-  - Unter Settings > Appearance
-  - Betrifft Web-UI und Desktop-Client
+Im Changelog stehen sie ganz oben in der Version.
 
-## Verbesserungen
+## 1.4 Changelog nach Keep a Changelog
 
-- Login-Seite antwortet 3x schneller (Cache-Optimization)
-- Error-Messages sind jetzt auch auf DE, FR, IT verfügbar
-- Datei-Upload mit besseren Fortschrittsanzeigen
+- Neueste Version zuerst, darüber immer `## [Unreleased]`; Kopf `## [1.2.0] - 2026-03-21` (ISO 8601)
+- Nur die sechs Abschnitte `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`; dazu `Breaking Changes` als erster Abschnitt
+- Commit → Abschnitt: `feat` → Added, `fix` → Fixed, sichtbares `perf`/`refactor` → Changed, `!` oder `BREAKING CHANGE:` → Breaking Changes, `docs`/`style`/`test`/`chore`/`ci` meist weglassen
+- Jede Zeile mit Issue- oder PR-Link (`#42`)
+- Zurückgezogene Version bleibt mit `[YANKED]` stehen
 
-## Bugfixes
+## 1.5 ReleaseFlow-Repos
 
-- **Kritisch:** Duplikat-Einträge wurden manchmal nicht erkannt (FixedWithID)
-- Falsche Zeitzonen-Konvertierung für UTC-Zeiten behoben
-- Mobile App stürzte beim Importieren großer Dateien ab
-
-## Breaking Changes
-
-- Endpoint `/api/v1/legacy` entfernt
-  - **Migrationsanleitung:** Siehe https://docs.example.com/migration-v1-to-v2
-  - Alle v2-Endpoints sind verfügbar seit Release 1.4.0
-
-## Sicherheit
-
-- XSS-Lücke in Rich-Text Editor gefixt
-- API-Keys werden jetzt mit Scrypt statt PBKDF2 gehasht
-
-## Downloads
-
-- [Windows](https://github.com/example/releases/download/v1.5.0/app-1.5.0-windows.msi)
-- [macOS](https://github.com/example/releases/download/v1.5.0/app-1.5.0-macos.dmg)
-- [Linux](https://github.com/example/releases/download/v1.5.0/app-1.5.0-linux.tar.gz)
-```
-
-## 1.3 Audience Perspective
-
-**Für verschiedene Rollen unterschiedlich schreiben:**
-
-| Rolle | Fokus | Beispiel |
-|-------|-------|---------|
-| **End User** | Was kann ich jetzt Neues machen? | "Export now supports Excel format" |
-| **Admin** | Was muss ich konfigurieren? | "New LDAP_SYNC_INTERVAL env var required" |
-| **Developer** | Welche APIs haben sich geändert? | "UserService.GetAsync() signature changed, see migration guide" |
-| **Operator** | Was für Deployment/Upgrade? | "Requires .NET 10, Database migration 202604_v1.5 needed" |
-
-## 1.4 Breaking Changes Communication
-
-**Immer:**
-1. **Was ändert sich** – Kurz und klar
-2. **Warum** – Business/Tech-Grund
-3. **Migrationsanleitung** – Schritt-für-Schritt oder Link
-4. **Deadline** – Wann wird die alte Version nicht mehr supported?
-
-```markdown
-## Breaking Changes
-
-### API: Bearer Token Format Changed
-- **Alte Format:** `Authorization: Bearer {token}`
-- **Neues Format:** `Authorization: Bearer v2_{token}`
-- **Grund:** Bessere Token-Versionierung
-- **Migrationsanleitung:**
-  1. Update Client-Code: `token = "v2_" + token`
-  2. Re-authenticate nach Update
-- **Unterstützung alt:** Bis 2026-07-29 (90 Tage)
-
-### PowerShell: Module renamed
-- Alte: `Get-DataExport`
-- Neue: `Export-Data`
-- **Update Script:** `Update-Module MyModule`
-```
-
-## 1.5 Link to Technical Changelog
-
-Verweis auf GitHub Release-Notes oder CHANGELOG.md:
-
-```markdown
----
-
-**Vollständige Liste aller Änderungen:** [CHANGELOG.md](https://github.com/example/K.Agents/blob/main/CHANGELOG.md)
-
-**Technische Details zu dieser Release:** [Release v1.5.0](https://github.com/example/K.Agents/releases/tag/v1.5.0)
-```
+Tags, Versionen und GitHub-Releases legt ReleaseFlow an (Skill `releaseflow-domain`): keine Tags oder Releases von Hand. Pre-Release-Tags (`-alphaN`, `-betaN`, `-freeze`) sind keine Changelog-Versionen; Commits ab dem letzten Stable-Tag sammeln.
 
 ## 1.6 Checkliste
 
-- [ ] Mindestens 1 Feature/Improvement pro Section
-- [ ] Keine Buzz-Words ("Enhanced", "Improved") ohne Details
-- [ ] Breaking Changes haben Migration Guide
-- [ ] Alle Links funktionieren (Docs, GitHub, Download)
-- [ ] Für 3 verschiedene Rollen verständlich
+- [ ] Kein leerer Abschnitt
+- [ ] Keine Buzzwords („Enhanced", „Improved") ohne Details
+- [ ] Breaking Changes mit Migrationsanleitung und Frist
+- [ ] Alle Links funktionieren (Doku, Issues, Downloads)
+- [ ] Für jede betroffene Rolle verständlich
+
+## 1.7 Referenzen
+
+- [references/release-notes.md](references/release-notes.md): beim Schreiben von Release Notes (Vorlage, Rollen-Tabelle, Breaking-Change-Beispiel, Verweis auf den Changelog)
+- [references/changelog.md](references/changelog.md): beim Anlegen oder Generieren eines Changelogs (Vorlage, Zuordnung, git-Befehle, Breaking-Change-Commits, Issue-Links)

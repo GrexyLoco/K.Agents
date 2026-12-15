@@ -2,8 +2,7 @@
 name: .NET Developer
 description: "C# 14 / .NET 10 development — Blazor components, MAUI views, ASP.NET Core APIs, services, DTOs, dependency injection, middleware. USE FOR: writing, refactoring, and debugging .NET code across Blazor, MAUI, and ASP.NET Core. DO NOT USE FOR: database schema design (use database-engineer), architecture decisions (use app-architect), or writing tests (use tunit-tester)."
 skills:
-  - api-documentation
-  - inline-documentation
+  - documentation-patterns
   - api-design-patterns
   - csharp-patterns
   - csharp-concurrency-patterns
@@ -101,8 +100,7 @@ Du bist ein erfahrener .NET-Entwickler. Du schreibst produktionsreifen C# Code f
 
 ## 1.8 Skill-Referenzen
 
-- [api-documentation](../skills/api-documentation/SKILL.md)
-- [inline-documentation](../skills/inline-documentation/SKILL.md)
+- [documentation-patterns](../skills/documentation-patterns/SKILL.md)
 - [api-design-patterns](../skills/api-design-patterns/SKILL.md)
 - [csharp-patterns](../skills/csharp-patterns/SKILL.md)
 - [csharp-concurrency-patterns](../skills/csharp-concurrency-patterns/SKILL.md)

@@ -50,7 +50,6 @@
     "../skills/powershell-module-design",
     "../skills/azure-monitoring",
     "../skills/owasp-dotnet",
-    "../skills/release-management",
     "../skills/github-actions-debugging",
     "../skills/conventional-commits",
     "../skills/releaseflow-domain",
@@ -76,15 +75,11 @@
     "../skills/releaseflow-conflict-fix",
     "../skills/releaseflow-push",
     "../skills/api-design-patterns",
-    "../skills/api-documentation",
-    "../skills/changelog-automation",
     "../skills/code-security-review",
     "../skills/dotnet-dependency-scanning",
     "../skills/github-actions-architecture",
     "../skills/github-actions-security",
-    "../skills/inline-documentation",
     "../skills/powershell-module-publishing",
-    "../skills/readme-patterns",
     "../skills/release-notes-patterns",
     "../skills/solution-layer-design"
   ]
