@@ -68,7 +68,7 @@ Im **Copilot CLI- oder Claude Code-Prompt** (nicht im Terminal):
 
 ```
 # Marketplace-Index aktualisieren
-/plugin marketplace update K.Agents
+/plugin marketplace update kagents
 
 # Plugin auf neueste Version bringen
 /plugin update kagents@kagents
@@ -254,7 +254,7 @@ Kann ein Guard nicht prüfen (Datei fehlt oder ist defekt, Fehler), prüfen die 
 Andere Umgebungen:
 
 - **Claude Code vor 2.1.295** kennt `onFailure` nicht und lädt die Datei trotzdem. Es verhält sich wie in v1.22.0: Ohne `pwsh` oder bei fehlender `pre_tool_use.ps1` meldet es höchstens einen Hook-Fehler und führt den Aufruf ungeprüft aus; nach dem Zeitlimit (jetzt 180 statt 600 Sekunden) ebenso.
-- **Copilot CLI** (geprüft mit 1.0.47) lädt die Datei, verwirft `onFailure` und übernimmt `timeout` als Zeitlimit von 180 Sekunden (sonst 30). Laut [Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference) verweigert ein abgestürzter Hook oder ein Exitcode ungleich 0 den Aufruf dort ohnehin; ein Zeitlimit lässt ihn immer durch.
+- **Copilot CLI** (geprüft mit 1.0.47): Ihr Parser akzeptiert die Datei, verwirft `onFailure` und übernimmt `timeout` als Zeitlimit von 180 Sekunden (sonst 30). Laut [Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference) verweigert ein abgestürzter Hook oder ein Exitcode ungleich 0 den Aufruf dort ohnehin; ein Zeitlimit lässt ihn immer durch.
 - **VS Code** ist nicht in einer echten Sitzung geprüft. Seine [Hook-Dokumentation](https://code.visualstudio.com/docs/copilot/customization/hooks) nennt `onFailure` nicht, beschreibt das Zeitlimit als `timeoutSec` und verweist für Exitcodes und Zeitlimit auf die Regeln der Copilot-Referenz.
 
 | Guard | Werkzeuge | Prüft | Break-Glass |
