@@ -37,3 +37,12 @@ Describe 'releaseflow-domain: Tabelle der erlaubten KI-Aktionen' {
         }
     }
 }
+
+Describe 'releaseflow-domain: Tabelle der Workflows (#330)' {
+    It 'kennzeichnet workflow_dispatch in beta-release.yml als Break-Glass' {
+        $skill = Join-Path $PSScriptRoot '..' '..' 'plugins' 'kagents' 'skills' 'releaseflow-domain' 'SKILL.md'
+        $row = @(Get-Content -LiteralPath $skill -Encoding utf8 | Where-Object { $_ -match '^\|\s*`beta-release\.yml`' })
+        $row.Count | Should -Be 1
+        $row[0] | Should -Match 'workflow_dispatch` \(Break-Glass\)'
+    }
+}

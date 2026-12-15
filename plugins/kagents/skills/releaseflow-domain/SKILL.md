@@ -27,7 +27,7 @@ fix/*     ──→ dev/vX.Y.Z     fix/* ──→ release/vX.Y.Z
 | Workflow | Trigger | Zweck |
 |----------|---------|-------|
 | `alpha-release.yml` | PR-close auf `dev/v*` (head=feature/* oder fix/*) + `workflow_dispatch` (Break-Glass) | Alpha-Tag + Pre-Release + `phase:in-alpha`-Label |
-| `beta-release.yml` | PR-close auf `release/v*` (head=fix/*) + `workflow_dispatch` | Beta-Tag + Pre-Release + `phase:in-beta`-Label |
+| `beta-release.yml` | PR-close auf `release/v*` (head=fix/*) + `workflow_dispatch` (Break-Glass) | Beta-Tag + Pre-Release + `phase:in-beta`-Label |
 | `release.yml` | PR-close auf `main`, `master`, `release/v*` | Phase-Detection + Stable-Promo + Backflow |
 | `plan-release.yml` | `workflow_dispatch` mit `target_version` | Draft-Intent + Milestone + `dev/v*`-Branch atomar |
 | `auto-pr.yml` | Push auf `fix/**`, `feature/**` | Auto-PR gegen aktiven Train + Milestone-Binding |

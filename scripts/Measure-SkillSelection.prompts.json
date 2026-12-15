@@ -1,5 +1,5 @@
 {
-  "comment": "Feste Auftraege fuer scripts/Measure-SkillSelection.ps1 (#319). expected: Skills, die als Treffer zaehlen (erster kagents-Skill der Sitzung). Leere Liste: kein kagents-Skill darf laden. Nur aendern, wenn alt und neu danach neu gemessen werden.",
+  "comment": "Feste Auftraege fuer scripts/Measure-SkillSelection.ps1 (#319). expected: Skills, die als Treffer zaehlen (erster kagents-Skill der Sitzung). Leere Liste: kein kagents-Skill darf laden. Auftraege nur zusammen mit einer neuen Messung aendern: Die Zahlen aus #319 gelten fuer die 32 Auftraege von damals; alt und neu muessen immer mit derselben Liste gemessen werden.",
   "prompts": [
     { "id": "api-minimal", "expected": ["api-design-patterns"], "prompt": "Ich baue in .NET 10 eine REST-API mit Minimal APIs. Wie gruppiere ich die Endpunkte mit MapGroup und gebe TypedResults mit Validierung zurück?" },
     { "id": "architektur", "expected": ["app-architecture"], "prompt": "Soll meine neue .NET-Lösung ein Modular Monolith oder Microservices werden, und wie schneide ich Domain-, Application- und Infrastructure-Schicht?" },
@@ -30,8 +30,11 @@
     { "id": "rf-promotion", "expected": ["releaseflow-domain"], "prompt": "Die Beta-Promotion-PR wurde automatisch erstellt. Wie geht es bis zum Stable-Release weiter?" },
     { "id": "rf-conflict", "expected": ["releaseflow-conflict-fix"], "prompt": "Der PR von release/v2.3 nach master zeigt DIRTY und not mergeable. Behebe den Konflikt." },
     { "id": "rf-code", "expected": ["releaseflow-coding-patterns"], "prompt": "Füge im Modul K.Actions.ReleaseFlow einen neuen Version-Handler hinzu, der ein Result-Objekt liefert." },
+    { "id": "maui-blazor", "expected": ["maui-blazor-hybrid"], "prompt": "Ich will meine bestehende Blazor-Oberfläche in einer .NET-MAUI-App in einer BlazorWebView anzeigen und aus C# JavaScript aufrufen. Wie richte ich das ein?" },
+    { "id": "playwright-e2e", "expected": ["playwright-blazor-testing"], "prompt": "Ich brauche End-to-End-Tests für meine Blazor-Seite, die im Browser Buttons klicken und prüfen, ob der Text erscheint. Wie starte ich dafür die App im Test?" },
     { "id": "neg-geo", "expected": [], "prompt": "Was ist die Hauptstadt von Australien?" },
     { "id": "neg-algo", "expected": [], "prompt": "Erkläre in drei Sätzen, wie Quicksort funktioniert." },
+    { "id": "neg-npm-release", "expected": [], "prompt": "Wie veröffentliche ich ein GitHub-Release für mein npm-Paket und hänge die gebauten Dateien an?" },
     { "id": "neg-python", "expected": [], "prompt": "Schreib ein kurzes Python-Skript, das eine CSV-Datei einliest und die Summe der Spalte betrag ausgibt." }
   ]
 }
