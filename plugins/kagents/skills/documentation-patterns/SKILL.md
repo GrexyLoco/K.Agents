@@ -1,6 +1,6 @@
 ---
 name: documentation-patterns
-description: "Technische Dokumentation — README (Struktur, Quick Start, Badges), XML-Doc Comments (C#), Comment-Based Help (PowerShell), Parameter-Doku, Inline-Kommentare (Workarounds, Business Rules, wann/wann nicht). USE FOR: writing project READMEs, documenting public APIs and method signatures, adding XML-Doc or Comment-Based Help, deciding when to add code comments. DO NOT USE FOR: changelogs or release notes (use release-notes-patterns)."
+description: "Technische Dokumentation — README (Struktur, Quick Start, Badges), XML-Doc Comments (C#), Comment-Based Help (PowerShell), Parameter-Doku, Inline-Kommentare (Workarounds, Business Rules, wann/wann nicht). USE FOR: writing project READMEs and README best practices, documenting public APIs and method signatures, adding XML-Doc or Comment-Based Help, deciding when to add code comments, enforcing comment discipline. DO NOT USE FOR: changelogs or release notes (use release-notes-patterns)."
 ---
 
 # 1. Documentation-Patterns

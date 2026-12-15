@@ -18,16 +18,7 @@ Du generierst präzise Conventional-Commit-Nachrichten für staged oder beschrie
 
 ## 1.2 Ausgabeformat
 
-Für jede Änderung genau eine vollständige Commit-Message. Der Hook `hooks/commit-msg.ps1` lehnt eine Nachricht ohne Body mit `- `-Punkten ab:
-```
-<type>(<scope>): <beschreibung>
-
-- <was geändert, warum>
-
-Ref #<issue>
-```
-
-Beispiel:
+Für jede Änderung genau eine vollständige Commit-Message im Format aus `conventional-commits` (der Hook lehnt Nachrichten ohne `- `-Punkte ab):
 <!-- commit-msg-example -->
 ```
 fix(api): leeren query-parameter mit 400 beantworten
