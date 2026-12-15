@@ -35,7 +35,7 @@ copilot
 /plugin marketplace add GrexyLoco/K.Agents
 
 # 3. Plugin installieren:
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 
 # 4. Prüfen:
 /skills
@@ -55,7 +55,7 @@ claude
 /plugin marketplace add GrexyLoco/K.Agents
 
 # 3. Plugin installieren:
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 
 # 4. Prüfen:
 /skills
@@ -68,10 +68,10 @@ Im **Copilot CLI- oder Claude Code-Prompt** (nicht im Terminal):
 
 ```
 # Marketplace-Index aktualisieren
-/plugin marketplace update K.Agents
+/plugin marketplace update kagents
 
 # Plugin auf neueste Version bringen
-/plugin update kagents@K.Agents
+/plugin update kagents@kagents
 ```
 
 ### 1.2.4 Multi-Repo-Verhalten
@@ -197,7 +197,7 @@ Dann im **Claude Code Prompt** (nicht im Terminal):
 ```
 # Plugin Marketplace
 /plugin marketplace add GrexyLoco/K.Agents
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 ```
 
 Oder manuell im **Terminal**:
@@ -214,7 +214,7 @@ Alles in **VS Code**:
 1. Extension-Ansicht oeffnen (`Ctrl+Shift+X`) und nach `Claude Code` suchen
 2. Extension `anthropic.claude-code` installieren
 3. Claude-Panel oeffnen und anmelden
-4. Plugin-Dialog oeffnen (`/plugins`) und `kagents@K.Agents` installieren
+4. Plugin-Dialog oeffnen (`/plugins`) und `kagents@kagents` installieren
 
 Die Extension nutzt dieselbe Plugin-Basis wie die Claude CLI. Installierte Plugins und Marketplaces sind zwischen CLI und Extension synchron.
 
@@ -243,7 +243,19 @@ Kann ein Guard nicht prüfen (Datei fehlt oder ist defekt, Fehler), prüfen die 
 - Ist die Eingabe nicht lesbar, blockiert der Aufruf immer.
 - Die Antwort nennt den Grund. Liegt es an einer Datei des Plugins, nennt sie auch alle fehlenden oder defekten Dateien und die Bypass-Variablen, die zusammen die Blockade aufheben.
 
-**Ganz ohne Prüfung** läuft ein Aufruf, wenn `pwsh` fehlt oder `pre_tool_use.ps1` selbst nicht vorhanden oder defekt ist: Claude Code meldet dann höchstens einen Hook-Fehler und blockiert nicht.
+**Fällt der Hook selbst aus, ist der Aufruf blockiert (ab Claude Code 2.1.295).** Fehlt `pwsh`, ist es älter als 7.4 oder ist `pre_tool_use.ps1` selbst nicht vorhanden oder defekt, kann keine Prüfung laufen. Der Eintrag in `hooks.json` setzt `"onFailure": "block"` und ein Zeitlimit von 180 Sekunden (statt der voreingestellten 600): Startet der Hook nicht, endet er mit einem anderen Exitcode als 0 oder 2, liefert er unlesbare Ausgabe oder erreicht er das Zeitlimit, blockiert Claude Code den Aufruf. Die Meldung enthält `blocking because onFailure is "block"` ([Quelle](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)).
+
+> **Folge: Ohne PowerShell 7.4 ist jeder Werkzeugaufruf gesperrt**, auch `Read` und `Edit`. Weg zurück:
+>
+> - PowerShell 7.4 oder neuer installieren ([Anleitung](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)), dann eine neue Sitzung starten.
+> - Oder das Plugin abschalten: im Terminal `claude plugin disable kagents@kagents` (Plugin-Id wie in `/plugin` angezeigt) oder in der laufenden Sitzung über den Dialog `/plugin`; ein Slash-Befehl ist kein Werkzeugaufruf und wird nicht gesperrt. Danach eine neue Sitzung starten.
+> - Über `Install-Hooks.ps1` eingetragene Hooks lassen sich ohne `pwsh` nicht mit `Uninstall-Hooks.ps1` entfernen: In `~/.claude/settings.json` (bzw. `.claude/settings.json` des Projekts) unter `hooks.PreToolUse` den Eintrag mit `pre_tool_use.ps1` von Hand löschen.
+
+Andere Umgebungen:
+
+- **Claude Code vor 2.1.295** kennt `onFailure` nicht und lädt die Datei trotzdem. Es verhält sich wie in v1.22.0: Ohne `pwsh` oder bei fehlender `pre_tool_use.ps1` meldet es höchstens einen Hook-Fehler und führt den Aufruf ungeprüft aus; nach dem Zeitlimit (jetzt 180 statt 600 Sekunden) ebenso.
+- **Copilot CLI** (geprüft mit 1.0.47): Ihr Parser akzeptiert die Datei, verwirft `onFailure` und übernimmt `timeout` als Zeitlimit von 180 Sekunden (sonst 30). Laut [Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference) verweigert ein abgestürzter Hook oder ein Exitcode ungleich 0 den Aufruf dort ohnehin; ein Zeitlimit lässt ihn immer durch.
+- **VS Code** ist nicht in einer echten Sitzung geprüft. Seine [Hook-Dokumentation](https://code.visualstudio.com/docs/copilot/customization/hooks) nennt `onFailure` nicht, beschreibt das Zeitlimit als `timeoutSec` und verweist für Exitcodes und Zeitlimit auf die Regeln der Copilot-Referenz.
 
 | Guard | Werkzeuge | Prüft | Break-Glass |
 |-------|---------|-------|-------------|
@@ -274,7 +286,7 @@ Die Hooks sind in `plugins/kagents/hooks/hooks.json` (Claude Code Format) defini
 **VS Code:** Hooks werden automatisch beim Plugin-Start aktiviert — keine manuelle Konfiguration nötig.
 **Claude Code:** Mit installiertem Plugin kommen die Hooks automatisch über `hooks.json`; `Install-Hooks.ps1` ist nur für die Nutzung **ohne** das Plugin gedacht.
 
-**Ohne Plugin (`Install-Hooks.ps1`):** Das Skript trägt die PreToolUse-Einträge aus `hooks.json` mit absoluten Pfaden und denselben Matchern in die `settings.json` ein, also alle Guards. Protokoll und Aufräumen (`PostToolUse`, `SessionStart`) lässt es weg, weil sie ohne `CLAUDE_PLUGIN_DATA` nichts tun.
+**Ohne Plugin (`Install-Hooks.ps1`):** Das Skript trägt die PreToolUse-Einträge aus `hooks.json` mit absoluten Pfaden und denselben Matchern in die `settings.json` ein, also alle Guards, samt `timeout` und `onFailure` (Folge ohne `pwsh` siehe oben). Einträge aus v1.22.0 ohne diese Felder ersetzt ein neuer Lauf. Protokoll und Aufräumen (`PostToolUse`, `SessionStart`) lässt es weg, weil sie ohne `CLAUDE_PLUGIN_DATA` nichts tun.
 
 - **Plugin installiert und aktiv:** Das Skript ändert nichts, nennt den Grund und endet mit Exit-Code 3, weil sonst jede Prüfung doppelt liefe. Es liest dafür `~/.claude/plugins/installed_plugins.json` und `enabledPlugins` aus den Einstellungen (Vorrang: `.claude/settings.local.json`, `.claude/settings.json` des Projekts, `~/.claude/settings.json`). Im User-Scope zählt das Plugin auch dann als aktiv, wenn es nur im aktuellen Projekt abgeschaltet ist.
 - **Eine dieser Dateien ist nicht lesbar:** Das Skript ändert ebenfalls nichts (Exit-Code 4).

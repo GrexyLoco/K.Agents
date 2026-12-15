@@ -21,7 +21,9 @@
             "command": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1\"",
             "windows": "pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1\"",
             "linux": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1'",
-            "osx": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1'"
+            "osx": "pwsh -NoProfile -File '${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool_use.ps1'",
+            "timeout": 180,
+            "onFailure": "block"
           }
         ]
       }

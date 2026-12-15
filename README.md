@@ -37,7 +37,7 @@ Optimiert für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und
 **Schnellstart (Plugin — einmal installieren, in allen Repos verfügbar):**
 ```bash
 /plugin marketplace add GrexyLoco/K.Agents
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 ```
 
 **Schnellstart (VS Code Settings):**
@@ -181,6 +181,8 @@ Das Plugin liefert einen MCP-Server mit, der automatisch im Plugin-System (VS Co
 | Visual Studio 2026 (ab 18.5) | ✅ | [Install-Script](scripts/Install-KAgentsVS.ps1) (User-Level Copy) | ❌ nicht unterstützt |
 | Claude Code | ✅ | Plugin Marketplace | ✅ via Plugin |
 | Copilot CLI | ✅ | Plugin Marketplace | ✅ via Plugin |
+
+> **Voraussetzung PowerShell 7.4:** Die Schutz-Hooks laufen in `pwsh`. Ab Claude Code 2.1.295 blockiert das Plugin jeden Werkzeugaufruf, wenn der Hook selbst ausfällt (`"onFailure": "block"`), also auch dann, wenn `pwsh` fehlt. Weg zurück: PowerShell 7.4 installieren oder das Plugin abschalten (`claude plugin disable kagents@kagents` im Terminal oder `/plugin` in der Sitzung). Ältere Versionen von Claude Code verhalten sich wie bisher. [Details → INSTALLATION.md](INSTALLATION.md#guards-pretooluse)
 
 > **Hinweis:** VS Code und Copilot CLI teilen Plugin-Discovery. Visual Studio 2026 nutzt dagegen ein eigenes Discovery-System und erkennt diese Plugins nicht. [Details → INSTALLATION.md](INSTALLATION.md#visual-studio-2026)
 

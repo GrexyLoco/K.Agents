@@ -345,7 +345,8 @@ function Hide-WrittenText {
 # Regel Variablen lesen zu lassen, entstehen die betroffenen Befehle noch einmal mit eingesetzten Werten und gehen durch dieselben
 # Regeln. Ein Wert ist hier ein Objekt mit Items (Zeichenketten), IsList und Table (Parameter beim Splatting einer Hashtable).
 
-# Grenzen gegen lange Laufzeit: Ein Hook ueber dem Zeitlimit laesst den Aufruf ungeprueft durch. Work zaehlt jeden ausgewerteten
+# Grenzen gegen lange Laufzeit: Nach dem Zeitlimit aus hooks.json (180 s) blockiert Claude Code ab 2.1.295 den Aufruf,
+# aeltere Versionen und Copilot lassen ihn ungeprueft durch (#317). Work zaehlt jeden ausgewerteten
 # Ausdruck, jeden erzeugten Wert und je zwei Zeichen des Textes, den die Regeln danach lesen. Bleibt ein Wert deshalb offen, gilt sein Befehl als gefaehrlich.
 $script:ConstantLimit = @{ Work = 50000; Values = 2500; Depth = 100; Definitions = 50; Variants = 8; ItemLength = 1000; TextLength = 10000 }
 $script:ConstantLimitName = 'feste Werte nicht aufloesbar, Grenze erreicht'
