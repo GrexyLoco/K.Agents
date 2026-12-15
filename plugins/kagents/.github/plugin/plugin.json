@@ -79,7 +79,6 @@
     "../skills/dotnet-dependency-scanning",
     "../skills/github-actions-architecture",
     "../skills/github-actions-security",
-    "../skills/powershell-module-publishing",
     "../skills/release-notes-patterns",
     "../skills/solution-layer-design"
   ]
