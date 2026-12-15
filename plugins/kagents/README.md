@@ -195,7 +195,7 @@ Alle Prüfungen vor einem Aufruf laufen in einem PowerShell-Prozess (`hooks/pre_
 >
 > **Weg zurück:** PowerShell 7.4 oder neuer installieren, oder das Plugin abschalten: im Terminal mit `claude plugin disable kagents@kagents` (Plugin-Id wie in `/plugin` angezeigt) oder im Dialog `/plugin` der laufenden Sitzung, denn ein Slash-Befehl ist kein Werkzeugaufruf. Danach eine neue Sitzung starten.
 >
-> Claude Code vor 2.1.295 kennt das Feld nicht und verhält sich wie bisher: Ohne `pwsh` oder nach dem Zeitlimit geht der Aufruf ungeprüft durch. Copilot CLI und VS Code ignorieren das Feld, übernehmen aber das Zeitlimit (vorher 30 Sekunden); laut ihrer Dokumentation sperrt dort ein Hook-Fehler den Aufruf ohnehin, ein Zeitlimit lässt ihn durch ([Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference)).
+> Claude Code vor 2.1.295 kennt das Feld nicht und verhält sich wie bisher: Ohne `pwsh` oder nach dem Zeitlimit geht der Aufruf ungeprüft durch. Copilot CLI (geprüft mit 1.0.47) verwirft das Feld und übernimmt das Zeitlimit (sonst 30 Sekunden); laut seiner Dokumentation sperrt dort ein Hook-Fehler den Aufruf ohnehin, ein Zeitlimit lässt ihn durch ([Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference)). VS Code ist nicht in einer echten Sitzung geprüft; seine Dokumentation nennt `onFailure` nicht ([VS Code Hooks](https://code.visualstudio.com/docs/copilot/customization/hooks)).
 
 ### 1.9.1 Log-Verzeichnis
 

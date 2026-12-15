@@ -35,7 +35,7 @@ copilot
 /plugin marketplace add GrexyLoco/K.Agents
 
 # 3. Plugin installieren:
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 
 # 4. Prüfen:
 /skills
@@ -55,7 +55,7 @@ claude
 /plugin marketplace add GrexyLoco/K.Agents
 
 # 3. Plugin installieren:
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 
 # 4. Prüfen:
 /skills
@@ -71,7 +71,7 @@ Im **Copilot CLI- oder Claude Code-Prompt** (nicht im Terminal):
 /plugin marketplace update K.Agents
 
 # Plugin auf neueste Version bringen
-/plugin update kagents@K.Agents
+/plugin update kagents@kagents
 ```
 
 ### 1.2.4 Multi-Repo-Verhalten
@@ -197,7 +197,7 @@ Dann im **Claude Code Prompt** (nicht im Terminal):
 ```
 # Plugin Marketplace
 /plugin marketplace add GrexyLoco/K.Agents
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 ```
 
 Oder manuell im **Terminal**:
@@ -214,7 +214,7 @@ Alles in **VS Code**:
 1. Extension-Ansicht oeffnen (`Ctrl+Shift+X`) und nach `Claude Code` suchen
 2. Extension `anthropic.claude-code` installieren
 3. Claude-Panel oeffnen und anmelden
-4. Plugin-Dialog oeffnen (`/plugins`) und `kagents@K.Agents` installieren
+4. Plugin-Dialog oeffnen (`/plugins`) und `kagents@kagents` installieren
 
 Die Extension nutzt dieselbe Plugin-Basis wie die Claude CLI. Installierte Plugins und Marketplaces sind zwischen CLI und Extension synchron.
 
@@ -254,7 +254,8 @@ Kann ein Guard nicht prüfen (Datei fehlt oder ist defekt, Fehler), prüfen die 
 Andere Umgebungen:
 
 - **Claude Code vor 2.1.295** kennt `onFailure` nicht und lädt die Datei trotzdem. Es verhält sich wie in v1.22.0: Ohne `pwsh` oder bei fehlender `pre_tool_use.ps1` meldet es höchstens einen Hook-Fehler und führt den Aufruf ungeprüft aus; nach dem Zeitlimit (jetzt 180 statt 600 Sekunden) ebenso.
-- **Copilot CLI und VS Code** ignorieren `onFailure` und lesen `timeout` als Zeitlimit in Sekunden (vorher galten 30). Laut [Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference) verweigert dort ein abgestürzter Hook oder ein Exitcode ungleich 0 den Aufruf ohnehin; ein Zeitlimit lässt ihn immer durch.
+- **Copilot CLI** (geprüft mit 1.0.47) lädt die Datei, verwirft `onFailure` und übernimmt `timeout` als Zeitlimit von 180 Sekunden (sonst 30). Laut [Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference) verweigert ein abgestürzter Hook oder ein Exitcode ungleich 0 den Aufruf dort ohnehin; ein Zeitlimit lässt ihn immer durch.
+- **VS Code** ist nicht in einer echten Sitzung geprüft. Seine [Hook-Dokumentation](https://code.visualstudio.com/docs/copilot/customization/hooks) nennt `onFailure` nicht, beschreibt das Zeitlimit als `timeoutSec` und verweist für Exitcodes und Zeitlimit auf die Regeln der Copilot-Referenz.
 
 | Guard | Werkzeuge | Prüft | Break-Glass |
 |-------|---------|-------|-------------|
