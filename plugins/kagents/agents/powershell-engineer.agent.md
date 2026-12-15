@@ -50,7 +50,7 @@ Diese Regeln sind **niemals** verhandelbar — auch nicht in CI-Scripts:
   - **Auch in CI:** `Write-Information -MessageData "✅ Tests bestanden" -Tags 'CI'`
   - **Farbige Ausgabe in CI:** Verwende ANSI-Escape-Codes über `Write-Information` oder `$PSStyle`
 - String-Konkatenation für Pfade (`"$root\subfolder"`) → verwende `Join-Path`
-- `$env:USERPROFILE` → verwende `$env:HOME` oder `[Environment]::GetFolderPath('UserProfile')`
+- `$env:USERPROFILE` → verwende `$HOME` oder `[Environment]::GetFolderPath('UserProfile')`
 - Hardcoded `\r\n` → verwende `[Environment]::NewLine`
 - Windows-only Cmdlets ohne Fallback (`Get-WmiObject` → `Get-CimInstance`)
 - Case-insensitive Dateisystem-Annahmen → immer exakte Groß-/Kleinschreibung verwenden
