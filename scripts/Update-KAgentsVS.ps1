@@ -10,7 +10,8 @@
     Voraussetzung: Ein aktuelles lokales K.Agents-Repo (git pull vorher ausfuehren).
 
     Ablauf:
-    1. Entfernt alle K.Agents Agents/Skills aus den Zielverzeichnissen
+    1. Entfernt alle K.Agents Agents/Skills aus den Zielverzeichnissen,
+       auch Skill-Ordner, die in #318 zusammengelegt wurden
     2. Kopiert die aktuelle Version aus dem lokalen Repo
     3. Aktualisiert die Copilot Instructions (global)
 
@@ -101,6 +102,26 @@ foreach ($name in $knownSkills) {
     }
 }
 
+# In #318 zusammengelegte oder geloeschte Skills: fruehere Installationen haben diese
+# Ordner angelegt, die Quelle kennt sie nicht mehr. Nur genau diese Namen entfernen.
+$retiredSkills = @(
+    'readme-patterns', 'api-documentation', 'inline-documentation', 'changelog-automation', 'release-management',
+    'owasp-dotnet', 'code-security-review', 'dotnet-dependency-scanning',
+    'github-actions-architecture', 'github-actions-security', 'automation-architecture', 'powershell-module-publishing',
+    'maui-performance', 'maui-hot-reload', 'maui-accessibility', 'database-performance',
+    'minimal-api-patterns', 'solution-layer-design'
+)
+$removedRetired = 0
+foreach ($name in $retiredSkills) {
+    $target = Join-Path $SkillsPath $name
+    if (Test-Path -LiteralPath $target) {
+        if ($PSCmdlet.ShouldProcess($target, 'Zusammengelegten Skill entfernen')) {
+            Remove-Item -LiteralPath $target -Recurse -Force
+            $removedRetired++
+        }
+    }
+}
+
 # --- Phase 2: Aktuelle Version kopieren (Claude-Code-Tools und Modell entfernen) ---
 
 $copiedAgents = 0
@@ -151,5 +172,8 @@ if ($copilotPluginInstalled) {
     Write-Output "  $copiedAgents Agents ($removedAgents ersetzt, $($copiedAgents - $removedAgents) neu)"
 }
 Write-Output "  $($skillDirs.Count) Skills ($removedSkills ersetzt, $($skillDirs.Count - $removedSkills) neu)"
+if ($removedRetired -gt 0) {
+    Write-Output "  $removedRetired zusammengelegte Skill-Ordner entfernt"
+}
 Write-Output ''
 Write-Output 'Visual Studio 2026 neu starten, damit die Aenderungen wirksam werden.'

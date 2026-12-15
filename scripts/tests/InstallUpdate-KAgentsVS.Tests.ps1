@@ -89,5 +89,74 @@ Describe 'Install/Update-KAgentsVS.ps1 - Legacy-Cleanup bei aktivem Plugin' {
 
         Test-Path $script:LegacyAgentPath | Should -BeTrue
     }
+
+    It 'entfernt die in #318 zusammengelegten Skill-Ordner und laesst fremde Skills bestehen' {
+        $retired = Join-Path $script:SkillsPath 'maui-performance'
+        $foreign = Join-Path $script:SkillsPath 'eigener-skill'
+        New-Item -ItemType Directory -Path $retired, $foreign -Force | Out-Null
+        Set-Content -Path (Join-Path $retired 'SKILL.md') -Value 'alt'
+
+        & $script:UpdateScript -AgentsPath $script:AgentsPath -SkillsPath $script:SkillsPath -SkipInstructions *>&1 | Out-Null
+
+        Test-Path $retired | Should -BeFalse
+        Test-Path $foreign | Should -BeTrue
+        Test-Path (Join-Path $script:SkillsPath 'maui-patterns' 'SKILL.md') | Should -BeTrue
+    }
+    }
+}
+
+Describe 'Uninstall-KAgentsVS.ps1 und die Liste zusammengelegter Skills (#318)' {
+
+    BeforeAll {
+        $script:UninstallScript = Join-Path $PSScriptRoot '..' 'Uninstall-KAgentsVS.ps1'
+        $script:UpdateScriptPath = Join-Path $PSScriptRoot '..' 'Update-KAgentsVS.ps1'
+        $script:SkillsSource = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'plugins' 'kagents' 'skills'
+
+        # Liest die Liste '$retiredSkills = @(...)' aus einem Skript, ohne es auszufuehren.
+        function script:Get-RetiredSkillList {
+            param([Parameter(Mandatory)][string]$Path)
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+            $assign = $ast.Find({
+                param($n)
+                $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left.Extent.Text -eq '$retiredSkills'
+            }, $true)
+            if (-not $assign) { return @() }
+            @($assign.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) |
+                ForEach-Object Value)
+        }
+    }
+
+    BeforeEach {
+        $script:UninstallRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-318-test-$(New-Guid)"
+        $script:UAgents = Join-Path $script:UninstallRoot 'agents'
+        $script:USkills = Join-Path $script:UninstallRoot 'skills'
+        New-Item -ItemType Directory -Path $script:UAgents, $script:USkills -Force | Out-Null
+    }
+
+    AfterEach {
+        Remove-Item -Path $script:UninstallRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'Update und Uninstall nennen dieselben 18 entfernten Skills, keiner davon existiert noch' {
+        $update = @(Get-RetiredSkillList -Path $script:UpdateScriptPath)
+        $uninstall = @(Get-RetiredSkillList -Path $script:UninstallScript)
+        $update | Should -HaveCount 18
+        @($update | Sort-Object -Unique) | Should -HaveCount 18
+        ($uninstall | Sort-Object) | Should -Be ($update | Sort-Object)
+        $current = Get-ChildItem -LiteralPath $script:SkillsSource -Directory | Select-Object -ExpandProperty Name
+        @($update | Where-Object { $_ -in $current }) | Should -BeNullOrEmpty
+    }
+
+    It 'Uninstall entfernt aktuelle und zusammengelegte K.Agents-Skills, fremde bleiben' {
+        foreach ($name in 'maui-patterns', 'database-performance', 'eigener-skill') {
+            New-Item -ItemType Directory -Path (Join-Path $script:USkills $name) -Force | Out-Null
+        }
+
+        & $script:UninstallScript -AgentsPath $script:UAgents -SkillsPath $script:USkills *>&1 | Out-Null
+
+        Test-Path (Join-Path $script:USkills 'maui-patterns') | Should -BeFalse
+        Test-Path (Join-Path $script:USkills 'database-performance') | Should -BeFalse
+        Test-Path (Join-Path $script:USkills 'eigener-skill') | Should -BeTrue
     }
 }
