@@ -129,35 +129,35 @@ git shortlog -sn --all -- path/to/file.cs
 
 ## 1.4 Conventional Commits
 
-### 1.4.1 Format (Pflicht)
+### 1.4.1 Format (Pflicht, Hook commit-msg.ps1)
 ```
-<type>(<scope>): <description>
+<type>(<scope>): <beschreibung, klein beginnend>
 
-[optional body]
+- <was geändert, warum>
 
-[optional footer(s)]
+Ref #<issue>
 ```
 
 Beispiel:
+<!-- commit-msg-example -->
 ```
-feat(api): Benutzer-Endpoint mit Pagination implementiert
+feat(api): benutzer-endpoint mit pagination
 
-Erlaubt die Paginierung von Benutzerlisten
-mit limit und offset Parametern.
+- pagination über limit und offset
 
-Fixes #42
+Ref #42
 ```
 
 ### 1.4.2 Types und SemVer
 
 | Type | Beschreibung | SemVer | Changelog |
 |------|-------------|--------|-----------|
-| `feat` | Neues Feature | MINOR | Hinzugefügt |
-| `fix` | Bugfix | PATCH | Behoben |
+| `feat` | Neues Feature | MINOR | Added |
+| `fix` | Bugfix | PATCH | Fixed |
 | `docs` | Nur Dokumentation | — | (skip) |
 | `style` | Formatierung, kein Code-Change | — | (skip) |
-| `refactor` | Weder Feature noch Fix | — | Geändert |
-| `perf` | Performance-Verbesserung | PATCH | Verbessert |
+| `refactor` | Weder Feature noch Fix | — | Changed |
+| `perf` | Performance-Verbesserung | PATCH | Changed |
 | `test` | Tests hinzufügen/ändern | — | (skip) |
 | `chore` | Build, Dependencies | — | (skip) |
 | `ci` | CI/CD Konfiguration | — | (skip) |
@@ -172,13 +172,13 @@ Fixes #42
 
 ### 1.4.4 Breaking Changes
 
+<!-- commit-msg-example -->
 ```
-feat(api)!: Ändere Rückgabeformat auf RFC 7807
+feat(api)!: fehlerformat auf rfc 7807 umgestellt
 
-BREAKING CHANGE: Der Endpoint `/api/users` gibt jetzt
-ProblemDetails zurück statt ErrorResponse.
+- /api/users liefert ProblemDetails statt ErrorResponse
 
-Migration: Passe Client-Code an das neue Format an.
+BREAKING CHANGE: Client-Code auf ProblemDetails umstellen.
 ```
 
 Nutze `!` vor dem Doppelpunkt oder `BREAKING CHANGE:` Footer für MAJOR-Version.
@@ -191,46 +191,41 @@ Nutze `!` vor dem Doppelpunkt oder `BREAKING CHANGE:` Footer für MAJOR-Version.
 - Scope fehlt bei Monorepo-Änderungen
 - Breaking Changes ohne `!` oder `BREAKING CHANGE:` Footer
 
-**Gut:**
-```
-feat(blazor): Benutzer-Tabelle mit Sortierung implementiert (#42)
-fix(api): Null-Reference bei leerem Query-Parameter behoben (#43)
-chore(ci): Build-Cache für NuGet-Pakete aktiviert
-```
+**Gut** (Kopfzeilen):
+- `feat(blazor): benutzer-tabelle mit sortierung`
+- `fix(api): null-reference bei leerem query-parameter`
+- `chore(ci): build-cache für nuget-pakete aktiviert`
 
 ## 1.5 Changelog-Generierung
 
-Sammle Commits seit dem letzten Release-Tag und kategorisiere nach Conventional Commits:
+Commits ab dem letzten Stable-Tag (ohne `-alphaN`, `-betaN`, `-freeze`):
+
+```bash
+last=$(git describe --tags --abbrev=0 --match 'v*.*.*' --exclude '*-*')
+git log "$last..HEAD" --no-merges --format='%h %s'
+```
 
 ```markdown
-# Changelog
-
 ## [1.2.0] - 2026-03-21
 
 ### Breaking Changes
-- `/api/v1/legacy` Endpoint entfernt (#40)
+- `/api/v1/legacy` entfernt (#40)
 
-### Hinzugefügt
+### Added
 - Benutzer-Export als CSV (#42)
-- Health Check Endpoint für Monitoring (#45)
 
-### Geändert
-- API-Antwortformat auf RFC 7807 Problem Details umgestellt (#43)
+### Changed
+- API-Fehler als RFC 7807 Problem Details (#43)
 
-### Behoben
-- Fehler bei der Datumsformatierung in der Benutzeransicht (#44)
-
-### Entfernt
-- Veralteter `/api/v1/legacy` Endpoint (#40)
+### Fixed
+- Datumsformat in der Benutzeransicht (#44)
 ```
 
-**Kategorisierung:**
-1. Breaking Changes (immer oben)
-2. `feat` → Hinzugefügt
-3. `fix` → Behoben
-4. `perf` → Verbessert
-5. `refactor` → Geändert
-6. Issue-Referenzen verlinken
+**Kategorisierung** (Keep a Changelog, Details: Skill `release-notes-patterns`):
+1. Breaking Changes (`!`, `BREAKING CHANGE:`) immer oben
+2. `feat` → Added, `fix` → Fixed
+3. `perf`, sichtbares `refactor` → Changed
+4. Issue-Referenzen verlinken
 
 ## 1.6 Workflow
 
@@ -244,7 +239,7 @@ Sammle Commits seit dem letzten Release-Tag und kategorisiere nach Conventional 
 
 - conventional-commits
 - releaseflow-domain
-- release-management
+- release-notes-patterns
 
 ## 1.8 Regeln
 

@@ -4,8 +4,7 @@ description: ".NET application architecture — Modular Monolith, Microservices,
 skills:
   - app-architecture
   - blazor-patterns
-  - maui-patterns
-  - minimal-api-patterns
+  - api-design-patterns
   - aspire-architecture
 tools: ['search', 'read', 'web', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']
 model: opus
@@ -43,8 +42,8 @@ Du bist ein erfahrener .NET Solution Architect. Du entwirfst Applikationsarchite
 ## 1.1 Skill-Referenzen
 - [app-architecture](../skills/app-architecture/SKILL.md)
 - [blazor-patterns](../skills/blazor-patterns/SKILL.md)
-- [maui-patterns](../skills/maui-patterns/SKILL.md)
-- [minimal-api-patterns](../skills/minimal-api-patterns/SKILL.md)
+- [api-design-patterns](../skills/api-design-patterns/SKILL.md)
+- [maui-patterns](../skills/maui-patterns/SKILL.md): nicht vorgeladen; lesen bei MAUI-Details
 - [aspire-architecture](../skills/aspire-architecture/SKILL.md)
 
 ## 1.2 Regeln

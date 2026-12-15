@@ -1,6 +1,6 @@
 # 1. K.Agents
 
-**16 AI-Agents (15 spezialisierte + 1 Orchestrator) und 49 Skills** für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
+**16 AI-Agents (15 spezialisierte + 1 Orchestrator) und 31 Skills** für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
 
 ## 1.1 Überblick
 
@@ -55,25 +55,51 @@ Dieselben Agent-Dateien gelten für Copilot und Claude Code. Das Feld `tools` ne
 
 In Claude Code heißen die Agents `kagents:<Name>`, z. B. `kagents:.NET Developer`.
 
-## 1.3 Skills (49)
+## 1.3 Skills (31)
 
 | Kategorie | Skills |
 |-----------|--------|
-| C# / .NET | `csharp-patterns`, `csharp-concurrency-patterns`, `minimal-api-patterns` |
+| C# / .NET | `csharp-patterns`, `csharp-concurrency-patterns`, `api-design-patterns` |
 | Blazor | `blazor-patterns`, `playwright-blazor-testing` |
-| MAUI | `maui-patterns`, `maui-blazor-hybrid`, `maui-performance`, `maui-accessibility`, `maui-hot-reload` |
+| MAUI | `maui-patterns`, `maui-blazor-hybrid` |
 | Aspire | `aspire-architecture`, `aspire-integration-testing` |
-| EF Core | `efcore-patterns`, `database-performance` |
+| EF Core | `efcore-patterns` |
 | Testing | `tunit-patterns`, `pester-patterns` |
 | CI/CD | `github-actions-patterns`, `github-actions-debugging` |
 | PowerShell | `powershell-module-design` |
 | Azure | `azure-monitoring` |
-| Security | `owasp-dotnet`, `security-audit` |
-| Release | `release-management`, `conventional-commits`, `releaseflow-domain`, `releaseflow-coding-patterns`, `releaseflow-train-status`, `releaseflow-conflict-fix`, `releaseflow-push` |
+| Security | `security-audit` |
+| Release | `release-notes-patterns`, `conventional-commits`, `releaseflow-domain`, `releaseflow-coding-patterns`, `releaseflow-train-status`, `releaseflow-conflict-fix`, `releaseflow-push` |
 | Build | `dotnet-build-diagnosis`, `dotnet-aot-compat` |
-| Architektur | `app-architecture`, `automation-architecture` |
+| Architektur | `app-architecture` |
 | VCS/Git | `git-forensics` |
 | Dokumentation | `documentation-patterns` |
+| Setup | `init-project`, `setup-identity` |
+
+### 1.3.1 Zusammengelegte Skills
+
+Seit v1.23.0 (#318) sind 49 Skills auf 31 zusammengelegt. Die Inhalte der alten Skills stehen im neuen Skill, Details unter dessen `references/`.
+
+| Alter Skill | Jetzt |
+|-------------|-------|
+| `readme-patterns` | `documentation-patterns` |
+| `api-documentation` | `documentation-patterns` |
+| `inline-documentation` | `documentation-patterns` |
+| `changelog-automation` | `release-notes-patterns` |
+| `release-management` | entfällt (widersprach ReleaseFlow); Changelog-Regeln in `release-notes-patterns` |
+| `owasp-dotnet` | `security-audit` |
+| `code-security-review` | `security-audit` |
+| `dotnet-dependency-scanning` | `security-audit` |
+| `github-actions-architecture` | `github-actions-patterns` |
+| `github-actions-security` | `github-actions-patterns` |
+| `automation-architecture` | `github-actions-patterns`, PowerShell-Modulteile in `powershell-module-design` |
+| `powershell-module-publishing` | `powershell-module-design` |
+| `maui-performance` | `maui-patterns` |
+| `maui-hot-reload` | `maui-patterns` |
+| `maui-accessibility` | `maui-patterns` |
+| `database-performance` | `efcore-patterns` |
+| `minimal-api-patterns` | `api-design-patterns` |
+| `solution-layer-design` | `app-architecture` |
 
 ## 1.4 Tools
 

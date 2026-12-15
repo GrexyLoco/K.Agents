@@ -3,9 +3,9 @@
 [![Release](https://img.shields.io/github/v/release/GrexyLoco/K.Agents?include_prereleases&label=version)](https://github.com/GrexyLoco/K.Agents/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Agents](https://img.shields.io/badge/Agents-16-blue)](.github/agents/)
-[![Skills](https://img.shields.io/badge/Skills-49-green)](.github/skills/)
+[![Skills](https://img.shields.io/badge/Skills-31-green)](.github/skills/)
 
-Kuratierte Sammlung von **16 Custom Agents** (15 spezialisierte + 1 Orchestrator), **49 Skills** und **1 MCP-Server** für VS Code Copilot, Visual Studio 2026 und Claude Code.
+Kuratierte Sammlung von **16 Custom Agents** (15 spezialisierte + 1 Orchestrator), **31 Skills** und **1 MCP-Server** für VS Code Copilot, Visual Studio 2026 und Claude Code.
 Optimiert für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
 
 ## 1.1 Inhaltsverzeichnis
@@ -134,7 +134,7 @@ Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude 
 ### 1.5.1 Eigene Skills (17)
 | Kategorie | Skills |
 |-----------|--------|
-| C# / .NET | `csharp-patterns`, `minimal-api-patterns` |
+| C# / .NET | `csharp-patterns`, `api-design-patterns` |
 | Blazor | `blazor-patterns` |
 | MAUI | `maui-patterns` |
 | Aspire | `aspire-architecture` |
@@ -143,22 +143,20 @@ Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude 
 | CI/CD | `github-actions-patterns`, `github-actions-debugging` |
 | PowerShell | `powershell-module-design` |
 | Azure | `azure-monitoring` |
-| Security | `owasp-dotnet` |
-| Release | `release-management`, `conventional-commits` |
+| Security | `security-audit` |
+| Release | `release-notes-patterns`, `conventional-commits` |
 | ReleaseFlow | `releaseflow-domain`, `releaseflow-coding-patterns` |
 
-### 1.5.2 OSS-adaptierte Skills (10)
+### 1.5.2 OSS-adaptierte Skills und Inhalte
 | Skill | Quelle | Lizenz |
 |-------|--------|--------|
 | `dotnet-build-diagnosis` | [dotnet/skills](https://github.com/dotnet/skills) | MIT |
 | `dotnet-aot-compat` | [dotnet/skills](https://github.com/dotnet/skills) | MIT |
 | `maui-blazor-hybrid` | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
-| `maui-performance` | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
-| `maui-accessibility` | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
-| `maui-hot-reload` | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
+| `maui-patterns` (references: performance, accessibility, hot-reload) | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
 | `playwright-blazor-testing` | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
 | `aspire-integration-testing` | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
-| `database-performance` | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
+| `efcore-patterns` (references: performance) | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
 | `csharp-concurrency-patterns` | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
 
 ## 1.6 MCP-Server

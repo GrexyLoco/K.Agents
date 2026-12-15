@@ -9,6 +9,7 @@
       - der Kopf ist vorhanden (erste Zeile '---', schliessendes '---')
       - der Kopf ist gueltiges YAML (Parser: powershell-yaml)
       - 'name' und 'description' sind vorhanden und nicht leer
+      - 'description' hat hoechstens 1024 Zeichen (Agent-Skills-Spezifikation)
 
     Jede *.md unter agents/ (auch in Unterordnern, dort sucht auch Claude Code)
     muss zusaetzlich erfuellen:
@@ -141,6 +142,11 @@ function Test-SkillFrontmatter {
     if ($fm.Error) { return @($fm.Error) }
     $errors = foreach ($key in 'name', 'description') {
         Test-RequiredText -Data $fm.Data -Key $key
+    }
+    # Agent-Skills-Spezifikation (agentskills.io): description hoechstens 1024 Zeichen
+    $desc = "$($fm.Data['description'])"
+    if ($desc.Length -gt 1024) {
+        $errors = @($errors) + "'description' hat $($desc.Length) Zeichen, erlaubt sind 1024 (Agent-Skills-Spezifikation)."
     }
     @($errors | Where-Object { $_ })
 }

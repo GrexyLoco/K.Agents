@@ -132,6 +132,29 @@ foreach ($dir in $skillDirs) {
 }
 Write-Output "$($skillDirs.Count) Skills kopiert nach: $SkillsPath"
 
+# In #318 zusammengelegte oder geloeschte Skills: fruehere Installationen haben diese
+# Ordner angelegt, die Quelle kennt sie nicht mehr. Nur genau diese Namen entfernen.
+$retiredSkills = @(
+    'readme-patterns', 'api-documentation', 'inline-documentation', 'changelog-automation', 'release-management',
+    'owasp-dotnet', 'code-security-review', 'dotnet-dependency-scanning',
+    'github-actions-architecture', 'github-actions-security', 'automation-architecture', 'powershell-module-publishing',
+    'maui-performance', 'maui-hot-reload', 'maui-accessibility', 'database-performance',
+    'minimal-api-patterns', 'solution-layer-design'
+)
+$removedRetired = 0
+foreach ($name in $retiredSkills) {
+    $target = Join-Path $SkillsPath $name
+    if (Test-Path -LiteralPath $target) {
+        if ($PSCmdlet.ShouldProcess($target, 'Zusammengelegten Skill entfernen')) {
+            Remove-Item -LiteralPath $target -Recurse -Force
+            $removedRetired++
+        }
+    }
+}
+if ($removedRetired -gt 0) {
+    Write-Output "$removedRetired zusammengelegte Skill-Ordner entfernt aus: $SkillsPath"
+}
+
 # --- Phase 3: Copilot Instructions installieren (global) ---
 
 if (-not $SkipInstructions) {

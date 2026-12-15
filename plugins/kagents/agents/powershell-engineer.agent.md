@@ -2,8 +2,7 @@
 name: PowerShell Engineer
 description: "PowerShell Core scripts and modules, GitHub Actions workflows — strictly cross-platform (Windows, Linux, macOS). USE FOR: implementing PowerShell code, CI/CD workflows, and automation scripts. DO NOT USE FOR: PowerShell tests (use pester-tester), pipeline architecture decisions (use automation-architect), or .NET code (use dotnet-developer)."
 skills:
-  - powershell-module-publishing
-  - github-actions-architecture
+  - github-actions-patterns
   - powershell-module-design
   - releaseflow-coding-patterns
 tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_code_sample_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_fetch']
@@ -51,7 +50,7 @@ Diese Regeln sind **niemals** verhandelbar — auch nicht in CI-Scripts:
   - **Auch in CI:** `Write-Information -MessageData "✅ Tests bestanden" -Tags 'CI'`
   - **Farbige Ausgabe in CI:** Verwende ANSI-Escape-Codes über `Write-Information` oder `$PSStyle`
 - String-Konkatenation für Pfade (`"$root\subfolder"`) → verwende `Join-Path`
-- `$env:USERPROFILE` → verwende `$env:HOME` oder `[Environment]::GetFolderPath('UserProfile')`
+- `$env:USERPROFILE` → verwende `$HOME` oder `[Environment]::GetFolderPath('UserProfile')`
 - Hardcoded `\r\n` → verwende `[Environment]::NewLine`
 - Windows-only Cmdlets ohne Fallback (`Get-WmiObject` → `Get-CimInstance`)
 - Case-insensitive Dateisystem-Annahmen → immer exakte Groß-/Kleinschreibung verwenden
@@ -117,7 +116,6 @@ Dieses Ökosystem nutzt K.Actions.ReleaseFlow als Referenzimplementierung. Halte
 
 ## 1.10 Skill-Referenzen
 
-- [powershell-module-publishing](../skills/powershell-module-publishing/SKILL.md)
-- [github-actions-architecture](../skills/github-actions-architecture/SKILL.md)
+- [github-actions-patterns](../skills/github-actions-patterns/SKILL.md)
 - [powershell-module-design](../skills/powershell-module-design/SKILL.md)
 - [releaseflow-coding-patterns](../skills/releaseflow-coding-patterns/SKILL.md)

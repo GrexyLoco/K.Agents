@@ -1,6 +1,6 @@
 ---
 name: powershell-module-design
-description: "PowerShell Core module design — .psd1/.psm1 manifests, Public/Private/Handlers folder structure, dot-sourcing order, CmdletBinding, Set-StrictMode, cross-platform rules (no Write-Host, Join-Path), PSScriptAnalyzer. USE FOR: structuring new PowerShell modules, implementing cross-platform functions, writing CI scripts. DO NOT USE FOR: PowerShell tests (use pester-patterns) or GitHub Actions workflows (use github-actions-patterns)."
+description: "PowerShell Core module design and publishing — .psd1/.psm1 manifests, Public/Private/Handlers folder structure, dot-sourcing order, CmdletBinding, Set-StrictMode, cross-platform rules (no Write-Host, Join-Path), PSScriptAnalyzer, RequiredModules, GitHub Packages, PowerShell Gallery, versioning. USE FOR: structuring new PowerShell modules, designing publishable modules, configuring module feeds, implementing cross-platform functions, writing CI scripts. DO NOT USE FOR: PowerShell tests (use pester-patterns) or GitHub Actions workflows (use github-actions-patterns)."
 ---
 
 # 1. PowerShell Module Design
@@ -50,7 +50,7 @@ foreach ($file in $handlerFunctions) {
 ## 1.5 ⛔ Cross-Platform Hard Rules (überall, auch CI)
 - `Write-Host` → `Write-Output`, `Write-Verbose`, `Write-Information`
 - `"$root\sub"` → `Join-Path $root 'sub'`
-- `$env:USERPROFILE` → `$env:HOME`
+- `$env:USERPROFILE` → `$HOME` (`$env:HOME` fehlt auf Windows meist)
 - `\r\n` → `[Environment]::NewLine`
 - `Get-WmiObject` → `Get-CimInstance`
 - Encoding: immer `-Encoding utf8`
@@ -83,3 +83,14 @@ Invoke-ScriptAnalyzer -Path . -Recurse -Severity @('Error', 'Warning')
 
 Findings der Severity **Error** blockieren den Build.
 Findings der Severity **Warning** werden als Review-Kommentar gemeldet, blockieren nicht.
+
+## 1.9 Manifest und Veröffentlichung
+- `FunctionsToExport` listet die öffentliche API explizit, der Rest bleibt privat. `PrivateFunctionsToExport` gibt es nicht: ein unbekannter Schlüssel bricht den Import ab
+- `RequiredModules` mit Mindestversion: `@{ ModuleName = 'Pester'; ModuleVersion = '5.6.0' }`
+- `GUID` einmal erzeugen, nur bei Umbenennung des Moduls neu
+- Veröffentlichen mit `Publish-PSResource` (PSResourceGet, ab PowerShell 7.4 dabei): PowerShell Gallery für öffentliche, GitHub Packages für interne Module
+- ReleaseFlow-Repos: Version kommt aus dem Train, veröffentlicht wird im Consumer-Hook `releaseflow-stable`; keine Tags oder Releases von Hand (releaseflow-domain)
+
+## 1.10 Referenzen
+- [references/manifest.md](references/manifest.md): vollständiges Manifest, Export, Abhängigkeiten; lesen beim Anlegen oder Prüfen einer .psd1
+- [references/publishing.md](references/publishing.md): Feeds, Authentifizierung in CI, Ablauf; lesen vor dem ersten Veröffentlichen

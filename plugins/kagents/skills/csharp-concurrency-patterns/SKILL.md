@@ -1,6 +1,6 @@
 ---
 name: csharp-concurrency-patterns
-description: "C# concurrency patterns \u2014 async/await, Channel<T>, SemaphoreSlim, CancellationToken, Task.WhenAll, parallel execution, producer/consumer, rate limiting. USE FOR: implementing async workflows, choosing concurrency primitives, fixing deadlocks or async anti-patterns. DO NOT USE FOR: general C# syntax (use csharp-patterns) or EF Core query parallelism (use database-performance)."
+description: "C# concurrency patterns \u2014 async/await, Channel<T>, SemaphoreSlim, CancellationToken, Task.WhenAll, parallel execution, producer/consumer, rate limiting. USE FOR: implementing async workflows, choosing concurrency primitives, fixing deadlocks or async anti-patterns. DO NOT USE FOR: general C# syntax (use csharp-patterns) or EF Core query parallelism (use efcore-patterns)."
 ---
 
 # 1. C# Concurrency Patterns
@@ -90,7 +90,7 @@ async Task ConsumeAsync(ChannelReader<WorkItem> reader, CancellationToken ct)
 
 ## 1.6 SemaphoreSlim (Rate Limiting)
 ```csharp
-private static readonly SemaphoreSlim _semaphore = new(maxConcurrency: 10);
+private static readonly SemaphoreSlim _semaphore = new(initialCount: 10, maxCount: 10);
 
 public async Task<Result> ProcessWithLimitAsync(CancellationToken ct)
 {
