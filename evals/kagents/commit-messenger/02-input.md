@@ -1,6 +1,6 @@
 # Eval-Input 02 — commit-messenger
 
-**Aufgabe:** Generiere die Conventional-Commit-Message (erste Zeile) für die folgende Änderung.
+**Aufgabe:** Generiere die vollständige Conventional-Commit-Message (Kopfzeile, Body mit `- `-Punkten, `Ref #` nur bei erkennbarem Issue) für die folgende Änderung.
 **Original-Commit (Referenz, NICHT Teil des Modell-Inputs):** `fix(ci): release-asset-upload nur fuer stable-tags` (4f21e65)
 
 ```diff

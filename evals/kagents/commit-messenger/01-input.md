@@ -1,6 +1,6 @@
 # Eval-Input 01 — commit-messenger
 
-**Aufgabe:** Generiere die Conventional-Commit-Message (erste Zeile) für die folgende Änderung.
+**Aufgabe:** Generiere die vollständige Conventional-Commit-Message (Kopfzeile, Body mit `- `-Punkten, `Ref #` nur bei erkennbarem Issue) für die folgende Änderung.
 **Original-Commit (Referenz, NICHT Teil des Modell-Inputs):** `fix(switchboard): /config endpoint auf development begrenzen (#195)` (c385f42)
 
 ```diff

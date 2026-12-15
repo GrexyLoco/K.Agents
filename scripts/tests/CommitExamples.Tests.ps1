@@ -7,58 +7,24 @@ Set-StrictMode -Version Latest
 #   <!-- commit-msg-example -->
 # Jeder Code-Block, der wie eine echte Commit-Nachricht beginnt, braucht die
 # Markierung; Kopfzeilen in Inline-Code (`feat(x): ...`) muessen die
-# Kopfzeilen-Regeln des Hooks erfuellen.
+# Kopfzeilen-Regeln des Hooks erfuellen. Der Parser liegt in
+# CommitExampleParser.ps1, damit Discovery- und Laufphase denselben nutzen.
 
 BeforeDiscovery {
-    $root   = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-    $plugin = Join-Path $root 'plugins' 'kagents'
-    $marker = '<!-- commit-msg-example -->'
-    $header = '^(feat|fix|docs|style|refactor|perf|test|chore|ci)(\([^)]+\))?!?: \S'
-
-    $script:Examples = [System.Collections.Generic.List[hashtable]]::new()
-    $script:Unmarked = [System.Collections.Generic.List[hashtable]]::new()
-    $script:Inline   = [System.Collections.Generic.List[hashtable]]::new()
-
-    $files = foreach ($dir in 'skills', 'agents') {
-        Get-ChildItem -LiteralPath (Join-Path $plugin $dir) -Recurse -File -Filter '*.md'
-    }
-    foreach ($f in $files) {
-        $rel   = $f.FullName.Substring($plugin.Length + 1) -replace '\\', '/'
-        $lines = (Get-Content -LiteralPath $f.FullName -Raw -Encoding utf8) -replace "`r`n", "`n" -split "`n"
-        $inFence = $false; $marked = $false; $pendingMarker = $false; $start = 0
-        $block = [System.Collections.Generic.List[string]]::new()
-        for ($i = 0; $i -lt $lines.Count; $i++) {
-            $line = $lines[$i]
-            if (-not $inFence) {
-                if ($line.Trim() -eq $marker) { $pendingMarker = $true; continue }
-                if ($line -match '^\s*```') {
-                    $inFence = $true; $marked = $pendingMarker; $pendingMarker = $false
-                    $start = $i + 1; $block.Clear(); continue
-                }
-                if ($line.Trim() -ne '') { $pendingMarker = $false }
-                foreach ($m in [regex]::Matches($line, '`([^`]+)`')) {
-                    if ($m.Groups[1].Value -match $header) {
-                        $script:Inline.Add(@{ File = $rel; Line = $i + 1; Header = $m.Groups[1].Value })
-                    }
-                }
-                continue
-            }
-            if ($line -match '^\s*```\s*$') {
-                $inFence = $false
-                $text = ($block -join "`n")
-                if ($marked) {
-                    $script:Examples.Add(@{ File = $rel; Line = $start; Text = $text })
-                } elseif ($block.Count -gt 0 -and $block[0] -match $header) {
-                    $script:Unmarked.Add(@{ File = $rel; Line = $start; First = $block[0] })
-                }
-                continue
-            }
-            $block.Add($line)
-        }
-    }
+    . (Join-Path $PSScriptRoot 'CommitExampleParser.ps1')
+    $plugin = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'plugins' 'kagents'
+    $scan = Get-PluginCommitExample -PluginRoot $plugin
+    $script:Examples = @($scan | ForEach-Object { $f = $_.File; $_.Examples | ForEach-Object { @{ File = $f; Line = $_.Line; Text = $_.Text } } })
+    $script:Inline   = @($scan | ForEach-Object { $f = $_.File; $_.Inline | ForEach-Object { @{ File = $f; Line = $_.Line; Header = $_.Header } } })
+    # Referenzantworten der commit-messenger-Evals: der Agent schreibt
+    # vollstaendige Nachrichten, also muessen auch sie den Hook bestehen.
+    $evalDir = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'evals' 'kagents' 'commit-messenger'
+    $script:Baselines = @(Get-ChildItem -LiteralPath $evalDir -File -Filter '*-claude-baseline.md' | Sort-Object Name |
+        ForEach-Object { @{ Name = $_.Name; Path = $_.FullName } })
 }
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot 'CommitExampleParser.ps1')
     $script:Root   = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $script:Plugin = Join-Path $script:Root 'plugins' 'kagents'
     $script:Hook   = Join-Path $script:Plugin 'hooks' 'commit-msg.ps1'
@@ -81,7 +47,58 @@ BeforeAll {
     }
 }
 
+Describe 'Parser fuer Commit-Beispiele' {
+
+    BeforeAll {
+        # Fixture-Text: '|' steht fuer einen Zeilenumbruch (Backticks bleiben in
+        # einfachen Anfuehrungszeichen woertlich).
+        function script:ConvertFrom-Fixture {
+            param([Parameter(Mandatory)][string]$Text)
+            $Text -replace '\|', "`n"
+        }
+    }
+
+    It 'zaehlt jede Markierung, auch ohne folgenden Block' {
+        $r = Get-CommitExampleScan -Text (ConvertFrom-Fixture '<!-- commit-msg-example -->|Text|')
+        $r.Markers | Should -Be 1
+        @($r.Examples).Count | Should -Be 0
+    }
+
+    It 'nimmt den Block nach Markierung und Leerzeile' {
+        $r = Get-CommitExampleScan -Text (ConvertFrom-Fixture '<!-- commit-msg-example -->||```|fix(a): b||- c|```|')
+        @($r.Examples).Count | Should -Be 1
+        $r.Examples[0].Text | Should -Be "fix(a): b`n`n- c"
+    }
+
+    It 'schliesst einen Vier-Backtick-Block nicht mit drei Backticks' {
+        $r = Get-CommitExampleScan -Text (ConvertFrom-Fixture '````markdown|```bash|feat(x): Gross|```|Text `fix(a): B`|````|')
+        @($r.Unmarked).Count | Should -Be 0
+        @($r.Inline).Count | Should -Be 0
+    }
+
+    It 'meldet einen unmarkierten Commit-Block' {
+        $r = Get-CommitExampleScan -Text (ConvertFrom-Fixture '```|feat(x): y||- z|```|')
+        @($r.Unmarked).Count | Should -Be 1
+    }
+
+    It 'akzeptiert Tilde-Zaeune und schliesst nur mit gleichem Zeichen' {
+        $r = Get-CommitExampleScan -Text (ConvertFrom-Fixture '~~~|```|Text `fix(a): B`|~~~|Text `fix(c): d`|')
+        @($r.Inline).Count | Should -Be 1
+        $r.Inline[0].Header | Should -Be 'fix(c): d'
+    }
+
+    It 'findet Inline-Kopfzeilen nur ausserhalb von Bloecken' {
+        $r = Get-CommitExampleScan -Text (ConvertFrom-Fixture 'Text `fix(a): b`|')
+        @($r.Inline).Count | Should -Be 1
+        $r.Inline[0].Header | Should -Be 'fix(a): b'
+    }
+}
+
 Describe 'Commit-Beispiele bestehen hooks/commit-msg.ps1 (#318)' {
+
+    BeforeAll {
+        $script:Scan = @(Get-PluginCommitExample -PluginRoot $script:Plugin)
+    }
 
     It 'erkennt eine ungueltige Nachricht (Selbsttest der Hook-Anbindung)' {
         (Invoke-CommitHook -Message "feat(api): Grossbuchstabe`n`n- punkt`n").ExitCode | Should -Be 1
@@ -92,9 +109,27 @@ Describe 'Commit-Beispiele bestehen hooks/commit-msg.ps1 (#318)' {
         @{ File = 'skills/conventional-commits/SKILL.md' }
         @{ File = 'skills/git-forensics/SKILL.md' }
         @{ File = 'agents/commit-messenger.agent.md' }
+        @{ File = 'skills/release-notes-patterns/references/changelog.md' }
     ) {
-        $text = Get-Content -LiteralPath (Join-Path $script:Plugin $File) -Raw -Encoding utf8
-        $text | Should -Match ([regex]::Escape($script:Marker))
+        $entry = $script:Scan | Where-Object File -eq $File
+        $entry | Should -Not -BeNullOrEmpty
+        @($entry.Examples).Count | Should -BeGreaterOrEqual 1
+    }
+
+    It 'jede Markierung hat genau einen Beispielblock (keine Datei verliert Beispiele still)' {
+        $bad = foreach ($e in $script:Scan) {
+            if ($e.Markers -ne @($e.Examples).Count) { "$($e.File): $($e.Markers) Markierungen, $(@($e.Examples).Count) Bloecke" }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+
+    It 'findet insgesamt mindestens 5 Beispiele' {
+        ($script:Scan | ForEach-Object { @($_.Examples).Count } | Measure-Object -Sum).Sum | Should -BeGreaterOrEqual 5
+    }
+
+    It 'kein Code-Block, der wie eine Commit-Nachricht beginnt, ist unmarkiert' {
+        $bad = foreach ($e in $script:Scan) { foreach ($u in $e.Unmarked) { "$($e.File):$($u.Line) $($u.First)" } }
+        @($bad) | Should -BeNullOrEmpty
     }
 
     It '<File>:<Line> besteht den Hook' -ForEach $script:Examples {
@@ -103,12 +138,25 @@ Describe 'Commit-Beispiele bestehen hooks/commit-msg.ps1 (#318)' {
         $r.ExitCode | Should -Be 0
     }
 
-    It '<File>:<Line> ist als Beispiel markiert (<First>)' -ForEach $script:Unmarked {
-        "$File`:$Line ohne $script:Marker" | Should -BeNullOrEmpty
-    }
-
     It '<File>:<Line> Kopfzeile <Header> erfuellt die Hook-Regeln' -ForEach $script:Inline {
         $r = Invoke-CommitHook -Message "$Header`n`n- beispiel`n"
+        $r.Output | Should -Not -Match 'COMMIT ABGELEHNT'
+        $r.ExitCode | Should -Be 0
+    }
+}
+
+Describe 'Referenzantworten der commit-messenger-Evals (#318)' {
+
+    It 'findet mindestens 5 Referenzantworten' {
+        $dir = Join-Path $script:Root 'evals' 'kagents' 'commit-messenger'
+        @(Get-ChildItem -LiteralPath $dir -File -Filter '*-claude-baseline.md').Count | Should -BeGreaterOrEqual 5
+    }
+
+    It '<Name> enthaelt genau eine Nachricht, die den Hook besteht' -ForEach $script:Baselines {
+        $raw = (Get-Content -LiteralPath $Path -Raw -Encoding utf8) -replace "`r`n", "`n"
+        $blocks = [regex]::Matches($raw, '(?ms)^```text\n(.*?)\n```$')
+        $blocks.Count | Should -Be 1
+        $r = Invoke-CommitHook -Message ($blocks[0].Groups[1].Value + "`n")
         $r.Output | Should -Not -Match 'COMMIT ABGELEHNT'
         $r.ExitCode | Should -Be 0
     }

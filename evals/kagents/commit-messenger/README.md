@@ -7,7 +7,7 @@ Validiert, ob lokale Ollama-Modelle für den `commit-messenger`-Agent das #248-A
 | Datei | Zweck |
 | --- | --- |
 | `NN-input.md` | Realer git-Diff (ohne Original-Message) als Eval-Input |
-| `NN-claude-baseline.md` | Ideale Conventional-Commit-Message (Claude = Referenz) |
+| `NN-claude-baseline.md` | Ideale vollständige Conventional-Commit-Message (Claude = Referenz); `scripts/tests/CommitExamples.Tests.ps1` prüft sie gegen `hooks/commit-msg.ps1` |
 | `run-evals.ps1` | Schickt jeden Diff + den commit-messenger-System-Prompt **direkt an Ollama** (`localhost:11434`, kein Proxy → nicht vom #252-Timeout betroffen), protokolliert Output + Latenz |
 | `runs/<datum>/commit-messenger-<modell>.md` | Roh-Outputs je Modell |
 | `results.md` | Score-Tabelle (A/B/C/F) + Latenz + Go/No-Go |
@@ -16,6 +16,7 @@ Validiert, ob lokale Ollama-Modelle für den `commit-messenger`-Agent das #248-A
 
 - **5 reale Inputs** aus der Repo-Historie, bewusst typ-/scope-divers (fix-Code, fix-CI, docs, fix-Code+Tests, chore-Manifest).
 - **System-Prompt** = `commit-messenger.agent.md` (Format + Regeln), damit der echte Agent getestet wird.
+- **Seit #318** schreibt der Agent die ganze Nachricht (Kopfzeile, Body mit `- `-Punkten, `Ref #` bei erkennbarem Issue); Prompt und Referenzantworten folgen dem. Die Läufe vom 2026-06-06 (`runs/`, `results.md`) bewerteten nur die erste Zeile gegen die damaligen Referenzen und bleiben als Historie unverändert.
 - **Score-Skala (aus #248):** A = gleichwertig · B = akzeptabel/produktiv · C = schlechter, Notfall · F = unbrauchbar.
 - **Scoring** durch Claude als Erst-Reviewer; finale Bestätigung durch den PO.
 
