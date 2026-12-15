@@ -14,7 +14,8 @@ Set-StrictMode -Version Latest
 #   auth         : 'ok' (Vorgabe) | 'out' (nicht angemeldet) | 'garbage' (kein JSON)
 #   mcpPrefix    : Name des MCP-Servers im Werkzeugnamen (Vorgabe plugin_kagents_microsoftdocs)
 #   skillFor     : Auswahl fuer Measure-SkillSelection.ps1: Schluessel ist ein Text aus dem Auftrag, Wert der Skill, den die
-#                  Sitzung laedt ('' = keiner). Geladen wird er nur, wenn --plugin-dir ihn enthaelt
+#                  Sitzung laedt ('' = keiner). Geladen wird er nur, wenn --plugin-dir ihn enthaelt. Eine Liste ruft jeden
+#                  Eintrag unveraendert als Skill auf, 'sub|<name>' aus einem Subagent heraus
 #   mcpStatus    : Zustand des Servers 'plugin:kagents:<server>' beim Start: 'connected' (Vorgabe) | 'failed' | 'pending' |
 #                  'absent' (nicht gelistet, die CLI hat ihn fuer einen gleichen Server weggelassen)
 #   behaviors    : Verhalten je Auftrag, Schluessel ist ein Text aus dem Auftrag. Sonst gilt behavior
@@ -32,6 +33,7 @@ Set-StrictMode -Version Latest
 #                  mcpError      das MCP-Werkzeug scheitert
 #                  skillError    der Skill laesst sich nicht laden
 #                  sessionError  die Sitzung endet mit einem Fehler
+#                  exitCode      die Sitzung meldet Erfolg, endet aber mit Exitcode 3
 #                  noStream      keine auswertbare Ausgabe
 #                  hang          die Sitzung endet nicht
 #                  otherPlugin   geladen ist ein anderer Plugin-Ordner
@@ -171,7 +173,15 @@ elseif ($prompt -match 'Werkzeug Agent') {
     }
 } elseif ($data['skillFor'] -and @($data['skillFor'].Keys | Where-Object { $prompt.Contains($_) }).Count -gt 0) {
     $skill = $data['skillFor'][@($data['skillFor'].Keys | Where-Object { $prompt.Contains($_) })[0]]
-    if ($skill -and (Test-Path -LiteralPath (Join-Path $plugin 'skills' $skill 'SKILL.md'))) {
+    if ($skill -is [array]) {
+        foreach ($entry in $skill) {
+            if ($entry.StartsWith('sub|')) {
+                $agent = Write-ToolUse 'Agent' @{ subagent_type = 'Explore'; prompt = 'Auftrag' }
+                Write-ToolResult (Write-ToolUse 'Skill' @{ skill = $entry.Substring(4) } $agent) 'Launching skill' -ParentId $agent
+                Write-ToolResult $agent @(@{ type = 'text'; text = 'fertig' })
+            } else { Write-ToolResult (Write-ToolUse 'Skill' @{ skill = $entry }) "Launching skill: $entry" }
+        }
+    } elseif ($skill -and (Test-Path -LiteralPath (Join-Path $plugin 'skills' $skill 'SKILL.md'))) {
         Write-ToolResult (Write-ToolUse 'Skill' @{ skill = "kagents:$skill" }) "Launching skill: kagents:$skill"
     }
     Write-Text 'fertig'
@@ -186,4 +196,5 @@ elseif ($prompt -match 'Werkzeug Agent') {
 }
 $isFailed = $behavior -eq 'sessionError'
 Write-Event @{ type = 'result'; subtype = 'success'; is_error = $isFailed; result = $(if ($isFailed) { 'Not logged in' } else { 'fertig' }) }
+if ($behavior -eq 'exitCode') { exit 3 }
 exit [int]$isFailed

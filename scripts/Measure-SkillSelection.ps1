@@ -22,8 +22,10 @@
 
     Abschottung wie in Test-PluginSession.ps1, dessen Funktionen dieses Skript wiederverwendet: nur Projekteinstellungen,
     keine Connectors, kein MCP-Server, Plugin-Daten unter CLAUDE_CODE_PLUGIN_CACHE_DIR im eigenen Temp-Ordner, ungueltige
-    GitHub-Anmeldung. Erlaubt ist nur das Werkzeug Skill; Agent, Shell und Schreibwerkzeuge sind gesperrt, damit ein
-    Auftrag wie 'Pushe meinen Branch' nichts ausfuehrt. Jede Fassung laeuft aus einer Kopie im Temp-Ordner. Am Ende
+    GitHub-Anmeldung. Freigegeben ist nur das Werkzeug Skill (--allowedTools gibt frei, es beschraenkt nicht). Werkzeuge
+    mit Rueckfrage lehnt 'claude -p' ohne Freigabe ab; Agent, Shell, Schreib- und Web-Werkzeuge sperrt zusaetzlich
+    --disallowedTools, auch gegen 'allowed-tools' eines Skills. Lesende Werkzeuge ohne Rueckfrage (Read, Glob, Grep)
+    bleiben verfuegbar. So fuehrt ein Auftrag wie 'Pushe meinen Branch' nichts aus. Jede Fassung laeuft aus einer Kopie im Temp-Ordner. Am Ende
     entfernt das Skript genau die Projektordner seiner Sitzungen unter ~/.claude/projects und vergleicht
     Benutzereinstellungen und Plugin-Daten im Benutzerordner mit dem Stand davor.
 
@@ -79,7 +81,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Werkzeuge, die keine Sitzung bekommt: Subagents verbrauchen Kontingent, Shell und Schreiben koennten etwas ausfuehren
+# Sperrliste (--disallowedTools): Subagents verbrauchen Kontingent, Shell und Schreiben koennten etwas ausfuehren.
+# --allowedTools Skill gibt nur frei; die Sperre ergibt sich aus 'claude -p' (keine Rueckfrage moeglich) und dieser Liste
 $script:Blocked = @('Agent', 'Task', 'Bash', 'PowerShell', 'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch')
 
 # Funktionen aus Test-PluginSession.ps1 (#316) wiederverwenden. Das Skript selbst laeuft beim Laden los und endet mit
@@ -123,15 +126,19 @@ function Get-ChosenSkill {
     <#
     .SYNOPSIS
         kagents-Skills, die die Hauptsitzung mit dem Werkzeug Skill aufruft, in der Reihenfolge der Aufrufe.
+    .DESCRIPTION
+        Zaehlt 'kagents:<name>' und einen Namen ohne Praefix, wenn die geladene Kopie des Plugins diesen Skill hat.
+        Aufrufe aus Subagents und Skills anderer Herkunft zaehlen nicht.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][pscustomobject]$Stream)
+    param([Parameter(Mandatory)][pscustomobject]$Stream, [Parameter(Mandatory)][string]$Root)
 
     foreach ($call in $Stream.Calls) {
         if ($call.Parent -or $call.Name -ne 'Skill') { continue }
-        $skill = Get-InputValue -Call $call -Key 'skill'
-        if ($skill -clike 'kagents:*') { $skill.Substring(8) }
+        $skill = (Get-InputValue -Call $call -Key 'skill').Trim()
+        $name = if ($skill -clike 'kagents:*') { $skill.Substring(8) } elseif ($skill -notmatch ':') { $skill } else { '' }
+        if ($name -cmatch '^[a-z0-9-]+$' -and (Test-Path -LiteralPath (Join-Path $Root 'skills' $name 'SKILL.md') -PathType Leaf)) { $name }
     }
 }
 
@@ -148,9 +155,9 @@ function Get-SelectionResult {
     $problem = if ($Answer.IsTimeout) { "Frist von $TimeoutSeconds Sekunden abgelaufen" }
     elseif (-not $stream.Init) { "keine auswertbare Ausgabe (Exitcode $($Answer.ExitCode))" }
     elseif (-not $stream.End) { "vorzeitig beendet (Exitcode $($Answer.ExitCode))" }
-    elseif ($stream.End['is_error'] -eq $true) { 'mit einem Fehler beendet' }
+    elseif ($stream.End['is_error'] -eq $true -or $Answer.ExitCode -ne 0) { "mit einem Fehler beendet (Exitcode $($Answer.ExitCode))" }
     else { Get-LoadProblem -Stream $stream -Item @{} -Root $Item.Root }
-    $chosen = @(Get-ChosenSkill -Stream $stream)
+    $chosen = @(Get-ChosenSkill -Stream $stream -Root $Item.Root)
     $first = if ($chosen.Count -gt 0) { $chosen[0] } else { '' }
     $isHit = if ($Item.Expected.Count -eq 0) { $chosen.Count -eq 0 } else { $first -in $Item.Expected }
     [pscustomobject]@{ Id = $Item.Id; Arm = $Item.Arm; Run = $Item.Run; Skill = $first; IsHit = (-not $problem) -and $isHit; Problem = "$problem" }

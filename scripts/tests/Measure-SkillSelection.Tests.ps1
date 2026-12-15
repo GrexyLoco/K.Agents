@@ -44,7 +44,9 @@ BeforeAll {
         if (Test-Path -LiteralPath $script:Projects) { Remove-Item -LiteralPath $script:Projects -Recurse -Force }
         $null = New-Item -ItemType Directory -Path (Join-Path $script:Projects $script:ForeignProject)
         $scenarioFile = Join-Path $script:Temp 'scenario.json'
-        @{ skillFor = $script:Choice } + $Scenario + @{ calls = $script:Calls } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $scenarioFile
+        $values = @{ skillFor = $script:Choice; calls = $script:Calls }
+        foreach ($key in $Scenario.Keys) { $values[$key] = $Scenario[$key] }
+        $values | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $scenarioFile
         if ($Arguments -notcontains '-PromptFile') { $Arguments += '-PromptFile', $script:PromptFile }
         $start = [System.Diagnostics.ProcessStartInfo]::new($script:Pwsh)
         foreach ($argument in @('-NoProfile', '-File', $script:Script, '-ClaudePath', $script:Fake) + $Arguments) { $start.ArgumentList.Add($argument) }
@@ -147,6 +149,36 @@ Describe 'Measure-SkillSelection: Sonderfaelle (#319)' {
         $r.Lines | Should -Contain '| pester | pester-patterns | ungueltig |'
         $r.Text | Should -Match 'Ungueltig: pester, neu #1: Die Sitzung hat einen anderen Plugin-Ordner geladen'
         $r.Text | Should -Match 'neu: 2 von 4 Sitzungen Treffer'
+    }
+
+    It 'zaehlt nur kagents-Skills der Hauptsitzung, auch ohne Praefix, und nur solche der geladenen Kopie' {
+        $choice = @{
+            'Pester-Tests' = @('sub|kagents:pester-patterns')
+            'TUnit-Tests'  = @('superpowers:brainstorming', 'tunit-patterns')
+            'Australien'   = @('kagents:gibt-es-nicht')
+            'Peru'         = @('anderes:csharp-patterns', 'kagents:csharp-patterns')
+        }
+        $r = Invoke-Selection -Scenario @{ skillFor = $choice } -Arguments '-PluginRoot', $script:New, '-Label', 'neu', '-Repeat', '1'
+        $r.ExitCode | Should -Be 0 -Because $r.Text
+        $r.Lines | Should -Contain '| pester | pester-patterns | (keiner) (-) |'
+        $r.Lines | Should -Contain '| tunit | tunit-patterns | tunit-patterns (+) |'
+        $r.Lines | Should -Contain '| frage | (keiner) | (keiner) (+) |'
+        $r.Lines | Should -Contain '| falsch | (keiner) | csharp-patterns (-) |'
+    }
+
+    It 'zaehlt eine Sitzung, die mit Erfolg meldet, aber mit Exitcode ungleich 0 endet, als ungueltig' {
+        $r = Invoke-Selection -Scenario @{ behaviors = @{ 'Pester-Tests' = 'exitCode' } } -Arguments '-PluginRoot', $script:New, '-Label', 'neu', '-Repeat', '1'
+        $r.ExitCode | Should -Be 1
+        $r.Lines | Should -Contain '| pester | pester-patterns | ungueltig |'
+        $r.Text | Should -Match 'Ungueltig: pester, neu #1: mit einem Fehler beendet \(Exitcode 3\)'
+    }
+
+    It 'beendet eine Sitzung nach der Frist und zaehlt sie als ungueltig' {
+        $r = Invoke-Selection -Scenario @{ behaviors = @{ 'Peru' = 'hang' } } -Arguments '-PluginRoot', $script:New, '-Label', 'neu', '-Repeat', '1', '-TimeoutSeconds', '5'
+        $r.ExitCode | Should -Be 1
+        $r.Lines | Should -Contain '| falsch | (keiner) | ungueltig |'
+        $r.Text | Should -Match 'Ungueltig: falsch, neu #1: Frist von 5 Sekunden abgelaufen'
+        $r.Text | Should -Match 'neu: 3 von 4 Sitzungen Treffer'
     }
 
     It 'zaehlt eine abgebrochene Sitzung als ungueltig' {
