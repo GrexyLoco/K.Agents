@@ -5,7 +5,7 @@ skills:
   - documentation-patterns
   - conventional-commits
   - csharp-patterns
-  - owasp-dotnet
+  - security-audit
   - powershell-module-design
 tools: ['search', 'read', 'web', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']
 model: opus
@@ -140,5 +140,5 @@ Für jedes Finding:
 - [documentation-patterns](../skills/documentation-patterns/SKILL.md)
 - [conventional-commits](../skills/conventional-commits/SKILL.md)
 - [csharp-patterns](../skills/csharp-patterns/SKILL.md)
-- [owasp-dotnet](../skills/owasp-dotnet/SKILL.md)
+- [security-audit](../skills/security-audit/SKILL.md)
 - [powershell-module-design](../skills/powershell-module-design/SKILL.md)

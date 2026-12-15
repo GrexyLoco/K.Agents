@@ -143,7 +143,7 @@ Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude 
 | CI/CD | `github-actions-patterns`, `github-actions-debugging` |
 | PowerShell | `powershell-module-design` |
 | Azure | `azure-monitoring` |
-| Security | `owasp-dotnet` |
+| Security | `security-audit` |
 | Release | `release-notes-patterns`, `conventional-commits` |
 | ReleaseFlow | `releaseflow-domain`, `releaseflow-coding-patterns` |
 

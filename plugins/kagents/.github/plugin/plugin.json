@@ -49,7 +49,6 @@
     "../skills/github-actions-patterns",
     "../skills/powershell-module-design",
     "../skills/azure-monitoring",
-    "../skills/owasp-dotnet",
     "../skills/github-actions-debugging",
     "../skills/conventional-commits",
     "../skills/releaseflow-domain",
@@ -74,8 +73,6 @@
     "../skills/releaseflow-conflict-fix",
     "../skills/releaseflow-push",
     "../skills/api-design-patterns",
-    "../skills/code-security-review",
-    "../skills/dotnet-dependency-scanning",
     "../skills/release-notes-patterns",
     "../skills/solution-layer-design"
   ]
