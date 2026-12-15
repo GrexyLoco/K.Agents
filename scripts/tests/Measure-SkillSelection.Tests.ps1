@@ -17,6 +17,8 @@ BeforeAll {
     $script:Projects = Join-Path $script:HomeDir '.claude' 'projects'
     $script:ForeignProject = 'C--Temp-kagents-auswahl-00000000-0000-0000-0000-000000000000-s001'
     $script:Calls = Join-Path $script:Temp 'calls'
+    # Im Temp-Ordner der Laeufe zaehlt nur der eigene kagents-auswahl-Ordner: unter Linux hinterlaesst ein nach der Frist
+    # beendeter pwsh-Prozess seine .NET-Diagnose-Pipes (clr-debug-pipe-*, dotnet-diagnostic-*) dort
 
     # Zwei Fassungen: 'neu' hat tunit-patterns, 'alt' nicht
     $script:New = Join-Path $script:Temp 'neu' 'kagents'
@@ -121,7 +123,7 @@ Describe 'Measure-SkillSelection: Vergleich zweier Fassungen (#319)' {
     It 'entfernt genau die eigenen Projektordner und den Temp-Ordner, fremde bleiben' {
         @(Get-ChildItem -LiteralPath $script:Projects -Directory | ForEach-Object Name | Where-Object { $_ -notlike '*-fremd' }) | Should -Be @($script:ForeignProject)
         @(Get-ChildItem -LiteralPath $script:Projects -Directory | Where-Object Name -Like '*-fremd').Count | Should -Be 16
-        @(Get-ChildItem -LiteralPath $script:SessionTemp -Force) | Should -BeNullOrEmpty
+        @(Get-ChildItem -LiteralPath $script:SessionTemp -Force -Filter 'kagents-auswahl-*') | Should -BeNullOrEmpty
         $script:Run.Text | Should -Match 'Ordner unter ~/.claude/projects: vorher 1, nachher 17\.'
         $script:Run.Text | Should -Match 'Benutzereinstellungen und Plugin-Daten im Benutzerordner: unveraendert'
     }
@@ -192,7 +194,7 @@ Describe 'Measure-SkillSelection: Sonderfaelle (#319)' {
         $r.ExitCode | Should -Be 2
         $r.Sessions.Count | Should -Be 0
         $r.Text | Should -Match 'nicht angemeldet'
-        @(Get-ChildItem -LiteralPath $script:SessionTemp -Force) | Should -BeNullOrEmpty
+        @(Get-ChildItem -LiteralPath $script:SessionTemp -Force -Filter 'kagents-auswahl-*') | Should -BeNullOrEmpty
     }
 
     It 'lehnt eine Auftragsdatei mit doppelter id ab' {
