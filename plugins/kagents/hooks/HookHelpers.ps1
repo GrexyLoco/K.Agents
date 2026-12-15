@@ -323,13 +323,35 @@ function Test-DestructiveHint {
     [OutputType([bool])]
     param([AllowNull()][AllowEmptyString()][string]$Command, [switch]$PowerShell)
 
-    if ($Command -match '(?i)rm\b|rm["''\\]|drop|truncate|777|rwx|mkfs|\bdd\b|/dev/|--force|--ha|push[\s"''\\]+-f|-delete\b|format-volume') { return $true }
+    if ($Command -match '(?i)rm\b|rm["''\\]|drop|truncate|777|rwx|rxw|wrx|wxr|xrw|xwr|mkfs|\bdd\b|/dev/|--force|--ha|push[\s"''\\]+-f|-delete\b|format-volume') { return $true }
+    # git nimmt auch Abkuerzungen langer Optionen: push --forc, reset --h, clean --no-dry-run (#315)
+    if ($Command -match '--(?:forc?|h)(?![\w-])' -and $Command -match '\bgit\b') { return $true }
     # Ein Schalter -f oder ein + vor dem Branch irgendwo hinter push
     if ($Command -match '\bpush\b' -and $Command -cmatch '\s["''\\]*(?:-[a-zA-Z]*f|\+["''\w$])') { return $true }
     if ($Command -match '\bgit\b' -and $Command -match '\bclean\b') { return $true }
     if ($PowerShell -and $Command -match 'pwsh|powershell|\biex\b|invoke-expression') { return $true }
     # Remove-Item in pwsh -c "..." (im PowerShell-Werkzeug prueft es Test-PowerShellRootDelete auch ohne Hinweis)
-    ($PowerShell -or $Command -match 'pwsh|powershell') -and $Command -match '\b(?:remove-item|ri|del|rd|rmdir|erase)\b'
+    ($PowerShell -or $Command -match 'pwsh|powershell') -and $Command -match '\b(?:remove-item|ri|del|rd|rmdir|erase)\b|directory\]::delete'
+}
+
+function Test-ConstantHint {
+    <#
+    .SYNOPSIS
+        Billige Vorpruefung: koennte ein PowerShell-Befehl einen geprueften Befehl aus Variablen zusammensetzen (#315)?
+        Nur dann laedt der Waechter Find-ConstantCommand.
+    .DESCRIPTION
+        Der riskante Teil muss irgendwo im Text stehen, auch als Wert: -r oder Recurse beim Loeschen, -f, --hard, +branch bei
+        git. git push origin $b und Remove-Item $f kosten so nichts.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$Command)
+
+    if ($Command -notmatch '\$|@\w' -or $Command -notmatch '=|\||\bin\b') { return $false }
+    if ($Command -match '\bchmod\b|directory\]::delete|(?<!\w)-delete\b') { return $true }
+    if ($Command -match '\b(?:remove-item|rm|ri|del|rd|rmdir|erase)\b' -and $Command -match '-r|\brecurse\b') { return $true }
+    $Command -match '\bgit\b' -and $Command -match '\b(?:push|reset|clean)\b' -and
+        $Command -cmatch '[\s"''`,(]["''\\]*(?:-[a-zA-Z]*f|--(?:forc?|force|h(?:a|ar|ard)?)(?![\w-])|\+["''\w$])'
 }
 
 function Get-DestructivePattern {
@@ -339,17 +361,31 @@ function Get-DestructivePattern {
     .DESCRIPTION
         Die Zerlegung wird nur bei einem Hinweis geladen. Laesst sie sich nicht laden oder scheitert sie, blockiert
         jeder Befehl mit einem Hinweis. Befehle ohne Hinweis (ls -la) laufen auch dann.
+        Im PowerShell-Werkzeug kommt danach derselbe Befehl mit eingesetzten festen Werten seiner Variablen dran (#315). Das
+        fuegt nur Blockaden hinzu.
+    .PARAMETER Expanded
+        Die Werte sind schon eingesetzt. Die Vorpruefung hat der urspruengliche Befehl bestanden.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell, [switch]$Expanded)
 
     $rootDelete = $false
     if ($PowerShell) { $rootDelete = try { Test-PowerShellRootDelete -Command $Command } catch { Test-PowerShellRootDeleteText -Command $Command } }
-    if (-not $rootDelete -and -not (Test-DestructiveHint -Command $Command)) { return '' }
+    $hasHint = $Expanded -or $rootDelete -or (Test-DestructiveHint -Command $Command)
+    $hasConstant = $PowerShell -and -not $Expanded -and (Test-ConstantHint -Command $Command)
+    if (-not $hasHint -and -not $hasConstant) { return '' }
     try {
-        Import-HookLibrary -LibraryName 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1'
-        Find-DestructiveCommand -Command $Command -PowerShell:$PowerShell -RootDelete:$rootDelete
+        $name = ''
+        if ($hasHint) {
+            Import-HookLibrary -LibraryName 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1'
+            $name = Find-DestructiveCommand -Command $Command -PowerShell:$PowerShell -RootDelete:$rootDelete -Expanded:$Expanded
+        }
+        if (-not $name -and $hasConstant) {
+            Import-HookLibrary -LibraryName 'DestructiveCommand.ps1'
+            $name = Find-ConstantCommand -Command $Command
+        }
+        "$name"
     } catch {
         if ($rootDelete) { return 'Remove-Item -Recurse -Force (Wurzelpfad)' }
         # Ohne Zerlegung ist nicht zu entscheiden, ob das Wort aus der Vorpruefung harmlos ist
@@ -1106,6 +1142,14 @@ function Test-PowerShellRootDeleteAst {
                     }
                 }
                 if ($nested -and (Test-PowerShellRootDeleteAst -Command $nested -Depth ($Depth + 1))) { return $true }
+            }
+        }
+        # [IO.Directory]::Delete(<Ordner>, $true). Ohne zweites Argument loescht die Methode nur leere Ordner (#315)
+        if ($Command -match 'directory\]::\s*["'']?delete') {
+            foreach ($call in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static }, $true)) {
+                if ($call.Expression.Extent.Text -notmatch '^\[(?:System\.)?IO\.Directory\]$' -or $call.Member.Extent.Text.Trim('"', "'") -ne 'Delete') { continue }
+                if (@($call.Arguments).Count -lt 2 -or $call.Arguments[1].Extent.Text -match '^(?:\$false|0)$') { continue }
+                foreach ($t in @(Get-PowerShellPathString -Ast $call.Arguments[0])) { if (Test-RootPathText -Path $t) { return $true } }
             }
         }
         $text = Hide-PowerShellDataText -Command $Command -Ast $ast -Tokens $tokens
