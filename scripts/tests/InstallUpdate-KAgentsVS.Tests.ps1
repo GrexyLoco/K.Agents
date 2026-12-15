@@ -69,17 +69,57 @@ Describe 'Install/Update-KAgentsVS.ps1 - Legacy-Cleanup bei aktivem Plugin' {
         @($remaining | Where-Object { $_ -in $script:KnownAgentNames }).Count | Should -Be 0
     }
 
-    It 'entfernt die in #318 zusammengelegten Skill-Ordner und laesst fremde Skills bestehen' {
-        $retired = Join-Path $script:SkillsPath 'solution-layer-design'
-        $foreign = Join-Path $script:SkillsPath 'eigener-skill'
-        New-Item -ItemType Directory -Path $retired, $foreign -Force | Out-Null
-        Set-Content -Path (Join-Path $retired 'SKILL.md') -Value 'alt'
+    Context 'ueber einer Installation von v1.22.0 (#318)' {
 
-        & $script:InstallScript -AgentsPath $script:AgentsPath -SkillsPath $script:SkillsPath -SkipInstructions *>&1 | Out-Null
+    BeforeEach {
+        # Nachbau: aktuelle Skills ohne references/, ein zusammengelegter Skill, ein eigener
+        foreach ($name in 'releaseflow-domain', 'security-audit', 'solution-layer-design', 'eigener-skill') {
+            New-Item -ItemType Directory -Path (Join-Path $script:SkillsPath $name) -Force | Out-Null
+            Set-Content -Path (Join-Path $script:SkillsPath $name 'SKILL.md') -Value 'alt' -NoNewline
+        }
+        $script:InstallArguments = @{ AgentsPath = $script:AgentsPath; SkillsPath = $script:SkillsPath; SkipInstructions = $true }
+    }
 
-        Test-Path $retired | Should -BeFalse
-        Test-Path $foreign | Should -BeTrue
+    It 'ersetzt vorhandene Skill-Ordner, statt den neuen Stand hineinzuverschachteln' {
+        & $script:InstallScript @script:InstallArguments *>&1 | Out-Null
+
+        $source = Join-Path $script:RepoRoot 'plugins' 'kagents' 'skills'
+        $expected = Get-ChildItem -Path $source -Recurse -File | ForEach-Object { [System.IO.Path]::GetRelativePath($source, $_.FullName) } | Sort-Object
+        $actual = Get-ChildItem -Path $script:SkillsPath -Recurse -File | ForEach-Object { [System.IO.Path]::GetRelativePath($script:SkillsPath, $_.FullName) } |
+            Where-Object { $_ -notlike 'eigener-skill*' } | Sort-Object
+        $actual | Should -Be $expected
+        Get-Content -Path (Join-Path $script:SkillsPath 'security-audit' 'SKILL.md') -Raw |
+            Should -BeExactly (Get-Content -Path (Join-Path $source 'security-audit' 'SKILL.md') -Raw)
+    }
+
+    It 'entfernt die zusammengelegten Skill-Ordner und laesst fremde Skills bestehen' {
+        & $script:InstallScript @script:InstallArguments *>&1 | Out-Null
+
+        Test-Path (Join-Path $script:SkillsPath 'solution-layer-design') | Should -BeFalse
+        Get-Content -Path (Join-Path $script:SkillsPath 'eigener-skill' 'SKILL.md') -Raw | Should -BeExactly 'alt'
         Test-Path (Join-Path $script:SkillsPath 'app-architecture' 'SKILL.md') | Should -BeTrue
+    }
+
+    It 'aendert mit -WhatIf nichts' {
+        & $script:InstallScript @script:InstallArguments -WhatIf *>&1 | Out-Null
+
+        (Get-ChildItem -Path $script:SkillsPath -Directory | Sort-Object Name).Name |
+            Should -Be @('eigener-skill', 'releaseflow-domain', 'security-audit', 'solution-layer-design')
+        Get-Content -Path (Join-Path $script:SkillsPath 'security-audit' 'SKILL.md') -Raw | Should -BeExactly 'alt'
+        Test-Path $script:LegacyAgentPath | Should -BeTrue
+    }
+    }
+
+    It 'laesst einen eigenen Skill mit dem Namen eines zusammengelegten stehen, auch beim zweiten Lauf (#318)' {
+        $own = Join-Path $script:SkillsPath 'readme-patterns'
+        New-Item -ItemType Directory -Path $own -Force | Out-Null
+        Set-Content -Path (Join-Path $own 'SKILL.md') -Value 'eigener Text' -NoNewline
+
+        # Der zweite Lauf findet K.Agents vor, aber einen Stand, der diesen Ordner nie angelegt hat
+        foreach ($run in 1, 2) {
+            & $script:InstallScript -AgentsPath $script:AgentsPath -SkillsPath $script:SkillsPath -SkipInstructions *>&1 | Out-Null
+            Get-Content -Path (Join-Path $own 'SKILL.md') -Raw -ErrorAction SilentlyContinue | Should -BeExactly 'eigener Text' -Because "Lauf $run"
+        }
     }
     }
 
