@@ -1,6 +1,6 @@
 ---
 name: conventional-commits
-description: "Conventional Commits — type/scope/description format (feat, fix, docs, refactor, perf, test, chore, ci), breaking changes, scopes (.NET, CI/CD, PowerShell), SemVer mapping. USE FOR: writing commit messages, validating commit format, understanding version-bump rules. DO NOT USE FOR: release process or branching (use releaseflow-domain) or changelogs (use release-notes-patterns)."
+description: "Conventional Commits: type(scope): description, breaking changes, SemVer impact. Load when writing or checking commit messages."
 ---
 
 # 1. Conventional Commits

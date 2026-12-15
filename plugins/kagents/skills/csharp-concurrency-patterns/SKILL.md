@@ -1,6 +1,6 @@
 ---
 name: csharp-concurrency-patterns
-description: "C# concurrency patterns \u2014 async/await, Channel<T>, SemaphoreSlim, CancellationToken, Task.WhenAll, parallel execution, producer/consumer, rate limiting. USE FOR: implementing async workflows, choosing concurrency primitives, fixing deadlocks or async anti-patterns. DO NOT USE FOR: general C# syntax (use csharp-patterns) or EF Core query parallelism (use efcore-patterns)."
+description: "C# async and concurrency: async/await, Channel<T>, SemaphoreSlim, CancellationToken, Task.WhenAll, producer/consumer. Load when writing async or parallel code or fixing deadlocks."
 ---
 
 # 1. C# Concurrency Patterns

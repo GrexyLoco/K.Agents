@@ -1,6 +1,6 @@
 ---
 name: git-forensics
-description: Git-Historia-Analyse — blame, bisect, pickaxe, Conventional Commits Validierung, Changelog-Generierung, Change Tracking
+description: "Git-Historie mit blame, bisect und pickaxe. Laden bei der Frage, wann, warum oder von wem eine Änderung kam."
 ---
 
 # 1. Git-Forensics Skill

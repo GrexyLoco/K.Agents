@@ -1,8 +1,6 @@
 ---
 name: releaseflow-conflict-fix
-description: "ReleaseFlow-spezifischen Merge-Konflikt-Workflow ausführen — fix/-Branch,
-  Konflikt-Behebung, Push; PR nur mit -CreatePr und nie mit auto-merge. LOAD WHEN: PR
-  zeigt DIRTY-Status, 'not mergeable', Merge-Konflikte zwischen release/* und master."
+description: "ReleaseFlow-Merge-Konflikt beheben: fix/-Branch, Konflikt lösen, Push; PR nur mit -CreatePr, nie auto-merge. LOAD WHEN: PR zeigt DIRTY oder 'not mergeable', Konflikt zwischen release/* und master."
 ---
 
 # 1. ReleaseFlow Merge-Konflikt-Fix

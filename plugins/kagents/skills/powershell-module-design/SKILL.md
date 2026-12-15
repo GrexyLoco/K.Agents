@@ -1,6 +1,6 @@
 ---
 name: powershell-module-design
-description: "PowerShell Core module design and publishing — .psd1/.psm1 manifests, Public/Private/Handlers folder structure, dot-sourcing order, CmdletBinding, Set-StrictMode, cross-platform rules (no Write-Host, Join-Path), PSScriptAnalyzer, RequiredModules, GitHub Packages, PowerShell Gallery, versioning. USE FOR: structuring new PowerShell modules, designing publishable modules, configuring module feeds, implementing cross-platform functions, writing CI scripts. DO NOT USE FOR: PowerShell tests (use pester-patterns) or GitHub Actions workflows (use github-actions-patterns)."
+description: "PowerShell 7 modules: manifest, Public/Private layout, CmdletBinding, StrictMode, cross-platform rules, PSScriptAnalyzer, publishing (Gallery, GitHub Packages). Load when structuring, writing or publishing a PowerShell module or CI script. Tests: use pester-patterns."
 ---
 
 # 1. PowerShell Module Design

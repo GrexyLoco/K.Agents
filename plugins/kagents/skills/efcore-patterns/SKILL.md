@@ -1,6 +1,6 @@
 ---
 name: efcore-patterns
-description: "Entity Framework Core for .NET 10 — DbContext design, IEntityTypeConfiguration, Fluent API, migrations, seed data, query patterns (AsNoTracking, Include, projection); query performance (N+1 detection, compiled queries, split queries, query tags, index strategy: composite, filtered, covering; read/write DbContext separation). USE FOR: designing EF Core entities, creating migrations, writing optimized queries with Fluent API, diagnosing slow queries, optimizing EF Core performance, designing database indexes. DO NOT USE FOR: general database schema design (use database-engineer agent)."
+description: "Entity Framework Core for .NET 10: DbContext, Fluent API, migrations, queries and their performance (N+1, split and compiled queries, indexes). Load when modeling entities, writing migrations or speeding up EF Core queries."
 ---
 
 # 1. EF Core Patterns

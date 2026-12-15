@@ -1,6 +1,6 @@
 ---
 name: github-actions-debugging
-description: "GitHub Actions debugging — failed workflow analysis, error pattern diagnosis (exit codes, permissions, rate limiting, timeouts), log downloading, matrix failure isolation, gh CLI, debug re-runs. USE FOR: analyzing why a workflow run failed, diagnosing CI performance issues, reading workflow logs. DO NOT USE FOR: creating new workflows or actions (use github-actions-patterns)."
+description: "Diagnose failed GitHub Actions runs: logs, exit codes, permissions, rate limits, timeouts, gh run. Load when a workflow run failed or is slow. New workflows: use github-actions-patterns."
 ---
 
 # 1. GitHub Actions Debugging

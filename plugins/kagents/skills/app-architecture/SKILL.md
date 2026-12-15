@@ -1,6 +1,6 @@
 ---
 name: app-architecture
-description: ".NET Applikationsarchitektur — Modular Monolith, Microservices, Clean Architecture für Blazor, MAUI, ASP.NET Core; Solution-Layer-Design (Domain/App/Infra/Presentation Schichten, Abhängigkeitsregeln, Aspire AppHost, Modular-Monolith-Entscheidungen). USE FOR: designing layered architecture, deciding when to use monolith vs. services, structuring Aspire orchestration, structuring solutions. DO NOT USE FOR: Minimal API implementation (use api-design-patterns) or Aspire integration tests (use aspire-integration-testing)."
+description: ".NET application architecture: Modular Monolith vs. Microservices, Clean Architecture and solution layers (Domain, Application, Infrastructure, Presentation) for Blazor, MAUI and ASP.NET Core. Load when structuring a solution or choosing an architecture."
 ---
 
 # 1. App-Architecture Skill
