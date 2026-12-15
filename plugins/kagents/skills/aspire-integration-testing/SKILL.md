@@ -15,31 +15,30 @@ Adaptiert von: [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/do
 ```
 
 ## 1.2 AppHost als Test-Fixture
+Konstruktoren können nicht `await`en: Start in `InitializeAsync` (TUnit `IAsyncInitializer`).
 ```csharp
-public class AspireAppFixture : IAsyncDisposable
+public class AspireAppFixture : IAsyncInitializer, IAsyncDisposable
 {
     public DistributedApplication App { get; private set; } = null!;
     public HttpClient ApiClient { get; private set; } = null!;
 
-    public AspireAppFixture()
+    public async Task InitializeAsync()
     {
         var builder = await DistributedApplicationTestingBuilder
             .CreateAsync<Projects.MyApp_AppHost>();
-        
-        // Optional: Services mocken oder konfigurieren
         builder.Services.ConfigureHttpClientDefaults(http =>
             http.AddStandardResilienceHandler());
-        
         App = await builder.BuildAsync();
         await App.StartAsync();
-        
+        await App.ResourceNotifications.WaitForResourceHealthyAsync("api")
+            .WaitAsync(TimeSpan.FromSeconds(30));
         ApiClient = App.CreateHttpClient("api");
     }
 
     public async ValueTask DisposeAsync()
     {
-        await App.DisposeAsync();
         ApiClient.Dispose();
+        await App.DisposeAsync();
     }
 }
 ```
@@ -51,7 +50,6 @@ public class AspireAppFixture : IAsyncDisposable
 public async Task Api_HealthCheck_ReturnsHealthy(AspireAppFixture app)
 {
     var response = await app.ApiClient.GetAsync("/health");
-    
     await Assert.That((int)response.StatusCode).IsEqualTo(200);
 }
 
@@ -61,21 +59,13 @@ public async Task Api_GetUsers_ReturnsData(AspireAppFixture app)
 {
     var response = await app.ApiClient.GetAsync("/api/users");
     response.EnsureSuccessStatusCode();
-    
     var users = await response.Content.ReadFromJsonAsync<List<UserResponse>>();
     await Assert.That(users).IsNotNull();
 }
 ```
 
-## 1.4 Aspire-Dashboard in Tests
-```csharp
-// Dashboard-URL für Debugging
-var dashboardUrl = App.GetEndpoint("aspire-dashboard");
-// Logs und Traces live beobachten während Tests laufen
-```
-
-## 1.5 Regeln
-- `PerTestSession` Shared Scope um AppHost nur einmal zu starten
+## 1.4 Regeln
+- `PerTestSession` Shared Scope, um den AppHost nur einmal zu starten
 - Health Checks als erstes testen (Smoke Test)
 - `CreateHttpClient("service-name")` nutzt Service Discovery
-- Aspire Dashboard bleibt im Test verfügbar für Debugging
+- Dashboard ist im Testing Builder aus (`DisableDashboard = false` aktiviert es)
