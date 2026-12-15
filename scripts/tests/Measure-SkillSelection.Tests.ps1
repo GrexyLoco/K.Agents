@@ -241,4 +241,11 @@ Describe 'Auftraege fuer den Auswahl-Vergleich (#319)' {
             @($script:Prompts | Where-Object { $_['prompt'] -match $word -and @($_['expected'] | Where-Object { $_ -like 'releaseflow-*' }).Count -gt 0 }).Count | Should -BeGreaterOrEqual 1 -Because $word
         }
     }
+
+    It 'deckt maui-blazor-hybrid, playwright-blazor-testing und einen npm-Release-Auftrag ab (#330)' {
+        foreach ($skill in 'maui-blazor-hybrid', 'playwright-blazor-testing') {
+            @($script:Prompts | Where-Object { @($_['expected']) -contains $skill }).Count | Should -BeGreaterOrEqual 1 -Because $skill
+        }
+        @($script:Prompts | Where-Object { @($_['expected']).Count -eq 0 -and $_['prompt'] -match 'npm' -and $_['prompt'] -match 'Release' }).Count | Should -BeGreaterOrEqual 1
+    }
 }
