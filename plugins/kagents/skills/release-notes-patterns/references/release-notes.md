@@ -28,6 +28,7 @@ Ergänzt Abschnitte 1.2 und 1.3 der [SKILL.md](../SKILL.md).
 - Login-Seite antwortet dreimal schneller
 - Fehlermeldungen jetzt auch auf Deutsch, Französisch und Italienisch
 - Datei-Upload zeigt den Fortschritt genauer an
+- Health-Check-Endpoint für Kubernetes-Liveness-Probes
 
 ## Bugfixes
 

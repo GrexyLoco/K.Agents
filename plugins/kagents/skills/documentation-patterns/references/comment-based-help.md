@@ -74,7 +74,7 @@ Die Reihenfolge der Parameter in der Hilfe folgt dem `param()`-Block, nicht der 
 
 ## 3. Platzierung
 
-- In Funktionen: am Anfang oder Ende des Rumpfs, oder direkt vor `function`
+- In Funktionen: am Anfang oder Ende des Rumpfs, oder direkt vor `function`; dann höchstens eine Leerzeile zwischen Hilfeblock und `function`, sonst ordnet `Get-Help` die Hilfe dem Skript zu
 - In Skripten: am Dateianfang (davor nur Kommentare und Leerzeilen, z. B. `#Requires`). Folgt direkt eine Funktion, braucht es mindestens zwei Leerzeilen dazwischen, sonst gilt die Hilfe für die Funktion
 
 ## 4. Prüfen

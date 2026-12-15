@@ -20,15 +20,6 @@ Ergänzt Abschnitt 1.6 der [SKILL.md](../SKILL.md). Issue-Nummern und URLs in de
 if (items.Count == 0) return [];
 ```
 
-```csharp
-// Untrusted Input: ohne Timeout kann ein Regex bei großen Eingaben lange laufen
-// (Backtracking). Länge vorab begrenzen und Timeout setzen.
-if (input.Length > MaxInputLength)
-    throw new ValidationException("Eingabe zu groß");
-
-var match = Regex.Match(input, pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
-```
-
 ### 1.2 Nicht offensichtliche Business-Regel mit Quelle
 
 ```csharp
@@ -55,6 +46,7 @@ if (!ValidateOrderPlacement(order)) throw new OrderRejectedException(order.Id);
 ```csharp
 // Rollen ERST NACH dem Permission-Sync cachen: vorher gecachte Rollen
 // sind veraltet und führen zu falschen Autorisierungsentscheidungen.
+// (siehe Incident 2026-02-15)
 await service.SyncPermissionsAsync();
 _roleCache = await service.FetchRolesAsync();
 ```
@@ -67,6 +59,17 @@ _roleCache = await service.FetchRolesAsync();
 // in SQL, bräuchte eine Schemaänderung.
 var items = await service.GetAllAsync();
 var sorted = items.OrderByDescending(x => x.Orders.Sum(o => o.Amount)).ToList();
+```
+
+### 1.5 Schutzmaßnahme, deren Grund der Code nicht zeigt
+
+```csharp
+// Untrusted Input: ohne Timeout kann ein Regex bei großen Eingaben lange laufen
+// (Backtracking). Länge vorab begrenzen und Timeout setzen.
+if (input.Length > MaxInputLength)
+    throw new ValidationException("Eingabe zu groß");
+
+var match = Regex.Match(input, pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
 ```
 
 ## 2. Wann nicht kommentieren

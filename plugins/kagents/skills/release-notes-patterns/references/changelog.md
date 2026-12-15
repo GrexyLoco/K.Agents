@@ -82,8 +82,8 @@ git log "$last..HEAD" --no-merges -E --grep='^feat(\(.+\))?!?:' --format='%h %s'
 # Fixes und Performance
 git log "$last..HEAD" --no-merges -E --grep='^(fix|perf)(\(.+\))?!?:' --format='%h %s'
 
-# Weitere Änderungen
-git log "$last..HEAD" --no-merges -E --grep='^(refactor|chore)(\(.+\))?!?:' --format='%h %s'
+# Umbauten (nur für Nutzer sichtbare übernehmen; chore bleibt draußen)
+git log "$last..HEAD" --no-merges -E --grep='^refactor(\(.+\))?!?:' --format='%h %s'
 ```
 
 `-E` schaltet erweiterte reguläre Ausdrücke ein; die Alternative `\|` in Basis-Ausdrücken ist eine GNU-Erweiterung und nicht überall verfügbar. `--grep` prüft jede Zeile der Nachricht; `^` verankert am Zeilenanfang.
