@@ -63,7 +63,7 @@ chore(plugin): plugin.json um neuen Skill ergänzt
 
 ### 1.4.3 Qualitätskriterien für Skills
 - [ ] YAML-Frontmatter vollständig (`name`, `description`)
-- [ ] `description` beschreibt wann der Skill genutzt werden soll
+- [ ] `description`: ein Satz, was der Skill kann, und einer, wann er zu laden ist; Abgrenzung (`use <skill>`) nur, wo zwei Skills wirklich verwechselt werden. Höchstens 400 Zeichen je Skill und 8.000 für alle zusammen (prüft `scripts/Test-PluginFrontmatter.ps1`)
 - [ ] Code-Beispiele kompilierbar (C#) / ausführbar (PowerShell)
 - [ ] Keine `Write-Host`-Aufrufe in Beispielen
 - [ ] xUnit/NUnit-Beispiele nach TUnit konvertiert (wenn Testing-Skill)
@@ -102,3 +102,15 @@ pwsh -File scripts/Test-PluginSession.ps1
 - **Neuer Wächter oder MCP-Server:** In `scripts/Test-PluginSession.ps1` einen Fall ergänzen (`Get-GuardCase`, `$McpCases`), sonst meldet das Skript ihn als fehlgeschlagen. Das gilt für Einträge der Liste `$guards` in `pre_tool_use.ps1` und für jeden PreToolUse-Eintrag in `hooks.json`, der nicht über `pre_tool_use.ps1` läuft. Der Fall darf auch ohne den Wächter keinen Schaden anrichten.
 
 Die Auswertung selbst prüft die CI mit einer nachgestellten CLI (`scripts/tests/Test-PluginSession.Tests.ps1`).
+
+## 1.7 Skill-Auswahl messen
+
+Wer Skill-Beschreibungen ändert, prüft mit denselben Aufträgen, ob Claude danach mindestens so oft den passenden Skill lädt wie vorher:
+
+```powershell
+pwsh -File scripts/Measure-SkillSelection.ps1 -BaseRef <commit-vorher>
+```
+
+- **Was gemessen wird:** Jeder Auftrag aus `scripts/Measure-SkillSelection.prompts.json` läuft je Fassung (Commit und Arbeitsstand) zweimal in einer eigenen Sitzung. Treffer ist der erste kagents-Skill, den die Sitzung lädt, wenn er in `expected` steht; bei leerem `expected` darf keiner laden.
+- **Ergebnis:** Markdown-Tabelle mit Trefferquote je Fassung und Lauf, ohne Pfade, für den PR. `haiku` (Standard) ist eine Untergrenze.
+- **Voraussetzung und Kosten** wie beim Sitzungstest (1.6); `-WhatIf` zeigt die Zahl der Sitzungen. Die Auswertung prüft die CI mit `scripts/tests/Measure-SkillSelection.Tests.ps1`.

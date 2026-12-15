@@ -9,7 +9,10 @@
       - der Kopf ist vorhanden (erste Zeile '---', schliessendes '---')
       - der Kopf ist gueltiges YAML (Parser: powershell-yaml)
       - 'name' und 'description' sind vorhanden und nicht leer
-      - 'description' hat hoechstens 1024 Zeichen (Agent-Skills-Spezifikation)
+      - 'description' hat hoechstens 400 Zeichen (#319; die Spezifikation erlaubt 1024)
+      - alle 'description' zusammen haben hoechstens 8000 Zeichen (#319). Die Liste
+        aller Skills teilt sich ein Budget mit allen anderen Plugins; der Fehler nennt
+        die Summe und die laengsten Skills
 
     Jede *.md unter agents/ (auch in Unterordnern, dort sucht auch Claude Code)
     muss zusaetzlich erfuellen:
@@ -73,6 +76,13 @@ $script:McpServerTools = @{
 # Dieselben Server als claude.ai-Connector: Anzeigename dort. Hat der Nutzer den Connector, laesst Claude Code den Server
 # des Plugins weg, weil beide dieselbe Adresse haben (in echten Sitzungen geprueft, #308).
 $script:McpConnectorNames = @{ microsoftdocs = 'Microsoft Learn' }
+
+# Grenzen fuer 'description' der Skills (#319). Gezaehlt wird der Text nach dem YAML-Parser (String.Length).
+# Je Skill: ein Satz, was er kann, einer, wann er laedt, und hoechstens eine Abgrenzung passen in 400 Zeichen.
+# Summe: Claude Code zeigt alle Skills aller Plugins in einer Liste mit begrenztem Budget und kuerzt dann jede
+# Beschreibung. 8000 Zeichen lassen bei 31 Skills im Schnitt rund 250 je Skill.
+$script:SkillDescriptionMax = 400
+$script:SkillDescriptionTotalMax = 8000
 
 # Alias oder volle Kennung mit Versionsziffer (claude-opus-5-5). Anzeigenamen wie
 # 'Claude Opus 4.6' verhindern in Claude Code den Start.
@@ -143,10 +153,10 @@ function Test-SkillFrontmatter {
     $errors = foreach ($key in 'name', 'description') {
         Test-RequiredText -Data $fm.Data -Key $key
     }
-    # Agent-Skills-Spezifikation (agentskills.io): description hoechstens 1024 Zeichen
+    # Agent-Skills-Spezifikation (agentskills.io) erlaubt 1024 Zeichen, das Plugin weniger (#319)
     $desc = "$($fm.Data['description'])"
-    if ($desc.Length -gt 1024) {
-        $errors = @($errors) + "'description' hat $($desc.Length) Zeichen, erlaubt sind 1024 (Agent-Skills-Spezifikation)."
+    if ($desc.Length -gt $script:SkillDescriptionMax) {
+        $errors = @($errors) + "'description' hat $($desc.Length) Zeichen, erlaubt sind $($script:SkillDescriptionMax) (#319; Spezifikation: 1024)."
     }
     @($errors | Where-Object { $_ })
 }
@@ -271,6 +281,19 @@ foreach ($file in $skillFiles) {
     }
 }
 
+# Summe aller Skill-Beschreibungen, gezaehlt wie die Grenze je Skill (#319)
+$lengths = @(foreach ($file in $skillFiles) {
+        $fm = Get-Frontmatter -Path $file
+        if ($fm.Data) { [pscustomobject]@{ Name = (Split-Path -Leaf (Split-Path -Parent $file)); Length = "$($fm.Data['description'])".Length } }
+    })
+$total = 0
+foreach ($entry in $lengths) { $total += $entry.Length }
+if ($total -gt $script:SkillDescriptionTotalMax) {
+    $longest = @($lengths | Sort-Object -Property @{ Expression = 'Length'; Descending = $true }, Name | Select-Object -First 5 |
+            ForEach-Object { "$($_.Name) ($($_.Length))" }) -join ', '
+    $failures.Add("::error::Alle Skill-descriptions zusammen haben $total Zeichen, erlaubt sind $($script:SkillDescriptionTotalMax) (#319). Laengste: $longest.")
+}
+
 $agentsDir = Join-Path $PluginRoot 'agents'
 $agentFiles = @()
 if (Test-Path -LiteralPath $agentsDir) {
@@ -289,6 +312,7 @@ foreach ($file in $agentFiles) {
 }
 
 Write-Output "$($skillFiles.Count) Skill-Koepfe geprueft."
+Write-Output "Skill-descriptions zusammen: $total von $($script:SkillDescriptionTotalMax) Zeichen."
 Write-Output "$($agentFiles.Count) Agent-Koepfe geprueft."
 if ($failures.Count -gt 0) {
     $failures | ForEach-Object { Write-Output $_ }
