@@ -1,6 +1,6 @@
 ---
 name: aspire-architecture
-description: ".NET Aspire AppHost, Service Defaults, integrations (Postgres, Redis), service discovery, health checks, Polly resilience, telemetry pipeline. USE FOR: configuring Aspire orchestration, adding service references, setting up cloud-native distributed applications. DO NOT USE FOR: Aspire integration tests (use aspire-integration-testing) or Azure Monitor alerts (use azure-monitoring)."
+description: ".NET Aspire AppHost and Service Defaults: integrations (Postgres, Redis), service discovery, health checks, resilience, telemetry. Load when configuring Aspire orchestration. Tests: use aspire-integration-testing."
 ---
 
 # 1. .NET Aspire Architecture

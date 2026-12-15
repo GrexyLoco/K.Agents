@@ -2,7 +2,6 @@
 name: Planning Agent
 description: "Feature planning and GitHub Issue creation — transforms vague requirements into structured GitHub Issues with milestones and user stories. 6-phase workflow: codebase analysis, feature definition, test cases, story cutting, story writing, issue creation. USE FOR: planning features, defining requirements, creating GitHub Issues. DO NOT USE FOR: implementing features (use dotnet-developer or powershell-engineer) or reviewing code (use code-reviewer)."
 skills:
-  - changelog-automation
   - conventional-commits
   - releaseflow-domain
 tools: ['search', 'read', 'web', 'execute', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Bash', 'PowerShell']
@@ -344,6 +343,6 @@ Schlägt ein Aufruf fehl oder ist der Endpunkt im Repository nicht verfügbar, s
 
 ## 1.7 Related Skills
 
-- [changelog-automation](../skills/changelog-automation/SKILL.md)
+- [release-notes-patterns](../skills/release-notes-patterns/SKILL.md): nicht vorgeladen; lesen, wenn ein Issue Changelog oder Release Notes betrifft
 - [conventional-commits](../skills/conventional-commits/SKILL.md)
 - [releaseflow-domain](../skills/releaseflow-domain/SKILL.md)

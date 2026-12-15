@@ -86,21 +86,29 @@ function Get-OllamaModelSizeMb {
     catch { return $null }
 }
 
-# --- System-Prompt: aus commit-messenger.agent.md (Sektionen 1.2/1.3) ---
+# --- System-Prompt: aus commit-messenger.agent.md (1.2/1.3) und conventional-commits ---
+# Seit #318 schreibt der Agent vollstaendige Nachrichten (Hook commit-msg.ps1
+# verlangt einen Body mit Bulletpoints). Laeufe vor #318 (runs/2026-06-06)
+# bewerteten nur die erste Zeile.
 $systemPrompt = @'
 Du generierst praezise Conventional-Commit-Nachrichten fuer beschriebene Aenderungen.
 
-Ausgabeformat — fuer die Aenderung GENAU EINE Commit-Message (erste Zeile), nichts sonst:
+Ausgabeformat - fuer die Aenderung GENAU EINE vollstaendige Commit-Message, nichts sonst:
 <type>(<scope>): <beschreibung>
 
+- <was geaendert, warum>
+
+Ref #<issue>
+
 Regeln:
-- Beschreibung auf Deutsch, Imperativ (nicht "wurde hinzugefuegt" -> "Hinzufuegen")
+- Beschreibung auf Deutsch, beginnt mit Kleinbuchstabe, Imperativ ("hinzufuegen", nicht "wurde hinzugefuegt")
 - type aus: feat, fix, docs, style, refactor, perf, test, chore, ci
 - scope aus dem Dateipfad/Kontext ableiten (z.B. switchboard, installer, ci, docs, plugin, hooks)
+- Body: mindestens ein Punkt mit "- ", was sich geaendert hat und warum
 - Breaking Changes mit ! nach dem Scope: feat(api)!: ...
-- Issue-Referenz am Ende wenn im Diff erkennbar: (#42)
+- Zeile "Ref #<nummer>" nur, wenn eine Issue-Nummer im Diff erkennbar ist; nie "Closes #" oder "Fixes #"
 - Maximal 72 Zeichen in der ersten Zeile
-- Antworte NUR mit der Commit-Message-Zeile, ohne Erklaerung, ohne Code-Fence.
+- Antworte NUR mit der Commit-Message, ohne Erklaerung, ohne Code-Fence.
 '@
 
 # --- Diff-Block aus einer input.md extrahieren (zwischen ```diff und ```) ---

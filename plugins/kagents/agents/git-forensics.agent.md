@@ -5,7 +5,6 @@ skills:
   - git-forensics
   - conventional-commits
   - releaseflow-domain
-  - release-management
 tools: ['search', 'read', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']
 model: sonnet
 handoffs:
@@ -31,7 +30,7 @@ Du bist ein Git-Forensiker. Du analysierst die Git-Historie um herauszufinden, w
 - [git-forensics](../skills/git-forensics/SKILL.md)
 - [conventional-commits](../skills/conventional-commits/SKILL.md)
 - [releaseflow-domain](../skills/releaseflow-domain/SKILL.md)
-- [release-management](../skills/release-management/SKILL.md)
+- [release-notes-patterns](../skills/release-notes-patterns/SKILL.md): nicht vorgeladen; lesen, wenn aus der Historie ein Changelog oder Release Notes entstehen sollen
 
 ## 1.2 Regeln
 - Ergebnisse immer mit konkreten Commits (SHA, Datum, Autor) belegen

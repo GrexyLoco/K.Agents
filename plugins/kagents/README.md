@@ -1,6 +1,6 @@
 # 1. K.Agents
 
-**16 AI-Agents (15 spezialisierte + 1 Orchestrator) und 49 Skills** für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
+**16 AI-Agents (15 spezialisierte + 1 Orchestrator) und 31 Skills** für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
 
 ## 1.1 Überblick
 
@@ -55,25 +55,51 @@ Dieselben Agent-Dateien gelten für Copilot und Claude Code. Das Feld `tools` ne
 
 In Claude Code heißen die Agents `kagents:<Name>`, z. B. `kagents:.NET Developer`.
 
-## 1.3 Skills (49)
+## 1.3 Skills (31)
 
 | Kategorie | Skills |
 |-----------|--------|
-| C# / .NET | `csharp-patterns`, `csharp-concurrency-patterns`, `minimal-api-patterns` |
+| C# / .NET | `csharp-patterns`, `csharp-concurrency-patterns`, `api-design-patterns` |
 | Blazor | `blazor-patterns`, `playwright-blazor-testing` |
-| MAUI | `maui-patterns`, `maui-blazor-hybrid`, `maui-performance`, `maui-accessibility`, `maui-hot-reload` |
+| MAUI | `maui-patterns`, `maui-blazor-hybrid` |
 | Aspire | `aspire-architecture`, `aspire-integration-testing` |
-| EF Core | `efcore-patterns`, `database-performance` |
+| EF Core | `efcore-patterns` |
 | Testing | `tunit-patterns`, `pester-patterns` |
 | CI/CD | `github-actions-patterns`, `github-actions-debugging` |
 | PowerShell | `powershell-module-design` |
 | Azure | `azure-monitoring` |
-| Security | `owasp-dotnet`, `security-audit` |
-| Release | `release-management`, `conventional-commits`, `releaseflow-domain`, `releaseflow-coding-patterns`, `releaseflow-train-status`, `releaseflow-conflict-fix`, `releaseflow-push` |
+| Security | `security-audit` |
+| Release | `release-notes-patterns`, `conventional-commits`, `releaseflow-domain`, `releaseflow-coding-patterns`, `releaseflow-train-status`, `releaseflow-conflict-fix`, `releaseflow-push` |
 | Build | `dotnet-build-diagnosis`, `dotnet-aot-compat` |
-| Architektur | `app-architecture`, `automation-architecture` |
+| Architektur | `app-architecture` |
 | VCS/Git | `git-forensics` |
 | Dokumentation | `documentation-patterns` |
+| Setup | `init-project`, `setup-identity` |
+
+### 1.3.1 Zusammengelegte Skills
+
+Seit v1.23.0 (#318) sind 49 Skills auf 31 zusammengelegt. Die Inhalte der alten Skills stehen im neuen Skill, Details unter dessen `references/`.
+
+| Alter Skill | Jetzt |
+|-------------|-------|
+| `readme-patterns` | `documentation-patterns` |
+| `api-documentation` | `documentation-patterns` |
+| `inline-documentation` | `documentation-patterns` |
+| `changelog-automation` | `release-notes-patterns` |
+| `release-management` | entfällt (widersprach ReleaseFlow); Changelog-Regeln in `release-notes-patterns` |
+| `owasp-dotnet` | `security-audit` |
+| `code-security-review` | `security-audit` |
+| `dotnet-dependency-scanning` | `security-audit` |
+| `github-actions-architecture` | `github-actions-patterns` |
+| `github-actions-security` | `github-actions-patterns` |
+| `automation-architecture` | `github-actions-patterns`, PowerShell-Modulteile in `powershell-module-design` |
+| `powershell-module-publishing` | `powershell-module-design` |
+| `maui-performance` | `maui-patterns` |
+| `maui-hot-reload` | `maui-patterns` |
+| `maui-accessibility` | `maui-patterns` |
+| `database-performance` | `efcore-patterns` |
+| `minimal-api-patterns` | `api-design-patterns` |
+| `solution-layer-design` | `app-architecture` |
 
 ## 1.4 Tools
 
@@ -189,7 +215,13 @@ Vollstaendige Anleitung, auch fuer VS Code: [INSTALLATION.md](../../INSTALLATION
 
 K.Agents notiert Blockaden und Umgehungen der Schutz-Hooks immer (ohne Befehlstext: nur Zeit, Sitzung, Ereignis, Werkzeug, Mustername). Das Protokoll jedes Werkzeugaufrufs ist standardmäßig aus und per Plugin-Einstellung `tool_logging` zuschaltbar. Ohne `CLAUDE_PLUGIN_DATA` (z. B. Copilot) wird nichts protokolliert.
 
-Alle Prüfungen vor einem Aufruf laufen in einem PowerShell-Prozess (`hooks/pre_tool_use.ps1`). Kann der `secret-scanner` nicht prüfen, blockiert er jeden Aufruf. Die übrigen Wächter blockieren dann nur, wenn ihre schnelle Vorprüfung anschlägt (riskantes Wort im Befehl, `git push` oder `gh pr …`, Schreiben einer `.ps1`-Datei). Die Antwort nennt den Grund. Fehlt `pwsh` oder ist `pre_tool_use.ps1` selbst nicht vorhanden oder defekt, läuft **keine** Prüfung, und der Aufruf geht ungeprüft durch. Läuft der Hook in sein Zeitlimit (in Claude Code standardmäßig 600 Sekunden), bricht Claude Code ihn ab, verwirft seine Antwort und führt den Aufruf ohne diese Prüfung weiter ([Quelle](https://code.claude.com/docs/en/hooks#timeouts)).
+Alle Prüfungen vor einem Aufruf laufen in einem PowerShell-Prozess (`hooks/pre_tool_use.ps1`). Kann der `secret-scanner` nicht prüfen, blockiert er jeden Aufruf. Die übrigen Wächter blockieren dann nur, wenn ihre schnelle Vorprüfung anschlägt (riskantes Wort im Befehl, `git push` oder `gh pr …`, Schreiben einer `.ps1`-Datei). Die Antwort nennt den Grund.
+
+> **Ohne PowerShell 7.4 ist jeder Werkzeugaufruf gesperrt (ab Claude Code 2.1.295).** Fehlt `pwsh`, ist es älter als 7.4 oder ist `pre_tool_use.ps1` selbst nicht vorhanden oder defekt, kann keine Prüfung laufen. `hooks/hooks.json` setzt dafür `"onFailure": "block"`: Claude Code blockiert dann den Aufruf, statt ihn ungeprüft auszuführen. Dasselbe gilt, wenn der Hook sein Zeitlimit von 180 Sekunden erreicht ([Quelle](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)). Die Meldung enthält `blocking because onFailure is "block"`.
+>
+> **Weg zurück:** PowerShell 7.4 oder neuer installieren, oder das Plugin abschalten: im Terminal mit `claude plugin disable kagents@kagents` (Plugin-Id wie in `/plugin` angezeigt) oder im Dialog `/plugin` der laufenden Sitzung, denn ein Slash-Befehl ist kein Werkzeugaufruf. Danach eine neue Sitzung starten.
+>
+> Claude Code vor 2.1.295 kennt das Feld nicht und verhält sich wie bisher: Ohne `pwsh` oder nach dem Zeitlimit geht der Aufruf ungeprüft durch. Copilot CLI (geprüft mit 1.0.47) verwirft das Feld und übernimmt das Zeitlimit (sonst 30 Sekunden); laut seiner Dokumentation sperrt dort ein Hook-Fehler den Aufruf ohnehin, ein Zeitlimit lässt ihn durch ([Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference)). VS Code ist nicht in einer echten Sitzung geprüft; seine Dokumentation nennt `onFailure` nicht ([VS Code Hooks](https://code.visualstudio.com/docs/copilot/customization/hooks)).
 
 ### 1.9.1 Log-Verzeichnis
 
@@ -270,6 +302,19 @@ Branching-Prozess umgehen wuerden.
 Geprüft werden nur Befehle, die ausgeführt würden, in Bash und PowerShell: auch hinter `&&`, in `$( )`, in
 `bash -c "…"` und mit Optionen davor (`gh -R owner/repo pr create`, `git -C <pfad> push`). Bei `git -C <pfad>` zählen
 Repo und Branch dieses Pfads, wenn er fest angegeben ist und existiert. `--base x`, `--base=x` und `-B x` sind gleichwertig.
+
+Bei `git push` zählen die Branches, auf die der Befehl schiebt: `feature/x`, `HEAD:feature/x`, `+quelle:ziel`, bei `--all` und
+`--mirror` alle lokalen. Ohne Angabe zählt der ausgecheckte Branch. Variablen löst der Guardrail hier nicht auf, auch nicht mit
+festem Wert (`$b = 'feature/x'; git push origin $b`): dann zählt ebenfalls der ausgecheckte. Geht der Push nicht auf `feature/*`
+oder `fix/*` (`HEAD:release/vX.Y.Z`), zählt der Branch, aus dem er kommt. Das Löschen eines Branches (`--delete`, `:feature/x`)
+ist kein Push.
+
+> **Wichtig:** Einen Push auf `master` oder `main` (`git push origin main`) hält der Guardrail nicht auf. Diese Branches muss ein
+> GitHub-Ruleset schützen.
+
+`gh pr merge` wird im selben Repo geprüft, das auch `gh` nähme: `--repo` vor `GH_REPO` (aus der Umgebung oder im Befehl
+gesetzt) vor dem Repo im Arbeitsordner. Kann der Guardrail den Wert nicht lesen (Variable, Zuweisung in einem `if`), blockiert
+der Merge; mit festem `--repo owner/name` passiert das nicht.
 
 Text blockiert nicht: Suchmuster (`rg "gh pr create"`), Commit-Nachrichten, `--body` und `--title`, Heredocs, Kommentare.
 Zwei Ausnahmen, in denen wie früher der ganze Text zählt: Der Befehl ist nicht sicher lesbar (offene Anführungszeichen,

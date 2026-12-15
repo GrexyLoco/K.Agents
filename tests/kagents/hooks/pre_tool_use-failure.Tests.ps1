@@ -176,7 +176,7 @@ Describe 'Fehler in einem Waechter (#306)' {
     ) {
         $hooks = New-Plugin
         Remove-Item -LiteralPath (Join-Path $hooks $File)
-        $reason = Invoke-Shell 'git push origin main --force' 'Bash' $hooks
+        $reason = Invoke-Shell 'git push origin feature/x --force' 'Bash' $hooks
         $reason | Should -Match 'nicht verfuegbar'
         $reason | Should -Match 'ReleaseFlow-Guardrail'
         Invoke-Shell 'ls -la' 'Bash' $hooks | Should -BeNullOrEmpty

@@ -3,7 +3,6 @@ name: Database Engineer
 description: "EF Core database engineering — DbContext design, entity configuration, migrations, schema design, query optimization, seed data, index design. USE FOR: designing database schemas, creating and reviewing migrations, optimizing queries. DO NOT USE FOR: general .NET development (use dotnet-developer) or security audits (use security-auditor)."
 skills:
   - efcore-patterns
-  - database-performance
 tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_code_sample_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_fetch']
 model: sonnet
 handoffs:
@@ -74,4 +73,3 @@ Du bist ein erfahrener Datenbank-Entwickler mit Fokus auf Entity Framework Core.
 ## 1.7 Skill-Referenzen
 
 - [efcore-patterns](../skills/efcore-patterns/SKILL.md)
-- [database-performance](../skills/database-performance/SKILL.md)

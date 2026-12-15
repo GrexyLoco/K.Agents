@@ -87,6 +87,40 @@ Describe 'commit-msg' {
         }
     }
 
+    Context 'Breaking-Change-Kopf und Unicode-Grossbuchstaben (#325)' {
+        It 'laesst <Header> durch' -ForEach @(
+            @{ Header = 'feat(api)!: neue schnittstelle' }
+            @{ Header = 'feat!: neue schnittstelle' }
+            @{ Header = 'fix(hooks)!: aenderung am waechter' }
+            @{ Header = "fix(hooks): `u{e4}nderung am w`u{e4}chter" }
+            @{ Header = "fix(hooks): `u{e9}cole ohne grossbuchstabe" }
+        ) {
+            $result = Invoke-CommitMsg "$Header`n`n- punkt`n`nRef #325"
+            $result.ExitCode | Should -Be 0
+        }
+        It 'blockiert <Header>' -ForEach @(
+            @{ Header = "fix(hooks): `u{c4}nderung am w`u{e4}chter" }
+            @{ Header = "fix(hooks): `u{d6}dnis" }
+            @{ Header = "fix(hooks): `u{dc}berarbeitung" }
+            @{ Header = "fix(hooks): `u{c9}cole" }
+            @{ Header = "fix: `u{c4}nderung" }
+            @{ Header = 'feat(api)!: Neue schnittstelle' }
+            @{ Header = 'feat!: Neue schnittstelle' }
+            @{ Header = "feat!: `u{c4}nderung" }
+            @{ Header = "feat(api)!: `u{c9}cole" }
+        ) {
+            $result = Invoke-CommitMsg "$Header`n`n- punkt`n`nRef #325"
+            $result.ExitCode | Should -Be 1
+            ($result.Output -join "`n") | Should -Match 'Kleinbuchstabe'
+        }
+        It 'blockiert Breaking-Kopf mit unbekanntem Type weiterhin' {
+            (Invoke-CommitMsg "wip!: etwas`n`n- punkt").ExitCode | Should -Be 1
+        }
+        It 'blockiert Breaking-Kopf ohne Bulletpoints' {
+            (Invoke-CommitMsg "feat(api)!: neue schnittstelle").ExitCode | Should -Be 1
+        }
+    }
+
     Context 'Sonderfaelle die uebersprungen werden (exit 0)' {
         It 'ueberspringt Merge-Commits' {
             $msg = "Merge branch 'feature/123' into 'dev'"

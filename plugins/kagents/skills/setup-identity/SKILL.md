@@ -1,6 +1,6 @@
 ---
 name: setup-identity
-description: "Interaktives Setup der persönlichen Claude-Identität (~/.claude/). Führt ein Interview durch und schreibt CLAUDE.md, about-me.md und writing-style.md. Einmalig ausführen oder bei grundlegender Änderung der Arbeitsweise."
+description: "Interaktives Setup der persönlichen Claude-Identität in ~/.claude/: Interview, schreibt CLAUDE.md, about-me.md und writing-style.md. Laden beim ersten Einrichten oder wenn sich die Arbeitsweise grundlegend ändert."
 ---
 
 # 1. Setup Identity Skill

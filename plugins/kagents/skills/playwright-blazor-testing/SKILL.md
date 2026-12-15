@@ -1,6 +1,6 @@
 ---
 name: playwright-blazor-testing
-description: "Blazor E2E testing with Playwright and TUnit — TUnit.Playwright, browser automation, WebApplication test fixtures, Blazor rendering waits, screenshot capture on failure. USE FOR: writing end-to-end UI tests for Blazor apps, setting up Playwright test fixtures with TUnit. DO NOT USE FOR: Blazor component logic (use blazor-patterns), unit tests (use tunit-patterns), or Aspire integration tests (use aspire-integration-testing)."
+description: "End-to-end UI tests for Blazor with Playwright and TUnit: browser fixtures, render waits, screenshots. Load when writing Blazor E2E tests."
 ---
 
 # 1. Playwright Blazor Testing (TUnit-Adaption)
@@ -73,31 +73,33 @@ public async Task UserForm_SubmitCreatesUser(BlazorAppFixture app)
 [After(Test)]
 public async Task CaptureScreenshotOnFailure(TestContext context)
 {
-    if (context.Result?.Status == Status.Failed && _page is not null)
+    if (context.Execution.Result?.State == TestState.Failed && _page is not null)
     {
-        var path = Join-Path für Screenshot...
-        await _page.ScreenshotAsync(new() { Path = $"screenshots/{context.TestDetails.TestName}.png" });
+        var path = Path.Combine("screenshots", $"{context.Metadata.TestName}.png");
+        await _page.ScreenshotAsync(new() { Path = path });
     }
 }
 ```
 
 ## 1.4 Test-Fixture
 ```csharp
-public class BlazorAppFixture : IAsyncDisposable
+// Konstruktoren können nicht awaiten: Start in InitializeAsync (TUnit IAsyncInitializer)
+public class BlazorAppFixture : IAsyncInitializer, IAsyncDisposable
 {
     public string BaseUrl { get; private set; } = null!;
     public IBrowser Browser { get; private set; } = null!;
     private IPlaywright _playwright = null!;
     private WebApplication _app = null!;
 
-    public BlazorAppFixture()
+    public async Task InitializeAsync()
     {
-        // WebApplication starten
+        // WebApplication auf freiem Port starten; die URL steht erst nach dem Start fest
         var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
         _app = builder.Build();
-        _app.RunAsync();
+        await _app.StartAsync();
         BaseUrl = _app.Urls.First();
-        
+
         // Playwright starten
         _playwright = await Playwright.CreateAsync();
         Browser = await _playwright.Chromium.LaunchAsync();

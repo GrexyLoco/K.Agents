@@ -1,6 +1,6 @@
 ---
 name: releaseflow-domain
-description: "K.Actions.ReleaseFlow process \u2014 branching model (feature \u2192 dev \u2192 release \u2192 main), phases (Alpha, Freeze, Beta, Stable), guardrails G1\u2013G5, KI-Verhaltensbeschr\u00e4nkungen (was KI darf/nicht darf), release-train planning, feature-freeze enforcement, pre-release tagging, smart tags. USE FOR: understanding ReleaseFlow branching, planning releases, checking phase rules, guardrails and AI behavior constraints. ALWAYS LOAD WHEN: prompts mention releaseflow, release train, plan-release, train status, phase detection, alpha, freeze, beta, stable, guardrail, auto-pr, promotion PR, tag strategy, or K.Actions.ReleaseFlow workflow activity. DO NOT USE FOR: changelog/tag creation (use release-management) or modifying ReleaseFlow code (use releaseflow-coding-patterns)."
+description: "K.Actions.ReleaseFlow process: branching (feature → dev → release → main), phases Alpha, Freeze, Beta, Stable, guardrails G1–G5, what AI may and may not do. ALWAYS LOAD WHEN: prompts mention ReleaseFlow, release train, alpha, freeze, beta, stable, promotion PR, guardrail, auto-pr, plan-release, phase detection or tag strategy. Release notes: use release-notes-patterns."
 ---
 
 # 1. ReleaseFlow – Domänenwissen
@@ -27,8 +27,8 @@ fix/*     ──→ dev/vX.Y.Z     fix/* ──→ release/vX.Y.Z
 | Workflow | Trigger | Zweck |
 |----------|---------|-------|
 | `alpha-release.yml` | PR-close auf `dev/v*` (head=feature/* oder fix/*) + `workflow_dispatch` (Break-Glass) | Alpha-Tag + Pre-Release + `phase:in-alpha`-Label |
-| `beta-release.yml` | Push auf `release/v*` (paths-ignore: `**/*.md`, `docs/**`) | Beta-Tag + Pre-Release + `phase:in-beta`-Label |
-| `release.yml` | PR-close auf `main`, `dev/v*`, `release/v*` | Phase-Detection + Stable-Promo + Backflow |
+| `beta-release.yml` | PR-close auf `release/v*` (head=fix/*) + `workflow_dispatch` (Break-Glass) | Beta-Tag + Pre-Release + `phase:in-beta`-Label |
+| `release.yml` | PR-close auf `main`, `master`, `release/v*` | Phase-Detection + Stable-Promo + Backflow |
 | `plan-release.yml` | `workflow_dispatch` mit `target_version` | Draft-Intent + Milestone + `dev/v*`-Branch atomar |
 | `auto-pr.yml` | Push auf `fix/**`, `feature/**` | Auto-PR gegen aktiven Train + Milestone-Binding |
 | `branch-prefix-guard.yml` | PR-Events auf `dev/v*`, `release/v*`, `master`, `main` | Policy-Enforcement (erlaubte Prefixes) |

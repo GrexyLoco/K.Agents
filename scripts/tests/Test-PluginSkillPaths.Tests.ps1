@@ -31,7 +31,8 @@ BeforeAll {
 Describe 'Plugin-Pfade in Skills und Agents (#276)' {
 
     It 'findet Skills und Agents zum Pruefen' {
-        @(Get-CheckedPluginFile -Plugin $script:PluginDir -Dir 'skills').Count | Should -BeGreaterOrEqual 40
+        # 31 Skills seit #318, je eine SKILL.md; Dateien unter references/ zaehlen zusaetzlich
+        @(Get-CheckedPluginFile -Plugin $script:PluginDir -Dir 'skills').Count | Should -BeGreaterOrEqual 31
         @(Get-CheckedPluginFile -Plugin $script:PluginDir -Dir 'agents').Count | Should -BeGreaterOrEqual 15
     }
 
@@ -40,7 +41,7 @@ Describe 'Plugin-Pfade in Skills und Agents (#276)' {
         $null = New-Item -ItemType Directory -Path $empty
         try {
             @(Get-CheckedPluginFile -Plugin $empty -Dir 'skills').Count | Should -Be 0
-            { @(Get-CheckedPluginFile -Plugin $empty -Dir 'skills').Count | Should -BeGreaterOrEqual 40 } | Should -Throw
+            { @(Get-CheckedPluginFile -Plugin $empty -Dir 'skills').Count | Should -BeGreaterOrEqual 31 } | Should -Throw
         } finally {
             Remove-Item -LiteralPath $empty -Recurse
         }

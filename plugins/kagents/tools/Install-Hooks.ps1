@@ -6,7 +6,8 @@
 
 .DESCRIPTION
     Fuer die Nutzung OHNE installiertes Plugin. Traegt die PreToolUse-Eintraege aus
-    plugins/kagents/hooks/hooks.json mit denselben Matchern ein; die Datei ist die
+    plugins/kagents/hooks/hooks.json mit denselben Matchern und Feldern ein (auch timeout
+    und onFailure: ohne pwsh sperrt Claude Code ab 2.1.295 dann jeden Aufruf); die Datei ist die
     einzige Liste, neue Waechter dort kommen ohne Aenderung an diesem Skript mit.
     Alle anderen Ereignisse (Protokoll, Aufraeumen) bleiben weg: Sie brauchen
     CLAUDE_PLUGIN_DATA und tun ausserhalb des Plugins nichts.

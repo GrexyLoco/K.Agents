@@ -1,6 +1,6 @@
 ---
 name: csharp-patterns
-description: "C# 14 / .NET 10 patterns — primary constructors, collection expressions, pattern matching, records, required members, nullable reference types, file-scoped namespaces, sealed classes, naming conventions. USE FOR: writing modern C# code, applying .NET 10 language features, enforcing naming and style conventions. DO NOT USE FOR: concurrency (use csharp-concurrency-patterns) or EF Core entities (use efcore-patterns)."
+description: "Modern C# 14 / .NET 10 style: primary constructors, collection expressions, records, pattern matching, required members, nullable, naming. Load when writing or modernizing C# code. Async and concurrency: use csharp-concurrency-patterns."
 ---
 
 # 1. C# 14 / .NET 10 Patterns
