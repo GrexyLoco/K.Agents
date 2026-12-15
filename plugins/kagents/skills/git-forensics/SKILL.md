@@ -201,7 +201,7 @@ Nutze `!` vor dem Doppelpunkt oder `BREAKING CHANGE:` Footer für MAJOR-Version.
 Commits ab dem letzten Stable-Tag (ohne `-alphaN`, `-betaN`, `-freeze`):
 
 ```bash
-last=$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*')
+last=$(git describe --tags --abbrev=0 --match 'v*.*.*' --exclude '*-*')
 git log "$last..HEAD" --no-merges --format='%h %s'
 ```
 
