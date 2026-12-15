@@ -152,12 +152,12 @@ Ref #42
 
 | Type | Beschreibung | SemVer | Changelog |
 |------|-------------|--------|-----------|
-| `feat` | Neues Feature | MINOR | Hinzugefügt |
-| `fix` | Bugfix | PATCH | Behoben |
+| `feat` | Neues Feature | MINOR | Added |
+| `fix` | Bugfix | PATCH | Fixed |
 | `docs` | Nur Dokumentation | — | (skip) |
 | `style` | Formatierung, kein Code-Change | — | (skip) |
-| `refactor` | Weder Feature noch Fix | — | Geändert |
-| `perf` | Performance-Verbesserung | PATCH | Verbessert |
+| `refactor` | Weder Feature noch Fix | — | Changed |
+| `perf` | Performance-Verbesserung | PATCH | Changed |
 | `test` | Tests hinzufügen/ändern | — | (skip) |
 | `chore` | Build, Dependencies | — | (skip) |
 | `ci` | CI/CD Konfiguration | — | (skip) |
@@ -198,37 +198,34 @@ Nutze `!` vor dem Doppelpunkt oder `BREAKING CHANGE:` Footer für MAJOR-Version.
 
 ## 1.5 Changelog-Generierung
 
-Sammle Commits seit dem letzten Release-Tag und kategorisiere nach Conventional Commits:
+Commits ab dem letzten Stable-Tag (ohne `-alphaN`, `-betaN`, `-freeze`):
+
+```bash
+last=$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*')
+git log "$last..HEAD" --no-merges --format='%h %s'
+```
 
 ```markdown
-# Changelog
-
 ## [1.2.0] - 2026-03-21
 
 ### Breaking Changes
-- `/api/v1/legacy` Endpoint entfernt (#40)
+- `/api/v1/legacy` entfernt (#40)
 
-### Hinzugefügt
+### Added
 - Benutzer-Export als CSV (#42)
-- Health Check Endpoint für Monitoring (#45)
 
-### Geändert
-- API-Antwortformat auf RFC 7807 Problem Details umgestellt (#43)
+### Changed
+- API-Fehler als RFC 7807 Problem Details (#43)
 
-### Behoben
-- Fehler bei der Datumsformatierung in der Benutzeransicht (#44)
-
-### Entfernt
-- Veralteter `/api/v1/legacy` Endpoint (#40)
+### Fixed
+- Datumsformat in der Benutzeransicht (#44)
 ```
 
-**Kategorisierung:**
-1. Breaking Changes (immer oben)
-2. `feat` → Hinzugefügt
-3. `fix` → Behoben
-4. `perf` → Verbessert
-5. `refactor` → Geändert
-6. Issue-Referenzen verlinken
+**Kategorisierung** (Keep a Changelog, Details: Skill `release-notes-patterns`):
+1. Breaking Changes (`!`, `BREAKING CHANGE:`) immer oben
+2. `feat` → Added, `fix` → Fixed
+3. `perf`, sichtbares `refactor` → Changed
+4. Issue-Referenzen verlinken
 
 ## 1.6 Workflow
 
