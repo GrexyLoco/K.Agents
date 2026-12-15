@@ -9,7 +9,7 @@
 ## 2. Versionen
 
 - Stable: `1.0.0`
-- Pre-Releases folgen den ReleaseFlow-Tags `vX.Y.Z-alphaN`, `-betaN` (ohne Punkt); Paketversion = Tag ohne `v`
+- Pre-Releases folgen den ReleaseFlow-Tags `vX.Y.Z-alphaN`, `-betaN` (ohne Punkt). Wird daraus eine Paketversion, sortiert SemVer 2 `alpha10` vor `alpha2` (Bezeichner aus Buchstaben und Ziffern werden lexikalisch verglichen); das bei mehr als neun Pre-Releases eines Trains beachten
 - Smart Tags (`vX`, `vX.Y`, `latest`) setzt ReleaseFlow nach dem Stable-Release (K.PSGallery.Smartagr), nicht die eigene Pipeline
 
 ## 3. Veröffentlichen aus CI
@@ -29,16 +29,22 @@ permissions:
 
 steps:
   - name: Feed registrieren
+    env:
+      NUGET_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     run: >
       dotnet nuget add source
       --username ${{ github.actor }}
-      --password ${{ secrets.GITHUB_TOKEN }}
+      --password "$NUGET_TOKEN"
       --store-password-in-clear-text
       --name github
       "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
   - name: Paket veröffentlichen
-    run: dotnet nuget push "bin/Release/*.nupkg" --api-key ${{ secrets.GITHUB_TOKEN }} --source github
+    env:
+      NUGET_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    run: dotnet nuget push "bin/Release/*.nupkg" --api-key "$NUGET_TOKEN" --source github
 ```
+
+Das Doku-Beispiel setzt das Token direkt in `run:` ein; hier wie überall in diesem Skill über `env:` ([security.md](security.md)).
 
 - `GITHUB_TOKEN` darf Pakete veröffentlichen, die zum Repository des Workflows gehören; für andere Repositories braucht es ein Token mit Paketrechten
 - `--store-password-in-clear-text` ist auf Linux-Runnern nötig, weil dort keine Passwort-Verschlüsselung für NuGet-Quellen existiert

@@ -1,4 +1,6 @@
-# OWASP Top 10 für .NET und PowerShell
+# OWASP Top 10:2021 für .NET und PowerShell
+
+Nummerierung nach der Ausgabe 2021; im Report die Ausgabe mit angeben (z. B. "A03:2021"), damit die Kategorie eindeutig ist.
 
 ## Inhalt
 - A01 Broken Access Control
