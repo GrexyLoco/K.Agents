@@ -146,6 +146,34 @@ Describe 'Install-Hooks.ps1 aus hooks.json (#307)' {
             Get-FileText | Should -Not -Match 'CLAUDE_'
         }
 
+        It 'uebernimmt onFailure und timeout aus hooks.json (#317)' {
+            Invoke-Script | Out-Null
+            $source = (Read-Setting (Join-Path $script:HooksDir 'hooks.json'))['hooks']['PreToolUse'][0]['hooks'][0]
+            $got = (Read-Setting)['hooks']['PreToolUse'][0]['hooks'][0]
+            $got['onFailure'] | Should -BeExactly 'block'
+            $got['onFailure'] | Should -BeExactly $source['onFailure']
+            $got['timeout'] | Should -Be 180
+            $got['timeout'] | Should -Be $source['timeout']
+        }
+
+        It 'ersetzt einen Eintrag aus v1.22.0 ohne onFailure, Uninstall entfernt den neuen (#317)' {
+            Invoke-Script | Out-Null
+            $s = [System.Text.Json.Nodes.JsonNode]::Parse((Get-FileText))
+            $hook = $s['hooks']['PreToolUse'][0]['hooks'][0]
+            $null = $hook.AsObject().Remove('onFailure')
+            $null = $hook.AsObject().Remove('timeout')
+            Write-TestFile $script:SettingsPath $s.ToJsonString()
+            $out = Invoke-Script
+            $script:Code | Should -Be 0
+            $out | Should -Not -Match 'aktuell'
+            $got = (Read-Setting)['hooks']['PreToolUse']
+            @($got) | Should -HaveCount 1
+            $got[0]['hooks'][0]['onFailure'] | Should -BeExactly 'block'
+            $got[0]['hooks'][0]['timeout'] | Should -Be 180
+            Invoke-Script $script:UninstallScript | Out-Null
+            (Read-Setting).ContainsKey('hooks') | Should -BeFalse
+        }
+
         It 'ein neuer Waechter in hooks.json wird ohne Aenderung am Skript eingetragen' {
             $json = @{ hooks = @{
                 SessionStart = @(@{ hooks = @(New-HookNode 'start-neu.ps1') })

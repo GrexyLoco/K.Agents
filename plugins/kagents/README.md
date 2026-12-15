@@ -189,7 +189,13 @@ Vollstaendige Anleitung, auch fuer VS Code: [INSTALLATION.md](../../INSTALLATION
 
 K.Agents notiert Blockaden und Umgehungen der Schutz-Hooks immer (ohne Befehlstext: nur Zeit, Sitzung, Ereignis, Werkzeug, Mustername). Das Protokoll jedes Werkzeugaufrufs ist standardmäßig aus und per Plugin-Einstellung `tool_logging` zuschaltbar. Ohne `CLAUDE_PLUGIN_DATA` (z. B. Copilot) wird nichts protokolliert.
 
-Alle Prüfungen vor einem Aufruf laufen in einem PowerShell-Prozess (`hooks/pre_tool_use.ps1`). Kann der `secret-scanner` nicht prüfen, blockiert er jeden Aufruf. Die übrigen Wächter blockieren dann nur, wenn ihre schnelle Vorprüfung anschlägt (riskantes Wort im Befehl, `git push` oder `gh pr …`, Schreiben einer `.ps1`-Datei). Die Antwort nennt den Grund. Fehlt `pwsh` oder ist `pre_tool_use.ps1` selbst nicht vorhanden oder defekt, läuft **keine** Prüfung, und der Aufruf geht ungeprüft durch. Läuft der Hook in sein Zeitlimit (in Claude Code standardmäßig 600 Sekunden), bricht Claude Code ihn ab, verwirft seine Antwort und führt den Aufruf ohne diese Prüfung weiter ([Quelle](https://code.claude.com/docs/en/hooks#timeouts)).
+Alle Prüfungen vor einem Aufruf laufen in einem PowerShell-Prozess (`hooks/pre_tool_use.ps1`). Kann der `secret-scanner` nicht prüfen, blockiert er jeden Aufruf. Die übrigen Wächter blockieren dann nur, wenn ihre schnelle Vorprüfung anschlägt (riskantes Wort im Befehl, `git push` oder `gh pr …`, Schreiben einer `.ps1`-Datei). Die Antwort nennt den Grund.
+
+> **Ohne PowerShell 7.4 ist jeder Werkzeugaufruf gesperrt (ab Claude Code 2.1.295).** Fehlt `pwsh`, ist es älter als 7.4 oder ist `pre_tool_use.ps1` selbst nicht vorhanden oder defekt, kann keine Prüfung laufen. `hooks/hooks.json` setzt dafür `"onFailure": "block"`: Claude Code blockiert dann den Aufruf, statt ihn ungeprüft auszuführen. Dasselbe gilt, wenn der Hook sein Zeitlimit von 180 Sekunden erreicht ([Quelle](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)). Die Meldung enthält `blocking because onFailure is "block"`.
+>
+> **Weg zurück:** PowerShell 7.4 oder neuer installieren, oder das Plugin abschalten: im Terminal mit `claude plugin disable kagents@kagents` (Plugin-Id wie in `/plugin` angezeigt) oder im Dialog `/plugin` der laufenden Sitzung, denn ein Slash-Befehl ist kein Werkzeugaufruf. Danach eine neue Sitzung starten.
+>
+> Claude Code vor 2.1.295 kennt das Feld nicht und verhält sich wie bisher: Ohne `pwsh` oder nach dem Zeitlimit geht der Aufruf ungeprüft durch. Copilot CLI und VS Code ignorieren das Feld, übernehmen aber das Zeitlimit (vorher 30 Sekunden); laut ihrer Dokumentation sperrt dort ein Hook-Fehler den Aufruf ohnehin, ein Zeitlimit lässt ihn durch ([Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference)).
 
 ### 1.9.1 Log-Verzeichnis
 

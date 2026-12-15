@@ -182,6 +182,8 @@ Das Plugin liefert einen MCP-Server mit, der automatisch im Plugin-System (VS Co
 | Claude Code | ✅ | Plugin Marketplace | ✅ via Plugin |
 | Copilot CLI | ✅ | Plugin Marketplace | ✅ via Plugin |
 
+> **Voraussetzung PowerShell 7.4:** Die Schutz-Hooks laufen in `pwsh`. Ab Claude Code 2.1.295 blockiert das Plugin jeden Werkzeugaufruf, wenn der Hook selbst ausfällt (`"onFailure": "block"`), also auch dann, wenn `pwsh` fehlt. Weg zurück: PowerShell 7.4 installieren oder das Plugin abschalten (`claude plugin disable kagents@kagents` im Terminal oder `/plugin` in der Sitzung). Ältere Versionen von Claude Code verhalten sich wie bisher. [Details → INSTALLATION.md](INSTALLATION.md#guards-pretooluse)
+
 > **Hinweis:** VS Code und Copilot CLI teilen Plugin-Discovery. Visual Studio 2026 nutzt dagegen ein eigenes Discovery-System und erkennt diese Plugins nicht. [Details → INSTALLATION.md](INSTALLATION.md#visual-studio-2026)
 
 ## 1.8 Agent-Workflow & Handoff-Flows
