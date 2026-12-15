@@ -87,6 +87,14 @@ Describe 'Parser fuer Commit-Beispiele' {
         $r.Inline[0].Header | Should -Be 'fix(c): d'
     }
 
+    It 'erfasst Breaking-Change-Kopfzeilen mit ! (#325)' {
+        $r = Get-CommitExampleScan -Text (ConvertFrom-Fixture 'Text `feat(api)!: x` und `fix!: y`|```|feat(api)!: z||- w|```|')
+        @($r.Inline).Count | Should -Be 2
+        $r.Inline[0].Header | Should -Be 'feat(api)!: x'
+        $r.Inline[1].Header | Should -Be 'fix!: y'
+        @($r.Unmarked).Count | Should -Be 1
+    }
+
     It 'findet Inline-Kopfzeilen nur ausserhalb von Bloecken' {
         $r = Get-CommitExampleScan -Text (ConvertFrom-Fixture 'Text `fix(a): b`|')
         @($r.Inline).Count | Should -Be 1
