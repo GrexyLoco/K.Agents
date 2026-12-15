@@ -18,15 +18,30 @@ Du generierst präzise Conventional-Commit-Nachrichten für staged oder beschrie
 
 ## 1.2 Ausgabeformat
 
-Für jede Änderung genau eine Commit-Message:
+Für jede Änderung genau eine vollständige Commit-Message. Der Hook `hooks/commit-msg.ps1` lehnt eine Nachricht ohne Body mit `- `-Punkten ab:
 ```
 <type>(<scope>): <beschreibung>
+
+- <was geändert, warum>
+
+Ref #<issue>
+```
+
+Beispiel:
+<!-- commit-msg-example -->
+```
+fix(api): leeren query-parameter mit 400 beantworten
+
+- null-reference bei leerem filter führte zu 500
+
+Ref #43
 ```
 
 ## 1.3 Regeln
-- Beschreibung auf Deutsch, Imperativ (nicht: "wurde hinzugefügt" → "Hinzufügen")
+- Beschreibung auf Deutsch, beginnt mit Kleinbuchstabe, Imperativ (nicht „wurde hinzugefügt", sondern „hinzufügen")
+- Body: mindestens ein `- `-Punkt, der sagt, was sich geändert hat und warum
 - Scopes aus den Projekt-Konventionen: `blazor`, `maui`, `api`, `efcore`, `aspire`, `ci`, `ps`, `infra`, `docs`, `hooks`
 - Breaking Changes mit `!` nach dem Scope: `feat(api)!: ...`
-- Issue-Referenz am Ende wenn bekannt: `(#42)`
+- Issue-Referenz als letzte Zeile `Ref #42`, wenn bekannt; nie `Closes #` oder `Fixes #` (kein Auto-Close per Commit)
 - Maximal 72 Zeichen in der ersten Zeile
 - Kein Bündeln von unzusammenhängenden Änderungen in einem Commit
