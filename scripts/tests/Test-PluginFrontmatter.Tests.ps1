@@ -115,6 +115,59 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r.Output | Should -Match "Pflichtfeld 'description' ist leer"
         }
 
+        It 'schlaegt fehl, wenn description weit ueber der Grenze von 400 Zeichen liegt und nennt die Laenge' {
+            New-TestSkill -Root $script:Root -Name 'long-desc' -Content "---`nname: long-desc`ndescription: `"$('x' * 1025)`"`n---`n"
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'long-desc'
+            $r.Output | Should -Match "'description' hat 1025 Zeichen"
+        }
+
+        It 'schlaegt fehl und nennt den Skill, wenn description laenger als 400 Zeichen ist (#319)' {
+            New-TestSkill -Root $script:Root -Name 'wordy-desc' -Content "---`nname: wordy-desc`ndescription: `"$('x' * 401)`"`n---`n"
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "::error file=[^\n]*wordy-desc[^\n]*::'description' hat 401 Zeichen, erlaubt sind 400"
+        }
+
+        It 'akzeptiert eine description mit genau 400 Zeichen (#319)' {
+            New-TestSkill -Root $script:Root -Name 'max-desc' -Content "---`nname: max-desc`ndescription: `"$('x' * 400)`"`n---`n"
+            (Invoke-FrontmatterCheck -PluginRoot $script:Root).ExitCode | Should -Be 0
+        }
+
+        It 'schlaegt fehl, wenn alle descriptions zusammen mehr als 8000 Zeichen haben, und nennt die Summe und die laengsten Skills (#319)' {
+            # 21 x 390 = 8190; jede einzelne liegt unter der Grenze je Skill
+            foreach ($i in 1..21) {
+                $len = if ($i -eq 7) { 399 } else { 390 }
+                New-TestSkill -Root $script:Root -Name ('sum-{0:00}' -f $i) -Content "---`nname: sum-$i`ndescription: `"$('x' * $len)`"`n---`n"
+            }
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match '::error::Alle Skill-descriptions zusammen haben 8199 Zeichen, erlaubt sind 8000'
+            $r.Output | Should -Match 'sum-07 \(399\)'
+        }
+
+        It 'akzeptiert genau 8000 Zeichen fuer alle descriptions zusammen (#319)' {
+            foreach ($i in 1..20) {
+                New-TestSkill -Root $script:Root -Name ('sum-{0:00}' -f $i) -Content "---`nname: sum-$i`ndescription: `"$('x' * 400)`"`n---`n"
+            }
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.Output | Should -Not -Match '::error'
+            $r.ExitCode | Should -Be 0
+        }
+
+        It 'zaehlt die Summe wie die Grenze je Skill (Zeichen nach dem YAML-Parser, Umlaute einfach) (#319)' {
+            # 20 x 400 Zeichen, davon Umlaute und Escape-Folgen: in Bytes oder Rohtext waeren es mehr
+            # Umlaut zur Laufzeit, damit die Datei ASCII bleibt; YAML macht aus \u2014 ein Zeichen
+            $text = ([string][char]0xE4 * 200) + ('\u2014' * 200)
+            foreach ($i in 1..20) {
+                New-TestSkill -Root $script:Root -Name ('uml-{0:00}' -f $i) -Content "---`nname: uml-$i`ndescription: `"$text`"`n---`n"
+            }
+            $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
+            $r.Output | Should -Not -Match '::error'
+            $r.ExitCode | Should -Be 0
+        }
+
         It 'schlaegt fehl, wenn description null ist' {
             New-TestSkill -Root $script:Root -Name 'null-desc' -Content "---`nname: null-desc`ndescription:`n---`n"
             $r = Invoke-FrontmatterCheck -PluginRoot $script:Root

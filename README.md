@@ -3,9 +3,9 @@
 [![Release](https://img.shields.io/github/v/release/GrexyLoco/K.Agents?include_prereleases&label=version)](https://github.com/GrexyLoco/K.Agents/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Agents](https://img.shields.io/badge/Agents-16-blue)](.github/agents/)
-[![Skills](https://img.shields.io/badge/Skills-49-green)](.github/skills/)
+[![Skills](https://img.shields.io/badge/Skills-31-green)](.github/skills/)
 
-Kuratierte Sammlung von **16 Custom Agents** (15 spezialisierte + 1 Orchestrator), **49 Skills** und **1 MCP-Server** für VS Code Copilot, Visual Studio 2026 und Claude Code.
+Kuratierte Sammlung von **16 Custom Agents** (15 spezialisierte + 1 Orchestrator), **31 Skills** und **1 MCP-Server** für VS Code Copilot, Visual Studio 2026 und Claude Code.
 Optimiert für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
 
 ## 1.1 Inhaltsverzeichnis
@@ -37,7 +37,7 @@ Optimiert für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und
 **Schnellstart (Plugin — einmal installieren, in allen Repos verfügbar):**
 ```bash
 /plugin marketplace add GrexyLoco/K.Agents
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 ```
 
 **Schnellstart (VS Code Settings):**
@@ -131,10 +131,12 @@ Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude 
 
 ## 1.5 Skills
 
-### 1.5.1 Eigene Skills (17)
+Alle 31 Skills und die Namen, die mit v1.23.0 weggefallen sind: [Skills → plugins/kagents/README.md](plugins/kagents/README.md#13-skills-31). Die beiden Tabellen hier zeigen eine Auswahl.
+
+### 1.5.1 Eigene Skills (Auswahl)
 | Kategorie | Skills |
 |-----------|--------|
-| C# / .NET | `csharp-patterns`, `minimal-api-patterns` |
+| C# / .NET | `csharp-patterns`, `api-design-patterns` |
 | Blazor | `blazor-patterns` |
 | MAUI | `maui-patterns` |
 | Aspire | `aspire-architecture` |
@@ -143,22 +145,20 @@ Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude 
 | CI/CD | `github-actions-patterns`, `github-actions-debugging` |
 | PowerShell | `powershell-module-design` |
 | Azure | `azure-monitoring` |
-| Security | `owasp-dotnet` |
-| Release | `release-management`, `conventional-commits` |
+| Security | `security-audit` |
+| Release | `release-notes-patterns`, `conventional-commits` |
 | ReleaseFlow | `releaseflow-domain`, `releaseflow-coding-patterns` |
 
-### 1.5.2 OSS-adaptierte Skills (10)
+### 1.5.2 OSS-adaptierte Skills und Inhalte
 | Skill | Quelle | Lizenz |
 |-------|--------|--------|
 | `dotnet-build-diagnosis` | [dotnet/skills](https://github.com/dotnet/skills) | MIT |
 | `dotnet-aot-compat` | [dotnet/skills](https://github.com/dotnet/skills) | MIT |
 | `maui-blazor-hybrid` | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
-| `maui-performance` | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
-| `maui-accessibility` | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
-| `maui-hot-reload` | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
+| `maui-patterns` (references: performance, accessibility, hot-reload) | [davidortinau/maui-skills](https://github.com/davidortinau/maui-skills) | MIT |
 | `playwright-blazor-testing` | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
 | `aspire-integration-testing` | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
-| `database-performance` | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
+| `efcore-patterns` (references: performance) | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
 | `csharp-concurrency-patterns` | [Aaronontheweb/dotnet-skills](https://github.com/Aaronontheweb/dotnet-skills) | MIT |
 
 ## 1.6 MCP-Server
@@ -181,6 +181,8 @@ Das Plugin liefert einen MCP-Server mit, der automatisch im Plugin-System (VS Co
 | Visual Studio 2026 (ab 18.5) | ✅ | [Install-Script](scripts/Install-KAgentsVS.ps1) (User-Level Copy) | ❌ nicht unterstützt |
 | Claude Code | ✅ | Plugin Marketplace | ✅ via Plugin |
 | Copilot CLI | ✅ | Plugin Marketplace | ✅ via Plugin |
+
+> **Voraussetzung PowerShell 7.4:** Die Schutz-Hooks laufen in `pwsh`. Ab Claude Code 2.1.295 blockiert das Plugin jeden Werkzeugaufruf, wenn der Hook selbst ausfällt (`"onFailure": "block"`), also auch dann, wenn `pwsh` fehlt. Weg zurück: PowerShell 7.4 installieren oder das Plugin abschalten (`claude plugin disable kagents@kagents` im Terminal oder `/plugin` in der Sitzung). Ältere Versionen von Claude Code verhalten sich wie bisher. [Details → INSTALLATION.md](INSTALLATION.md#guards-pretooluse)
 
 > **Hinweis:** VS Code und Copilot CLI teilen Plugin-Discovery. Visual Studio 2026 nutzt dagegen ein eigenes Discovery-System und erkennt diese Plugins nicht. [Details → INSTALLATION.md](INSTALLATION.md#visual-studio-2026)
 

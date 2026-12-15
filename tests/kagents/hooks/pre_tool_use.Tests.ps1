@@ -34,6 +34,20 @@ Describe 'hooks.json: ein Prozess vor jedem Aufruf (#306)' {
         $hook = $script:Config.hooks.PreToolUse[0].hooks[0]
         foreach ($key in 'command', 'windows', 'linux', 'osx') { $hook.$key | Should -Match '^pwsh -NoProfile .*-File .\$\{CLAUDE_PLUGIN_ROOT\}/hooks/pre_tool_use\.ps1.$' }
     }
+    It 'blockiert den Aufruf, wenn der Hook selbst ausfaellt, und begrenzt ihn auf 180 Sekunden (#317)' {
+        $hook = $script:Config.hooks.PreToolUse[0].hooks[0]
+        $hook.onFailure | Should -BeExactly 'block'
+        # Zahl, nicht Text: Copilot CLI lehnt sonst die ganze Datei ab
+        $hook.timeout | Should -BeOfType [long]
+        $hook.timeout | Should -Be 180
+    }
+    It 'Sitzungsstart und Protokoll sperren nichts, wenn sie ausfallen (#317)' {
+        foreach ($hookEvent in 'SessionStart', 'PostToolUse') {
+            foreach ($hook in @($script:Config.hooks.$hookEvent | ForEach-Object { $_.hooks })) {
+                $hook.PSObject.Properties['onFailure'] | Should -BeNullOrEmpty -Because $hookEvent
+            }
+        }
+    }
     It 'startet aus dem Hook heraus kein weiteres PowerShell, auch nicht mit Protokoll' {
         $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = 'true'
         try { Invoke-Shell $script:ThreeBlocks | Should -Not -BeNullOrEmpty } finally { $env:CLAUDE_PLUGIN_OPTION_TOOL_LOGGING = $null }

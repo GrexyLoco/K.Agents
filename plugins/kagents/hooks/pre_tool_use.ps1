@@ -29,7 +29,8 @@
 
 .NOTES
     Antwort: hoechstens ein JSON-Objekt {"decision":"block","reason":"..."} auf stdout, bei mehreren Blockaden mit allen
-    Begruendungen. Der Exit-Code ist immer 0: 1 blockiert in Claude Code nicht.
+    Begruendungen. Der Exit-Code ist immer 0: hooks.json setzt "onFailure": "block", ab Claude Code 2.1.295 blockiert
+    jeder andere Code als 0 oder 2 den Aufruf, auch einen harmlosen (#317). Die Entscheidung steht deshalb nur im JSON.
 #>
 
 Set-StrictMode -Version Latest

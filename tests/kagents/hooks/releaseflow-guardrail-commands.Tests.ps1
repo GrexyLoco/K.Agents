@@ -35,7 +35,8 @@ BeforeAll {
     New-Item -ItemType Directory -Path $script:FakeBin -Force | Out-Null
     $env:CLAUDE_PLUGIN_ROOT = Join-Path $script:TempRoot 'plugin-root'
     $env:CLAUDE_PLUGIN_DATA = Join-Path $script:TempRoot 'plugin-data'
-    Remove-Item Env:RELEASEFLOW_BYPASS -ErrorAction SilentlyContinue
+    $script:PrevRepo = $env:GH_REPO
+    Remove-Item Env:RELEASEFLOW_BYPASS, Env:GH_REPO -ErrorAction SilentlyContinue
     $script:GuardPath = (Resolve-Path (Join-Path $script:KAgentsPlugin 'hooks' 'releaseflow-guardrail.ps1')).Path
 
     Copy-Item (Join-Path $PSScriptRoot 'Fake-Gh.ps1') (Join-Path $script:FakeBin 'Fake-Gh.ps1')
@@ -98,6 +99,7 @@ BeforeAll {
 
 AfterAll {
     $env:PATH = $script:PrevPath
+    $env:GH_REPO = $script:PrevRepo
     Remove-Item Env:KAGENTS_FAKE_GH_DATA -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $script:TempRoot -Recurse -Force -ErrorAction SilentlyContinue
     $env:CLAUDE_PLUGIN_ROOT = $script:PrevPluginRoot
@@ -115,6 +117,128 @@ Describe 'releaseflow-guardrail: Befehl oder Text (#304)' {
         if ($Block) { $reason | Should -Match 'ReleaseFlow-Guardrail' } else { $reason | Should -BeNullOrEmpty }
     }
 } -ForEach @(@{ CaseList = $script:Cases })
+
+Describe 'releaseflow-guardrail: Branch aus dem Push-Befehl (#315)' {
+    BeforeAll {
+        $script:Fix = New-Repo 'fix' 'fix/y'
+        # Lokale Branches fuer --all: OnlyFix hat keinen feature/*
+        $script:OnlyFix = New-Repo 'onlyfix' 'fix/z'
+        git -C $script:Fix branch feature/alt 2>$null | Out-Null
+        Mock gh { $global:LASTEXITCODE = 1 }
+        function script:Get-Cwd([string]$Branch) { @{ 'feature/x' = $script:Repo; 'fix/y' = $script:Fix; 'fix/z' = $script:OnlyFix; 'master' = $script:Master }[$Branch] }
+    }
+    It 'im Freeze von <From> aus, blockiert=<Block>: <Cmd>' -TestCases @(
+        # Der genannte Branch zaehlt, nicht der ausgecheckte
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push -u origin feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin HEAD:feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin HEAD:refs/heads/feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin refs/heads/feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin heads/feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin fix/y:feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin +fix/y:feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin +feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin fix/y feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push -o ci.x --repo origin origin feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push --push-opt ci.x origin feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin -- feature/x' }
+        # Loeschen ist kein Push, auch der ausgecheckte Branch zaehlt dann nicht
+        foreach ($from in 'fix/y', 'feature/x') {
+            @{ From = $from; Block = ''; Cmd = 'git push origin --delete feature/x' }
+            @{ From = $from; Block = ''; Cmd = 'git push origin --del fix/y feature/x' }
+            @{ From = $from; Block = ''; Cmd = 'git push -d origin feature/x' }
+            @{ From = $from; Block = ''; Cmd = 'git push origin :feature/x' }
+            @{ From = $from; Block = ''; Cmd = 'git push origin :refs/heads/feature/x :release/v1' }
+            @{ From = $from; Block = ''; Cmd = 'git push origin --delete $BRANCH' }
+            @{ From = $from; Block = 'feature/x'; Cmd = 'git push origin :old feature/x' }
+            @{ From = $from; Block = 'feature/x'; Cmd = 'git push origin --delete old && git push origin feature/x' }
+        }
+        # Schreibweise: unter Windows und macOS ist es derselbe Branch
+        @{ From = 'feature/x'; Block = 'Feature/x'; Cmd = 'git push origin Feature/x' }
+        @{ From = 'feature/x'; Block = 'Feature/x'; Cmd = 'git push origin Fix/y:Feature/x' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin head' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin head:master' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'bash -c "git push origin feature/x"' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin fix/y && git push origin feature/x' }
+        @{ From = 'master'; Block = 'feature/x'; Cmd = 'git push origin feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push --all' }
+        @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push --branches origin' }
+        @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push --mirror origin' }
+        @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "refs/heads/*:refs/heads/*"' }
+        @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "feature/*"' }
+        @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin :' }
+        # Muster mit Quelle und Ziel: es zaehlt der feste Anfang, auch ohne passenden lokalen Branch
+        @{ From = 'feature/x'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/z'; Block = 'feature/'; Cmd = 'git push origin "+refs/heads/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
+        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/feature/*"' }
+        @{ From = 'fix/z'; Block = 'feature/'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "refs/heads/*:refs/heads/release/*"' }
+        @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "refs/heads/*:refs/heads/release/*"' }
+        @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/fix/*"' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin "refs/heads/$A/*:refs/heads/$B/*"' }
+        # Die letzte der beiden Optionen gilt, geprueft mit git 2.56 gegen ein lokales Repo
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin --delete --no-delete feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin -d --no-del feature/x' }
+        @{ From = 'fix/y'; Block = ''; Cmd = 'git push origin --no-delete --delete feature/x' }
+        @{ From = 'fix/z'; Block = ''; Cmd = 'git push --all' }
+        @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "feature/*"' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push --all' }
+        @{ From = 'fix/y'; Block = ''; Cmd = 'git push' }
+        @{ From = 'fix/y'; Block = ''; Cmd = 'git push origin HEAD' }
+        @{ From = 'fix/y'; Block = ''; Cmd = 'git push origin fix/y' }
+        @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin fix/y' }
+        @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin HEAD:fix/y' }
+        @{ From = 'feature/x'; Block = ''; Cmd = 'git push -u origin +refs/heads/fix/y' }
+        @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin tag v1.0.0' }
+        @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin main' }
+        # Ohne Branch und mit unbekanntem Wert zaehlt der ausgecheckte
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push -u origin' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin HEAD' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin @' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push --tags origin' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin $BRANCH' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push $ARGS fix/y' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin "HEAD:$BRANCH"' }
+        @{ From = 'fix/y'; Block = ''; Cmd = 'git push origin $BRANCH' }
+        # feature/* gelangt auch nicht unter anderem Namen in den Zug
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin HEAD:release/v1.22.0' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin HEAD~1:master' }
+        @{ From = 'feature/x'; Block = 'feature/x'; Cmd = 'git push origin 0123abc:release/v1.22.0' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin feature/x:release/v1.22.0' }
+        @{ From = 'fix/y'; Block = ''; Cmd = 'git push origin HEAD:release/v1.22.0' }
+    ) {
+        Mock Get-TrainState { [pscustomobject]@{ State = 'Active'; Phase = 'Freeze'; Version = '1.22.0'; ReleaseBranch = 'release/v1.22.0' } }
+        foreach ($tool in 'Bash', 'PowerShell') {
+            $reason = Invoke-Guard $Cmd $tool (Get-Cwd $From)
+            if ($Block) { $reason | Should -Match "Feature-Freeze[\s\S]*Branch '$Block'" -Because $tool } else { $reason | Should -BeNullOrEmpty -Because $tool }
+        }
+    }
+    It 'ohne Zug von <From> aus, blockiert=<Block>: <Cmd>' -TestCases @(
+        @{ From = 'master'; Block = 'feature/x'; Cmd = 'git push origin feature/x' }
+        @{ From = 'master'; Block = 'fix/y'; Cmd = 'git push origin HEAD:fix/y' }
+        @{ From = 'master'; Block = ''; Cmd = 'git push origin --delete feature/x' }
+        @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin :feature/alt' }
+        @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin fix/y feature/x' }
+        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
+        @{ From = 'fix/y'; Block = 'fix/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/release/*"' }
+        @{ From = 'feature/x'; Block = 'fix/y'; Cmd = 'git push origin fix/y' }
+        @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin main' }
+        @{ From = 'master'; Block = ''; Cmd = 'git push' }
+    ) {
+        Mock Get-TrainState { [pscustomobject]@{ State = 'None'; Reason = 'Test' } }
+        $reason = Invoke-Guard $Cmd 'Bash' (Get-Cwd $From)
+        if ($Block) { $reason | Should -Match "Kein aktiver Train[\s\S]*Branch '$Block'" } else { $reason | Should -BeNullOrEmpty }
+    }
+    It 'nimmt bei git -C das genannte Repo und den genannten Branch' {
+        Mock Get-TrainState { [pscustomobject]@{ State = 'Active'; Phase = 'Freeze'; Version = '1.22.0'; ReleaseBranch = 'release/v1.22.0' } }
+        $target = $script:Fix.Replace('\', '/')
+        Invoke-Guard "git -C '$target' push" 'Bash' $script:Repo | Should -BeNullOrEmpty
+        Invoke-Guard "git -C '$target' push origin feature/x" 'Bash' $script:Plain | Should -Match "Branch 'feature/x'"
+        Invoke-Guard "git -C '$($script:Plain.Replace('\', '/'))' push origin feature/x" 'Bash' $script:Repo | Should -BeNullOrEmpty
+    }
+}
 
 Describe 'releaseflow-guardrail: echter Prozess' {
     BeforeAll {
@@ -259,6 +383,75 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
         try {
             Invoke-Guard 'git push' 'Bash' (Join-Path $inner 'src') | Should -BeNullOrEmpty
         } finally { Remove-Item -LiteralPath $inner -Recurse -Force }
+    }
+    Context 'GH_REPO (#315)' {
+        BeforeEach {
+            # Dieselben Nummern in zwei Repos. 12 geht nur hier nach dev/*, 13 nur im anderen
+            Set-Scenario 'Milestone ohne Draft' @{
+                'Owner/Repo#12' = 'dev/v1.0.0'; 'Owner/Other#12' = 'master'; 'Owner/Repo#13' = 'master'; 'Owner/Other#13' = 'dev/v1.0.0'
+                'Owner/Repo#current' = 'dev/v1.0.0'; 'Owner/Other#current' = 'master'
+            }
+        }
+        AfterEach { $env:GH_REPO = $null; Set-Scenario 'Milestone ohne Draft' }
+        It '<Tool>, GH_REPO=<Repo>, blockiert=<Block>: <Cmd>' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') {
+                @{ Tool = $tool; Repo = ''; Cmd = 'gh pr merge 12'; Block = $false }
+                @{ Tool = $tool; Repo = 'Owner/Other'; Cmd = 'gh pr merge 12'; Block = $true }
+                @{ Tool = $tool; Repo = 'Owner/Other'; Cmd = 'gh pr merge 13'; Block = $false }
+                @{ Tool = $tool; Repo = 'Owner/Other'; Cmd = 'gh pr merge'; Block = $true }
+                # --repo geht vor
+                @{ Tool = $tool; Repo = 'Owner/Other'; Cmd = 'gh pr merge 12 -R Owner/Repo'; Block = $false }
+                @{ Tool = $tool; Repo = 'Owner/Repo'; Cmd = 'gh --repo=Owner/Other pr merge 12'; Block = $true }
+                # Kein Repo-Name
+                @{ Tool = $tool; Repo = 'kein repo'; Cmd = 'gh pr merge 12'; Block = $true }
+            }
+            # Im Befehl gesetzt
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other gh pr merge 12'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other gh pr merge 13'; Block = $false }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'env GH_REPO="Owner/Other" gh pr merge 12'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other gh pr merge'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other gh pr list; gh pr merge 12'; Block = $false }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other gh pr merge 12 -R Owner/Repo'; Block = $false }
+            @{ Tool = 'Bash'; Repo = 'Owner/Other'; Cmd = 'GH_REPO=Owner/Repo gh pr merge 12'; Block = $false }
+            @{ Tool = 'Bash'; Repo = 'Owner/Other'; Cmd = 'GH_REPO= gh pr merge 12'; Block = $false }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=$X gh pr merge 12'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'export GH_REPO=Owner/Other; gh pr merge 12'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'export GH_REPO=Owner/Other && gh pr merge 13'; Block = $false }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'export GH_REPO="$X"; gh pr merge 12'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other bash -c "gh pr merge 12"'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other bash -c "gh pr merge 13"'; Block = $false }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other bash -c "gh pr list"; gh pr merge 12'; Block = $false }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other; export GH_REPO; gh pr merge 12'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other; export GH_REPO; gh pr merge 13'; Block = $false }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'GH_REPO=Owner/Other; gh pr merge 12'; Block = $false }
+            @{ Tool = 'Bash'; Repo = 'Owner/Repo'; Cmd = 'GH_REPO=Owner/Other; gh pr merge 12'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = '(export GH_REPO=Owner/Other); gh pr merge 12'; Block = $false }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = '(export GH_REPO=Owner/Other); gh pr merge 13'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = '(export GH_REPO=Owner/Other; gh pr merge 12)'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'export GH_REPO=Owner/Other; (gh pr merge 12)'; Block = $true }
+            @{ Tool = 'Bash'; Repo = ''; Cmd = 'export GH_REPO=Owner/Other; unset GH_REPO; gh pr merge 12'; Block = $false }
+            @{ Tool = 'Bash'; Repo = 'Owner/Other'; Cmd = 'env -u GH_REPO gh pr merge 12'; Block = $false }
+            @{ Tool = 'Bash'; Repo = 'Owner/Other'; Cmd = 'env -u GH_REPO gh pr merge 13'; Block = $true }
+            @{ Tool = 'Bash'; Repo = 'Owner/Other'; Cmd = 'env --unset=GH_REPO gh pr merge 12'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = '$env:GH_REPO = $null; gh pr merge 12'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = '$env:GH_REPO=$null; gh pr merge 13'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = '$env:GH_REPO = ""; gh pr merge 12'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Other" # Kommentar<NL>gh pr merge 13'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Other" # Kommentar<NL>gh pr merge 12'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = 'gh pr merge 12; $env:GH_REPO = "Owner/Other"'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Other"; gh pr merge 13; $env:GH_REPO = $null; gh pr merge 12'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = 'if ($x) { $env:GH_REPO = "Owner/Other" }; gh pr merge 12'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Other"; gh pr merge 12'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = ''Owner/Other''; gh pr merge 13'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = $x; gh pr merge 12'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/$x"; gh pr merge 12'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Repo"; gh pr merge 12; $env:GH_REPO = "Owner/Other"; gh pr merge 12'; Block = $true }
+        ) {
+            $env:GH_REPO = $Repo
+            $reason = Invoke-Guard $Cmd $Tool
+            if ($Block) { $reason | Should -Match 'gh pr merge auf master' } else { $reason | Should -BeNullOrEmpty }
+            "$env:GH_REPO" | Should -Be $Repo -Because 'der Waechter aendert die Umgebung nicht'
+        }
     }
     It 'laesst auf release/v* den Stable-PR und den Merge durch' {
         Invoke-Guard 'gh pr create -B master' 'Bash' $script:Release | Should -BeNullOrEmpty

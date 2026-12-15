@@ -35,7 +35,7 @@ copilot
 /plugin marketplace add GrexyLoco/K.Agents
 
 # 3. Plugin installieren:
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 
 # 4. Prüfen:
 /skills
@@ -55,7 +55,7 @@ claude
 /plugin marketplace add GrexyLoco/K.Agents
 
 # 3. Plugin installieren:
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 
 # 4. Prüfen:
 /skills
@@ -68,11 +68,30 @@ Im **Copilot CLI- oder Claude Code-Prompt** (nicht im Terminal):
 
 ```
 # Marketplace-Index aktualisieren
-/plugin marketplace update K.Agents
+/plugin marketplace update kagents
 
 # Plugin auf neueste Version bringen
-/plugin update kagents@K.Agents
+/plugin update kagents@kagents
 ```
+
+#### Upgrade von v1.22.0
+
+Vier Dinge ändern sich:
+
+**1. 18 alte Skill-Namen gibt es nicht mehr.** Statt 49 sind es jetzt 31 Skills. Die Inhalte stehen in anderen Skills, nur `release-management` entfällt. Welcher Name wohin gehört, zeigt die Tabelle [Zusammengelegte Skills](plugins/kagents/README.md#131-zusammengelegte-skills). Steht ein alter Name in eigenen Agents (`skills:`), in eigenen Anweisungen oder in Aufrufen wie `/kagents:readme-patterns`, trage den neuen ein.
+
+**2. Ohne PowerShell 7.4 sperrt Claude Code jeden Werkzeugaufruf.** Das gilt ab Claude Code 2.1.295, auch für `Read` und `Edit`. Gesperrt wird, wenn die Prüfung vor dem Aufruf nicht starten kann (`pwsh` fehlt oder ist älter als 7.4), abstürzt oder länger als 180 Sekunden braucht. Prüfe vor dem Update mit `pwsh --version`. Der Weg zurück steht unter [Guards (PreToolUse)](#guards-pretooluse). Ältere Versionen von Claude Code verhalten sich wie bisher: Der Aufruf läuft dann ungeprüft weiter, nach einem Zeitlimit jetzt schon nach 180 statt 600 Sekunden.
+
+**3. Der ReleaseFlow-Wächter beurteilt bei `git push` den Branch aus dem Befehl.** Bisher zählte immer der ausgecheckte Branch.
+
+- Neu geprüft: `git push origin feature/x`, auch wenn gerade ein anderer Branch ausgecheckt ist. Ohne aktiven Release-Train wird der Push blockiert, nach dem Freeze für `feature/*` auch mit Train. Bei `--all` und `--mirror` zählen alle lokalen Branches.
+- Nicht mehr aufgehalten, wenn ein `feature/*`- oder `fix/*`-Branch ausgecheckt ist: `git push origin main` und das Löschen eines Branches auf GitHub (`git push origin --delete feature/x`). Schütze `master` und `main` mit einem GitHub-Ruleset.
+- Unverändert: Nennt der Befehl keinen Branch, zählt der ausgecheckte.
+
+**4. Kopierte Skills brauchen einen eigenen Schritt.**
+
+- Visual Studio: Nimm `Update-KAgentsVS.ps1` ([Update](#184-update)).
+- Von Hand kopiert (`.github/skills/`, `.claude/skills/` oder `%USERPROFILE%\.github\skills\`): Lösche zuerst die 18 alten Ordner aus der Tabelle, dann kopiere neu. Das Kopieren allein lässt sie liegen. Prüfe vorher, ob ein Ordner mit so einem Namen dein eigener ist.
 
 ### 1.2.4 Multi-Repo-Verhalten
 
@@ -86,11 +105,11 @@ Im **Copilot CLI- oder Claude Code-Prompt** (nicht im Terminal):
 
 Skills verwenden **Progressive Disclosure** — ein dreistufiges Ladesystem:
 
-1. **Discovery (immer geladen):** Nur `name` und `description` aus dem YAML-Frontmatter jedes Skills. Bei 49 Skills sind das ca. 50–100 Tokens — vernachlässigbar.
+1. **Discovery (immer geladen):** Nur `name` und `description` aus dem YAML-Frontmatter jedes Skills. Alle 31 Beschreibungen zusammen haben höchstens 8.000 Zeichen; die CI prüft das.
 2. **Instructions (bei Bedarf):** Der vollständige SKILL.md-Body wird erst geladen, wenn Copilot erkennt, dass der Skill für die aktuelle Aufgabe relevant ist.
 3. **Resources (bei Bedarf):** Zusätzliche Dateien im Skill-Ordner (Scripts, Templates) werden nur geladen, wenn der Skill sie referenziert.
 
-**In der Praxis:** Bei einem typischen Prompt werden 1–3 Skills geladen, nicht alle 49. Der Token-Overhead ist minimal.
+**In der Praxis:** Bei einem typischen Prompt werden 1–3 Skills geladen, nicht alle 31. Dauerhaft im Kontext stehen nur Namen und Beschreibungen.
 
 > **Quelle:** [Agent Skills in VS Code](https://code.visualstudio.com/docs/copilot/customization/agent-skills) — *"This three-level loading system means you can install many skills without consuming context. Copilot loads only what is relevant for each task."*
 
@@ -197,7 +216,7 @@ Dann im **Claude Code Prompt** (nicht im Terminal):
 ```
 # Plugin Marketplace
 /plugin marketplace add GrexyLoco/K.Agents
-/plugin install kagents@K.Agents
+/plugin install kagents@kagents
 ```
 
 Oder manuell im **Terminal**:
@@ -214,7 +233,7 @@ Alles in **VS Code**:
 1. Extension-Ansicht oeffnen (`Ctrl+Shift+X`) und nach `Claude Code` suchen
 2. Extension `anthropic.claude-code` installieren
 3. Claude-Panel oeffnen und anmelden
-4. Plugin-Dialog oeffnen (`/plugins`) und `kagents@K.Agents` installieren
+4. Plugin-Dialog oeffnen (`/plugins`) und `kagents@kagents` installieren
 
 Die Extension nutzt dieselbe Plugin-Basis wie die Claude CLI. Installierte Plugins und Marketplaces sind zwischen CLI und Extension synchron.
 
@@ -243,13 +262,25 @@ Kann ein Guard nicht prüfen (Datei fehlt oder ist defekt, Fehler), prüfen die 
 - Ist die Eingabe nicht lesbar, blockiert der Aufruf immer.
 - Die Antwort nennt den Grund. Liegt es an einer Datei des Plugins, nennt sie auch alle fehlenden oder defekten Dateien und die Bypass-Variablen, die zusammen die Blockade aufheben.
 
-**Ganz ohne Prüfung** läuft ein Aufruf, wenn `pwsh` fehlt oder `pre_tool_use.ps1` selbst nicht vorhanden oder defekt ist: Claude Code meldet dann höchstens einen Hook-Fehler und blockiert nicht.
+**Fällt der Hook selbst aus, ist der Aufruf blockiert (ab Claude Code 2.1.295).** Fehlt `pwsh`, ist es älter als 7.4 oder ist `pre_tool_use.ps1` selbst nicht vorhanden oder defekt, kann keine Prüfung laufen. Der Eintrag in `hooks.json` setzt `"onFailure": "block"` und ein Zeitlimit von 180 Sekunden (statt der voreingestellten 600): Startet der Hook nicht, endet er mit einem anderen Exitcode als 0 oder 2, liefert er unlesbare Ausgabe oder erreicht er das Zeitlimit, blockiert Claude Code den Aufruf. Die Meldung enthält `blocking because onFailure is "block"` ([Quelle](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)).
+
+> **Folge: Ohne PowerShell 7.4 ist jeder Werkzeugaufruf gesperrt**, auch `Read` und `Edit`. Weg zurück:
+>
+> - PowerShell 7.4 oder neuer installieren ([Anleitung](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)), dann eine neue Sitzung starten.
+> - Oder das Plugin abschalten: im Terminal `claude plugin disable kagents@kagents` (Plugin-Id wie in `/plugin` angezeigt) oder in der laufenden Sitzung über den Dialog `/plugin`; ein Slash-Befehl ist kein Werkzeugaufruf und wird nicht gesperrt. Danach eine neue Sitzung starten.
+> - Über `Install-Hooks.ps1` eingetragene Hooks lassen sich ohne `pwsh` nicht mit `Uninstall-Hooks.ps1` entfernen: In `~/.claude/settings.json` (bzw. `.claude/settings.json` des Projekts) unter `hooks.PreToolUse` den Eintrag mit `pre_tool_use.ps1` von Hand löschen.
+
+Andere Umgebungen:
+
+- **Claude Code vor 2.1.295** kennt `onFailure` nicht und lädt die Datei trotzdem. Es verhält sich wie in v1.22.0: Ohne `pwsh` oder bei fehlender `pre_tool_use.ps1` meldet es höchstens einen Hook-Fehler und führt den Aufruf ungeprüft aus; nach dem Zeitlimit (jetzt 180 statt 600 Sekunden) ebenso.
+- **Copilot CLI** (geprüft mit 1.0.47): Ihr Parser akzeptiert die Datei, verwirft `onFailure` und übernimmt `timeout` als Zeitlimit von 180 Sekunden (sonst 30). Laut [Copilot Hooks](https://docs.github.com/en/copilot/reference/hooks-reference) verweigert ein abgestürzter Hook oder ein Exitcode ungleich 0 den Aufruf dort ohnehin; ein Zeitlimit lässt ihn immer durch.
+- **VS Code** ist nicht in einer echten Sitzung geprüft. Seine [Hook-Dokumentation](https://code.visualstudio.com/docs/copilot/customization/hooks) nennt `onFailure` nicht, beschreibt das Zeitlimit als `timeoutSec` und verweist für Exitcodes und Zeitlimit auf die Regeln der Copilot-Referenz.
 
 | Guard | Werkzeuge | Prüft | Break-Glass |
 |-------|---------|-------|-------------|
 | `secret-scanner.ps1` | — (alle Tools) | Secrets/Tokens im Tool-Input (API-Keys, GitHub-Token der Präfixe `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` auch im langen App-Token-Format, Passwörter, Zertifikate; in den Shell-Werkzeugen zusätzlich Hexfolgen ab 40 Zeichen. Genau 40 oder 64 Zeichen sind erlaubt, wenn sie erkennbar eine Commit-Nummer oder Prüfsumme sind: in `git`- und `gh`-Befehlen, hinter `sha=`, `ref=`, `sha256:` u. ä., in Pfaden wie `owner/repo@…` und `/commit/…`, bei `sha256sum` und `Get-FileHash`. `token=…`, `--token …`, `Authorization: Bearer …` und `https://user:…@host` blockieren immer) | `KAGENTS_SECRET_BYPASS=1` |
-| `destructive-command-guard.ps1` | `Bash\|PowerShell` | Destruktive Shell-Kommandos (`rm -rf` auf Wurzel, Laufwerk, Heimat-, persönliche und Systemordner, `git push --force` auch als `-f` oder `+branch`, `git reset --hard` auch mit `git -C`, `git clean -f` und `find -delete` auf geschützte Ordner, `chmod 777`, `Format-Volume`, `DROP TABLE` etc.; Text von Datenbefehlen wie `grep`, `echo`, `git commit` oder `gh` zählt nicht, außer der Befehl enthält etwas, das Text ausführt (`bash`, `eval`, `ssh`, Skriptdatei …), oder gibt ihn an ein anderes Programm weiter; im PowerShell-Werkzeug zusätzlich `Remove-Item -Recurse -Force` auf dieselben Ordner; Text, der dort nur in eine Datei geschrieben wird, zählt nicht) | `KAGENTS_DESTRUCTIVE_BYPASS=1` |
-| `releaseflow-guardrail.ps1` | `Bash\|PowerShell` | Direkte `gh pr create/merge` auf master ohne ReleaseFlow-Pfad; `git push` auf `feature/*` und `fix/*` ohne aktiven Release-Train, nach dem Freeze auch `feature/*` mit Train. Das gilt auch in Unterordnern des Repos. Es zählen nur Befehle, die ausgeführt würden, auch `git -C <pfad> push` und `bash -c "…"`; bloßer Text (Suchmuster, Commit-Nachricht, Vorgangstext) blockiert nicht | `RELEASEFLOW_BYPASS=1` |
+| `destructive-command-guard.ps1` | `Bash\|PowerShell` | Destruktive Shell-Kommandos (`rm -rf` auf Wurzel, Laufwerk, Heimat-, persönliche und Systemordner, `git push --force` auch als `-f` oder `+branch`, `git reset --hard` auch mit `git -C`, `git clean -f`, `find -delete` und `find … \| xargs rm` auf geschützte Ordner, `chmod 777` auch als `u=rwx,g=rwx,o=rwx`, `Format-Volume`, `DROP TABLE` etc.; Text von Datenbefehlen wie `grep`, `echo`, `git commit` oder `gh` zählt nicht, außer der Befehl enthält etwas, das Text ausführt (`bash`, `eval`, `ssh`, Skriptdatei …), oder gibt ihn an ein anderes Programm weiter; im PowerShell-Werkzeug zusätzlich `Remove-Item -Recurse -Force` und `[IO.Directory]::Delete(…, $true)` auf dieselben Ordner, auch wenn das Ziel als fester Wert in einer Variable, Schleife oder beim Splatting steht; Text, der dort nur in eine Datei geschrieben wird, zählt nicht) | `KAGENTS_DESTRUCTIVE_BYPASS=1` |
+| `releaseflow-guardrail.ps1` | `Bash\|PowerShell` | Direkte `gh pr create/merge` auf master ohne ReleaseFlow-Pfad; `git push` auf `feature/*` und `fix/*` ohne aktiven Release-Train, nach dem Freeze auch `feature/*` mit Train. Es zählt der Branch aus dem Befehl (`git push origin feature/x`), ohne Angabe oder mit einer Variable der ausgecheckte; das Löschen eines Branches zählt nicht. Pushes auf `master`/`main` hält nicht dieser Hook auf, sondern ein GitHub-Ruleset. Das gilt auch in Unterordnern des Repos. Es zählen nur Befehle, die ausgeführt würden, auch `git -C <pfad> push` und `bash -c "…"`; bloßer Text (Suchmuster, Commit-Nachricht, Vorgangstext) blockiert nicht | `RELEASEFLOW_BYPASS=1` |
 | `crossplatform-lint-guard.ps1` | `Write` | Cross-Platform-Probleme in `.ps1`-Dateien (`Write-Host`, Hardcoded-Pfade etc.) | `KAGENTS_LINT_BYPASS=1` |
 | `pre_tool_call.ps1` | `Bash\|PowerShell\|Write\|Edit\|NotebookEdit` | Kein Block — Logging + Session-Wechsel-Erkennung (Session Summary) | — |
 
@@ -274,7 +305,7 @@ Die Hooks sind in `plugins/kagents/hooks/hooks.json` (Claude Code Format) defini
 **VS Code:** Hooks werden automatisch beim Plugin-Start aktiviert — keine manuelle Konfiguration nötig.
 **Claude Code:** Mit installiertem Plugin kommen die Hooks automatisch über `hooks.json`; `Install-Hooks.ps1` ist nur für die Nutzung **ohne** das Plugin gedacht.
 
-**Ohne Plugin (`Install-Hooks.ps1`):** Das Skript trägt die PreToolUse-Einträge aus `hooks.json` mit absoluten Pfaden und denselben Matchern in die `settings.json` ein, also alle Guards. Protokoll und Aufräumen (`PostToolUse`, `SessionStart`) lässt es weg, weil sie ohne `CLAUDE_PLUGIN_DATA` nichts tun.
+**Ohne Plugin (`Install-Hooks.ps1`):** Das Skript trägt die PreToolUse-Einträge aus `hooks.json` mit absoluten Pfaden und denselben Matchern in die `settings.json` ein, also alle Guards, samt `timeout` und `onFailure` (Folge ohne `pwsh` siehe oben). Einträge aus v1.22.0 ohne diese Felder ersetzt ein neuer Lauf. Protokoll und Aufräumen (`PostToolUse`, `SessionStart`) lässt es weg, weil sie ohne `CLAUDE_PLUGIN_DATA` nichts tun.
 
 - **Plugin installiert und aktiv:** Das Skript ändert nichts, nennt den Grund und endet mit Exit-Code 3, weil sonst jede Prüfung doppelt liefe. Es liest dafür `~/.claude/plugins/installed_plugins.json` und `enabledPlugins` aus den Einstellungen (Vorrang: `.claude/settings.local.json`, `.claude/settings.json` des Projekts, `~/.claude/settings.json`). Im User-Scope zählt das Plugin auch dann als aktiv, wenn es nur im aktuellen Projekt abgeschaltet ist.
 - **Eine dieser Dateien ist nicht lesbar:** Das Skript ändert ebenfalls nichts (Exit-Code 4).
@@ -440,6 +471,12 @@ Das Script kopiert in folgende Verzeichnisse (laut [Insiders Release Notes](http
 
 Wenn das K.Agents Copilot-Plugin bereits installiert ist, kopiert `Install-KAgentsVS.ps1` keine Agents nach `%USERPROFILE%\.github\agents\`. Stattdessen werden nur bekannte K.Agents-Legacy-Dateien in diesem Verzeichnis bereinigt, um Duplikate im Agent Picker zu vermeiden.
 
+> **Die Scripts löschen nach Ordnername, nicht nach Inhalt.** Liegt in `%USERPROFILE%\.github\skills\` ein eigener Ordner mit demselben Namen wie ein Skill von K.Agents, geht er verloren; dasselbe gilt für gleichnamige Dateien in `%USERPROFILE%\.github\agents\`. Benenne sie vorher um. `-WhatIf` zeigt die betroffenen Ordner, ohne etwas zu ändern.
+>
+> - Alle drei Scripts (Install, Update, Uninstall) löschen Ordner mit den Namen der [31 Skills](plugins/kagents/README.md#13-skills-31); Install und Update legen sie danach neu an.
+> - Update und Uninstall löschen immer auch Ordner mit den Namen der [18 alten Skills](plugins/kagents/README.md#131-zusammengelegte-skills), z. B. `readme-patterns`.
+> - Install löscht diese 18 nur, wenn im Zielordner eine K.Agents-Version vor v1.23.0 liegt: `releaseflow-domain` ist vorhanden, `security-audit/references` fehlt.
+
 Der Agents-Pfad kann in VS angepasst werden unter:
 `Tools → Options → GitHub → Copilot Chat → Custom agents user directory`
 
@@ -477,7 +514,7 @@ Push-Location ~/K.Agents; git pull; Pop-Location
 ~/K.Agents/scripts/Update-KAgentsVS.ps1 -WhatIf
 ```
 
-Das Update-Script entfernt zuerst alle K.Agents-Dateien und kopiert dann die aktuelle Version. Eigene Agents/Skills im selben Verzeichnis bleiben erhalten.
+Das Update-Script entfernt zuerst alle K.Agents-Dateien und kopiert dann die aktuelle Version. Eigene Agents/Skills im selben Verzeichnis bleiben erhalten, außer sie heißen wie welche von K.Agents ([Details](#182-installation-per-script-empfohlen)).
 
 Beim Agent-Teil gilt derselbe Duplikat-Schutz wie bei der Installation:
 
@@ -491,7 +528,7 @@ Eigene fremde `*.agent.md`-Dateien werden nicht entfernt.
 
 ### 1.8.5 Deinstallation
 
-Entfernt **nur** die Agents und Skills, die aus K.Agents stammen. Eigene Custom Agents/Skills bleiben erhalten.
+Entfernt **nur** die Agents und Skills, die aus K.Agents stammen. Eigene Custom Agents/Skills bleiben erhalten, außer sie heißen genauso ([Details](#182-installation-per-script-empfohlen)).
 
 ```powershell
 ~/K.Agents/scripts/Uninstall-KAgentsVS.ps1
@@ -619,8 +656,8 @@ code C:\repos\MeinProjekt\.github\copilot-instructions.md
 
 ## 1.10 FAQ
 
-### 1.10.1 Verbrauchen 49 Skills nicht zu viele Tokens?
-Nein. Im Discovery-Schritt werden nur Name und Description geladen (~50-100 Tokens für alle 49). Der vollständige Skill-Inhalt wird erst bei Bedarf geladen (1-3 Skills pro Prompt).
+### 1.10.1 Verbrauchen 31 Skills nicht zu viele Tokens?
+Nein. Im Discovery-Schritt werden nur Name und Description geladen (alle 31 Beschreibungen zusammen höchstens 8.000 Zeichen). Der vollständige Skill-Inhalt wird erst bei Bedarf geladen (1-3 Skills pro Prompt).
 
 ### 1.10.2 Muss ich das Plugin in jedem Repo installieren?
 Nein. Plugin-Installation ist User-global. Einmal installieren = in allen Repos verfügbar.

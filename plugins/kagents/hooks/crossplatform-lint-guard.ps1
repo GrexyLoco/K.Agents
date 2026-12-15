@@ -6,7 +6,7 @@
     Matcher: Write-Tool. Analysiert content von .ps1-Dateien auf:
     - Write-Host (statt Write-Output/Verbose/Information/Warning)
     - Hardcoded Windows-Pfade ([A-Z]:\)
-    - $env:USERPROFILE (statt $env:HOME / plattformunabhaengig)
+    - $env:USERPROFILE (statt $HOME / plattformunabhaengig)
     - Get-WmiObject (statt Get-CimInstance)
     - Fehlender #Requires -Version Header
     - Fehlender Set-StrictMode

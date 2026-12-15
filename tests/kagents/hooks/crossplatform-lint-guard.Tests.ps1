@@ -93,4 +93,10 @@ Describe 'crossplatform-lint-guard' {
             }
         }
     }
+
+    It 'empfiehlt im Hilfetext $HOME statt $env:HOME (#330)' {
+        $text = Get-Content -LiteralPath $script:GuardPath -Raw -Encoding utf8
+        $text | Should -Not -Match '\$env:HOME'
+        $text | Should -Match 'statt \$HOME'
+    }
 }

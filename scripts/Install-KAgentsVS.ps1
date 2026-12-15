@@ -12,6 +12,9 @@
     - Agents → %USERPROFILE%\.github\agents\
     - Skills → %USERPROFILE%\.github\skills\
 
+    Vorhandene Ordner mit dem Namen eines K.Agents-Skills werden ersetzt. Liegt dort ein
+    Stand vor v1.23.0, entfernt das Skript auch die 18 in #318 zusammengelegten Skill-Ordner.
+
     Dieses Skript muss aus dem K.Agents-Repo-Verzeichnis heraus ausgefuehrt werden,
     oder das Repo wird automatisch ueber den Skript-Pfad ermittelt.
 
@@ -119,6 +122,34 @@ if ($copilotPluginInstalled) {
     Write-Output "$($agentFiles.Count) Agents kopiert nach: $AgentsPath"
 }
 
+# In #318 zusammengelegte oder geloeschte Skills: fruehere Installationen haben diese
+# Ordner angelegt, die Quelle kennt sie nicht mehr. Nur genau diese Namen entfernen.
+# Ein eigener Ordner gleichen Namens (z. B. readme-patterns) bleibt stehen: Aufgeraeumt wird nur ueber einem
+# Stand vor v1.23.0. Den zeigen 'releaseflow-domain' (so alt wie der aelteste der 18 Skills) und ein
+# 'security-audit' ohne references/ (kam mit #318). Deshalb laeuft das vor dem Kopieren.
+$hasOldInstall = (Test-Path -LiteralPath (Join-Path $SkillsPath 'releaseflow-domain')) -and
+    -not (Test-Path -LiteralPath (Join-Path $SkillsPath 'security-audit' 'references'))
+$retiredSkills = @(
+    'readme-patterns', 'api-documentation', 'inline-documentation', 'changelog-automation', 'release-management',
+    'owasp-dotnet', 'code-security-review', 'dotnet-dependency-scanning',
+    'github-actions-architecture', 'github-actions-security', 'automation-architecture', 'powershell-module-publishing',
+    'maui-performance', 'maui-hot-reload', 'maui-accessibility', 'database-performance',
+    'minimal-api-patterns', 'solution-layer-design'
+)
+$removedRetired = 0
+foreach ($name in $(if ($hasOldInstall) { $retiredSkills })) {
+    $target = Join-Path $SkillsPath $name
+    if (Test-Path -LiteralPath $target) {
+        if ($PSCmdlet.ShouldProcess($target, 'Zusammengelegten Skill entfernen')) {
+            Remove-Item -LiteralPath $target -Recurse -Force
+            $removedRetired++
+        }
+    }
+}
+if ($removedRetired -gt 0) {
+    Write-Output "$removedRetired zusammengelegte Skill-Ordner entfernt aus: $SkillsPath"
+}
+
 # Skills kopieren (jeder Skill ist ein Unterordner)
 $skillDirs = Get-ChildItem -Path $skillsSource -Directory
 foreach ($dir in $skillDirs) {
@@ -126,6 +157,10 @@ foreach ($dir in $skillDirs) {
     if ($PSCmdlet.ShouldProcess($dest, 'Skill kopieren')) {
         if (-not (Test-Path $SkillsPath)) {
             New-Item -ItemType Directory -Path $SkillsPath -Force | Out-Null
+        }
+        # In einen vorhandenen Ordner wuerde Copy-Item hineinkopieren (security-audit/security-audit)
+        if (Test-Path -LiteralPath $dest) {
+            Remove-Item -LiteralPath $dest -Recurse -Force
         }
         Copy-Item -Path $dir.FullName -Destination $dest -Recurse -Force
     }

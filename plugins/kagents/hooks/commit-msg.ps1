@@ -8,6 +8,7 @@
 
     Prueft die Commit-Nachricht gegen das Template:
     <type>(<scope>): <description>
+    (Breaking Change: <type>(<scope>)!: <description>)
 
     - <was geaendert>
     - <weiteres>
@@ -88,7 +89,7 @@ function Write-ValidationError {
 # --- Validierung ---
 
 # 1. Type pruefen
-if ($header -notmatch '^(feat|fix|docs|style|refactor|perf|test|chore|ci)[\(:]') {
+if ($header -notmatch '^(feat|fix|docs|style|refactor|perf|test|chore|ci)([\(:]|!:)') {
     Write-ValidationError -Reason 'Fehlender oder ungueltiger Type. Erlaubt: feat|fix|docs|style|refactor|perf|test|chore|ci'
 }
 
@@ -98,9 +99,11 @@ if ($msg -match '(?i)\b(Closes?\s*#|Fixes?\s*#)') {
 }
 
 # 3. Description nicht leer + muss mit Kleinbuchstabe beginnen
-if ($header -match '^[a-z]+(?:\([^)]+\))?\:\s*(.+)$') {
+#    Optionales '!' (Breaking Change) vor dem Doppelpunkt; \p{Lu} erfasst auch
+#    Umlaute und andere Unicode-Grossbuchstaben (case-sensitiv via -cmatch).
+if ($header -match '^[a-z]+(?:\([^)]+\))?!?\:\s*(.+)$') {
     $description = $Matches[1]
-    if ($description.Length -eq 0 -or $description -cmatch '^[A-Z]') {
+    if ($description.Length -eq 0 -or $description -cmatch '^\p{Lu}') {
         Write-ValidationError -Reason 'Description darf nicht leer sein und muss mit Kleinbuchstabe beginnen'
     }
 }

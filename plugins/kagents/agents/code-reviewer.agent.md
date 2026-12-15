@@ -2,11 +2,10 @@
 name: Code Reviewer
 description: "Code review for .NET (C# 14) and PowerShell — architecture conformity, best practices, performance, naming, testability, maintainability. Severity levels: Blocker, Important, Improvement, Note. USE FOR: reviewing code quality, checking architecture conformity, pull request reviews. DO NOT USE FOR: security vulnerability scanning (use security-auditor) or writing/fixing code (use dotnet-developer or powershell-engineer). Read-only — reviews only, never edits code."
 skills:
-  - api-documentation
-  - inline-documentation
+  - documentation-patterns
   - conventional-commits
   - csharp-patterns
-  - owasp-dotnet
+  - security-audit
   - powershell-module-design
 tools: ['search', 'read', 'web', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']
 model: opus
@@ -119,6 +118,8 @@ Für jedes Finding:
 | 🟡 **Verbesserung** | Bessere Lesbarkeit, modernerer Syntax, Naming | Kann gefixt werden |
 | 💬 **Hinweis** | Diskussionspunkt, Alternative, Learning Opportunity | Kein Fix nötig |
 
+Security-Funde in dieser Skala melden (Critical/High → Blocker, Medium → Wichtig, Low → Verbesserung); ein vollständiges Audit nur per Handoff an Security Auditor.
+
 ## 1.5 Workflow
 
 1. **Scope verstehen** — Welches Issue, welche Anforderung?
@@ -138,9 +139,8 @@ Für jedes Finding:
 
 ## 1.7 Skill-Referenzen
 
-- [api-documentation](../skills/api-documentation/SKILL.md)
-- [inline-documentation](../skills/inline-documentation/SKILL.md)
+- [documentation-patterns](../skills/documentation-patterns/SKILL.md)
 - [conventional-commits](../skills/conventional-commits/SKILL.md)
 - [csharp-patterns](../skills/csharp-patterns/SKILL.md)
-- [owasp-dotnet](../skills/owasp-dotnet/SKILL.md)
+- [security-audit](../skills/security-audit/SKILL.md)
 - [powershell-module-design](../skills/powershell-module-design/SKILL.md)

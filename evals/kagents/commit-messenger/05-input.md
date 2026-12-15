@@ -1,6 +1,6 @@
 # Eval-Input 05 — commit-messenger
 
-**Aufgabe:** Generiere die Conventional-Commit-Message (erste Zeile) für die folgende Änderung.
+**Aufgabe:** Generiere die vollständige Conventional-Commit-Message (Kopfzeile, Body mit `- `-Punkten, `Ref #` nur bei erkennbarem Issue) für die folgende Änderung.
 **Original-Commit (Referenz, NICHT Teil des Modell-Inputs):** `chore(plugin): manifest-versionen auf strict semver migrieren` (2326efb)
 
 ```diff

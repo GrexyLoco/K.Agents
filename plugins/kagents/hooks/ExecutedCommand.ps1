@@ -87,6 +87,15 @@ $script:FdRunPattern = '^(?:-[HILFaglpqsu0-9]*[xX]|--exec|--exec-batch)$'
 $script:CmdletPattern = '^(?:[A-Za-z][\w.]*\\)?(?:[A-Za-z]+-[A-Za-z]+|rm|ri|del|rd|rmdir|erase|iex|icm|saps|start|echo|write|cp|copy|cpi|mv|move|mi|cat|type|ls|dir|gci|gc|gi|ni|si|ac|sc|' +
     'sls|select|where|foreach|\?|%|measure|group|sort|tee|ft|fl|iwr|irm|ipmo|sal|nal|cd|sl|pushd|popd)$'
 $script:AliasCommands = 'alias', 'set-alias', 'new-alias', 'sal', 'nal'
+# Umgebungsvariablen, deren Wert je Befehl feststehen soll (Environment in Get-ExecutedCommand, #315)
+$script:TrackedVariables = , 'GH_REPO'
+# Filter, hinter denen xargs noch dieselben Pfade bekommt. grep und awk waehlen aus und gehoeren nicht dazu.
+$script:PassThroughCommands = 'sort', 'uniq', 'head', 'tail', 'tac', 'cat', 'tee', 'shuf'
+# Lange Optionen von git push (es gibt sie auch mit no- davor) und die davon, deren Wert ein eigenes Wort ist
+$script:GitPushOptions = 'verbose', 'quiet', 'repo', 'all', 'branches', 'mirror', 'delete', 'tags', 'dry-run', 'porcelain', 'force', 'force-with-lease',
+    'force-if-includes', 'recurse-submodules', 'thin', 'receive-pack', 'exec', 'set-upstream', 'progress', 'prune', 'verify', 'follow-tags', 'signed',
+    'atomic', 'push-option', 'ipv4', 'ipv6'
+$script:GitPushValueOptions = 'repo', 'recurse-submodules', 'receive-pack', 'exec', 'push-option'
 
 function Get-CommandLeaf {
     <#
@@ -135,6 +144,82 @@ function Resolve-WrappedCommand {
         $i = $next
     }
     [pscustomobject]@{ Index = if ($i -lt $Words.Count) { $i } else { -1 }; Appended = $appended }
+}
+
+function Get-ChangedEnvironment {
+    <#
+    .SYNOPSIS
+        Liefert State.Environment nach den Zuweisungen eines Bash-Befehls, geaendert wird nur eine Kopie.
+    .DESCRIPTION
+        Mit -Prefix die Woerter vor einem Befehl (X=1, env -u X). Sonst ein ganzer Befehl: export, declare -x, unset oder nur
+        Zuweisungen. Eine Zuweisung ohne export gilt fuer andere Programme nur, wenn die Variable schon exportiert ist.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$State, [AllowEmptyCollection()][object[]]$Words, [switch]$Prefix)
+
+    $environment = $State.Environment.Clone()
+    $index = if ($Prefix) { -1 } else { (Resolve-WrappedCommand -Words $Words).Index }
+    $command = if ($index -ge 0) { $Words[$index].Value } else { '' }
+    if ($command -cnotin '', 'export', 'declare', 'typeset', 'unset') { return $environment }
+    if ($command -cin 'declare', 'typeset' -and -not @($Words | Where-Object { $_.Value -cmatch '^-\w*x' }).Count) { return $environment }
+    for ($i = $index + 1; $i -lt $Words.Count; $i++) {
+        if ($Words[$i].Value -cnotmatch '^(?:-u|--unset=)?(?<name>[A-Za-z_]\w*)(?<assign>=(?<value>[\s\S]*))?$' -or $Matches['name'] -cnotin $script:TrackedVariables) { continue }
+        $name = $Matches['name']
+        $word = if ($Matches.ContainsKey('assign')) { New-ExecutedWord -Value $Matches['value'] -Dynamic $Words[$i].Dynamic }
+        if ($command -ceq 'unset' -or ($Prefix -and -not $word)) { $environment[$name] = New-ExecutedWord; $State.Variables.Remove($name) }
+        elseif ($command) { if (-not $word) { $word = $State.Variables[$name] }; if ($word) { $environment[$name] = $word } }
+        elseif ($Prefix) { $environment[$name] = $word }
+        elseif ($word) {
+            $State.Variables[$name] = $word
+            $isExported = if ($environment.ContainsKey($name)) { $environment[$name].Value } else { [Environment]::GetEnvironmentVariable($name) }
+            if ($isExported) { $environment[$name] = $word }
+        }
+    }
+    $environment
+}
+
+function Read-GitPushArgument {
+    <#
+    .SYNOPSIS
+        Trennt die Woerter hinter git push in Optionen und Argumente (#315).
+    .DESCRIPTION
+        Lange Optionen duerfen wie bei git eindeutig abgekuerzt sein (--dry, --del). --for und --forc lehnt ein heutiges git als
+        mehrdeutig ab (--force-with-lease), hier zaehlen sie trotzdem als --force.
+    .PARAMETER Words
+        Zeichenketten oder Woerter aus Get-ExecutedCommand.
+    .OUTPUTS
+        PSCustomObject mit Options (ganze Namen in Reihenfolge, auch fuer -f, -n und -d) und Arguments (die Woerter ohne Optionen
+        und deren Werte: zuerst das Ziel-Repo, dann die Branches).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([AllowEmptyCollection()][AllowEmptyString()][object[]]$Words)
+
+    $options = [System.Collections.Generic.List[string]]::new()
+    $arguments = [System.Collections.Generic.List[object]]::new()
+    for ($i = 0; $i -lt $Words.Count; $i++) {
+        $word = if ($Words[$i] -is [string]) { $Words[$i] } else { $Words[$i].Value }
+        if ($word -ceq '--') { for ($i++; $i -lt $Words.Count; $i++) { $arguments.Add($Words[$i]) } }
+        elseif ($word -cmatch '^--(?<no>no-)?(?<name>[a-z0-9-]+)(?<value>=)?') {
+            $isNegated = $Matches.ContainsKey('no'); $name = $Matches['name']; $hasValue = $Matches.ContainsKey('value')
+            if ($name -cin 'for', 'forc') { $name = 'force' }
+            elseif ($name -cnotin $script:GitPushOptions) {
+                $full = @($script:GitPushOptions -clike "$name*")
+                if ($full.Count -eq 1) { $name = $full[0] }
+            }
+            $options.Add($(if ($isNegated) { "no-$name" } else { $name }))
+            if (-not $isNegated -and -not $hasValue -and $name -cin $script:GitPushValueOptions) { $i++ }
+        } elseif ($word -cmatch '^-(?<flags>[a-np-zA-Z0-9]*)(?<value>o$)?' -and $word -ne '-') {
+            # Bis zur ersten Option mit Wert (-o) sind es einzelne Schalter: -uf
+            $takesNext = $Matches.ContainsKey('value')
+            foreach ($flag in $Matches['flags'].ToCharArray()) {
+                if ($flag -ceq 'f') { $options.Add('force') } elseif ($flag -ceq 'n') { $options.Add('dry-run') } elseif ($flag -ceq 'd') { $options.Add('delete') }
+            }
+            if ($takesNext) { $i++ }
+        } else { $arguments.Add($Words[$i]) }
+    }
+    [pscustomobject]@{ Options = $options.ToArray(); Arguments = $arguments.ToArray() }
 }
 
 function New-ExecutedWord {
@@ -489,7 +574,7 @@ function Add-ExecutedCall {
     #>
     [CmdletBinding()]
     param([hashtable]$State, [AllowEmptyCollection()][object[]]$Words, [string]$Raw, $Feed, [AllowNull()]$Segment,
-        [AllowEmptyString()][string]$Text, [bool]$PowerShell, [int]$Depth, [bool]$HasHereString)
+        [AllowEmptyString()][string]$Text, [bool]$PowerShell, [int]$Depth, [bool]$HasHereString, [AllowNull()][AllowEmptyCollection()][object[]]$Source)
 
     if ($Depth -gt 8) { $State.Incomplete = $true; return }
     if ($Words.Count -gt 0 -and $Words[0].Value -cmatch $script:PlainCommandPattern) { $index = 0; $isAppended = $false }
@@ -513,12 +598,16 @@ function Add-ExecutedCall {
     if (-not $PowerShell -and $leaf -ceq 'function') {
         # function name { befehl
         if ($arguments.Count -gt 1) {
-            Add-ExecutedCall -State $State -Words $arguments[1..($arguments.Count - 1)] -Raw $Raw -Feed $Feed -Segment $Segment -Text $Text -PowerShell $false -Depth ($Depth + 1)
+            Add-ExecutedCall -State $State -Words $arguments[1..($arguments.Count - 1)] -Raw $Raw -Feed $Feed -Segment $Segment -Text $Text -PowerShell $false -Depth ($Depth + 1) -Source $Source
         }
         return
     }
 
-    $call = [pscustomobject]@{ Name = $leaf; Arguments = $arguments; PowerShell = $PowerShell; Opaque = $false; Text = $Raw }
+    $call = [pscustomobject]@{
+        Name = $leaf; Arguments = $arguments; PowerShell = $PowerShell; Opaque = $false; Text = $Raw
+        Source = if ($isAppended) { $Source }
+        Environment = if ($State.IsTracked -and $index -gt 0) { Get-ChangedEnvironment -State $State -Words $Words[0..($index - 1)] -Prefix } else { $State.Environment }
+    }
     $State.Commands[$State.CommandCount++] = $call
     # "$DIR/gh" ist bekannt, "$X" und "$(...)" nicht
     if ($word.Dynamic -and $word.Value -notmatch '[\\/][\w.-]+$') {
@@ -537,7 +626,11 @@ function Add-ExecutedCall {
     for ($i = 0; $i -lt $index; $i++) { if ($Words[$i].Value -match $script:CommandVariablePattern) { $call.Opaque = $true } }
     if ($isShell) {
         if ($isAppended) { $State.Incomplete = $true }
+        # Eine neue Shell erbt die Umgebung und gibt sie nicht zurueck, eval und iex laufen in derselben
+        $outer = $State.Environment
+        $State.Environment = $call.Environment
         $kind = Read-ShellCall -State $State -Name $name -Arguments $arguments -Feed $Feed -Depth $Depth
+        if ($name -notin 'eval', 'iex', 'invoke-expression') { $State.Environment = $outer }
         if (-not $kind) { return }
     } elseif ($isFile) {
         $kind = 'script'
@@ -628,7 +721,22 @@ function Read-BashText {
         if ($segment.PipeTo -and $segment.PipeTo.Words.Count -gt 0 -and
             $segment.PipeTo.Words[0].Value -cin '{', 'while', 'until', 'if', 'for', 'case') { $State.GroupFlow = $true }
     }
+    $root = [pscustomobject]@{ Parent = $null }
+    $shell = $root
+    $environments = [System.Collections.Generic.Dictionary[object, hashtable]]::new()
     foreach ($segment in $parsed.Segments) {
+        if ($State.IsTracked) {
+            $next = $segment.Shell ?? $root
+            if (-not [object]::ReferenceEquals($next, $shell)) {
+                # Eine Untershell beginnt mit der Umgebung der aeusseren und gibt ihre Aenderungen nicht zurueck
+                $environments[$shell] = $State.Environment
+                for ($known = $next; $known -and -not $environments.ContainsKey($known); $known = $known.Parent) { $null = $known }
+                $State.Environment = $environments[($known ?? $root)]
+                $shell = $next
+            }
+            $words = @(foreach ($word in $segment.Words) { if (-not $word.Redirect) { $word } })
+            if ($words.Count -gt 0) { $State.Environment = Get-ChangedEnvironment -State $State -Words $words }
+        }
         if ($segment.IsPlain) {
             # Datenbefehl ohne Besonderheiten (Set-PlainSegmentInfo): fuehrt nichts aus, hoechstens schreibt er eine Datei
             $words = $segment.Words
@@ -637,7 +745,7 @@ function Read-BashText {
             $start = $words[0].Start
             $State.Commands[$State.CommandCount++] = [pscustomobject]@{
                 Name = $words[$index].Value; Arguments = @(for ($i = $index + 1; $i -lt $words.Count; $i++) { if (-not $words[$i].Redirect) { $words[$i] } })
-                PowerShell = $false; Opaque = $false; Text = $Text.Substring($start, $words[$words.Count - 1].End - $start)
+                PowerShell = $false; Opaque = $false; Text = $Text.Substring($start, $words[$words.Count - 1].End - $start); Source = $null; Environment = $State.Environment
             }
             if ($segment.Info.WritesFile) { $State.Writes = $true; $State.WritesAny = $true }
             continue
@@ -661,13 +769,19 @@ function Read-BashText {
         $from = $segment.PipeFrom
         $isFed = $null -ne $from
         $feed = [pscustomobject]@{ Present = $isFed; Unknown = $unknown; Texts = $texts }
+        $source = $null
         if ($isFed) {
+            if (@($words | Where-Object { $_.Value -cmatch '(?:^|/)xargs$' }).Count -gt 0) {
+                $origin = $from
+                while ($origin.PipeFrom -and $origin.Words.Count -gt 0 -and $origin.Words[0].Value -cin $script:PassThroughCommands) { $origin = $origin.PipeFrom }
+                $source = @(foreach ($word in $origin.Words) { if (-not $word.Redirect) { $word } })
+            }
             $output = if ($from.PipeFrom) { $null } else { Get-ConstantOutput -Segment $from -Text $Text }
             if ($output) { $feed.Texts = @($texts) + $output }
             # printf und echo -e setzen \n und %s um
             if (-not $output -or $output.Value -match '[\\%]') { $feed.Unknown = $true }
         }
-        Add-ExecutedCall -State $State -Words $words -Raw $raw -Feed $feed -Segment $segment -Text $Text -PowerShell $false -Depth $Depth -HasHereString $hasHereString
+        Add-ExecutedCall -State $State -Words $words -Raw $raw -Feed $feed -Segment $segment -Text $Text -PowerShell $false -Depth $Depth -HasHereString $hasHereString -Source $source
     }
 }
 
@@ -733,6 +847,7 @@ function Read-PowerShellText {
     [CmdletBinding()]
     param([hashtable]$State, [AllowEmptyString()][string]$Text, [int]$Depth)
 
+    if ($Depth -gt 0) { $State.Scripts.Add($Text) }
     # Sehr viele Klammern: Schutz vor Stapelueberlauf im Parser
     if (($Text -replace '[^({\[]', '').Length -gt 2000) { throw [System.FormatException]::new('Zu viele Klammern') }
     $tokens = $null; $parseErrors = $null
@@ -740,6 +855,7 @@ function Read-PowerShellText {
     if ($parseErrors.Count -gt 0) { throw [System.FormatException]::new('Nicht zerlegbar') }
 
     $calls = [System.Collections.Generic.List[object]]::new()
+    $assignments = [System.Collections.Generic.List[object]]::new()
     $previous = [System.Collections.Generic.Dictionary[object, object]]::new()
     foreach ($node in $ast.FindAll({ $true }, $true)) {
         if ($node -is [System.Management.Automation.Language.CommandAst]) {
@@ -759,9 +875,24 @@ function Read-PowerShellText {
         } elseif ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) {
             if ($node.Left.Extent.Text -match '^\$\{?env:(?!PATH\b)' -and $node.Right.Extent.Text -match '[\s$]') { $State.Exports = $true }
             if ($node.Left.Extent.Text -match $script:CommandVariablePattern) { $State.Incomplete = $true }
+            if ($State.IsTracked -and $node.Left.Extent.Text -match '^\$\{?env:(?<name>\w+)\}?$' -and $Matches['name'] -in $script:TrackedVariables) { $assignments.Add([pscustomobject]@{ Name = $Matches['name']; Node = $node }) }
         }
     }
+    $environment = $State.Environment
     foreach ($call in $calls) {
+        if ($assignments.Count -gt 0) {
+            # $env:X = 'a': die letzte Zuweisung vor dem Befehl. Steht sie in einem anderen Block (if), ist der Wert unbekannt.
+            $start = $call.Extent.StartOffset
+            $State.Environment = $environment.Clone()
+            foreach ($assignment in $assignments) {
+                $node = $assignment.Node
+                if ($node.Extent.EndOffset -gt $start) { break }
+                $value = if ($node.Right -is [System.Management.Automation.Language.CommandExpressionAst]) { $node.Right.Expression }
+                $isKnown = $value -and $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Equals -and $node.Parent.Extent.EndOffset -ge $start
+                $State.Environment[$assignment.Name] = if ($isKnown -and $value.Extent.Text -eq '$null') { New-ExecutedWord }
+                elseif ($isKnown) { ConvertFrom-CommandElement -Element $value } else { New-ExecutedWord -Value '$' -Dynamic $true }
+            }
+        }
         $words = [System.Collections.Generic.List[object]]::new()
         $verbatim = $false
         $isCmdlet = "$($call.GetCommandName())" -match $script:CmdletPattern
@@ -778,8 +909,14 @@ function Read-PowerShellText {
         # & { ... }: die Befehle im Block stehen selbst im Syntaxbaum
         if ($words.Count -eq 0 -or $words[0].Block) { continue }
         $feed = [pscustomobject]@{ Present = $previous.ContainsKey($call); Unknown = $false; Texts = [System.Collections.Generic.List[object]]::new() }
+        $source = $null
         if ($feed.Present) {
             $before = $previous[$call]
+            if (@($words | Where-Object { $_.Value -cmatch '(?:^|/)xargs$' }).Count -gt 0) {
+                $stage = $before.Stage
+                while ($stage -is [System.Management.Automation.Language.CommandAst] -and "$($stage.GetCommandName())" -cin $script:PassThroughCommands -and $previous.ContainsKey($stage)) { $stage = $previous[$stage].Stage }
+                if ($stage -is [System.Management.Automation.Language.CommandAst]) { $source = @(foreach ($element in $stage.CommandElements) { ConvertFrom-CommandElement -Element $element }) }
+            }
             $value = $null
             if ($before.IsFirst -and $before.Stage -is [System.Management.Automation.Language.CommandExpressionAst]) {
                 $value = ConvertFrom-CommandElement -Element $before.Stage.Expression
@@ -789,7 +926,7 @@ function Read-PowerShellText {
             }
             if ($value -and -not $value.Dynamic) { $feed.Texts.Add($value) } else { $feed.Unknown = $true }
         }
-        Add-ExecutedCall -State $State -Words $words.ToArray() -Raw $call.Extent.Text -Feed $feed -Segment $null -Text $Text -PowerShell $true -Depth $Depth
+        Add-ExecutedCall -State $State -Words $words.ToArray() -Raw $call.Extent.Text -Feed $feed -Segment $null -Text $Text -PowerShell $true -Depth $Depth -Source $source
     }
 }
 
@@ -825,7 +962,7 @@ function Get-ExecutedCommand {
         Der Text ist PowerShell, sonst Bash.
 
     .OUTPUTS
-        PSCustomObject mit Complete und Commands. Je Befehl:
+        PSCustomObject mit Complete, Scripts (PowerShell-Texte aus pwsh -c, iex ...) und Commands. Je Befehl:
           Name        Programmname ohne Pfad und .exe, Schreibweise wie im Text. '' wenn er erst bei der Ausfuehrung feststeht.
           Arguments   Woerter in Reihenfolge: Value (ohne Anfuehrungszeichen), Dynamic ($true = enthaelt eine Variable, $( )
                       o. ae., Value ist dann der Quelltext oder '$()'), Quoted, Block (PowerShell-Block { }), Computed
@@ -837,6 +974,9 @@ function Get-ExecutedCommand {
           PowerShell  $true, wenn PowerShell-Regeln galten.
           Opaque      siehe oben.
           Text        Quelltext des Befehls samt Heredoc.
+          Source      Woerter des Befehls, dessen Ausgabe xargs an diesen anhaengt, sonst $null.
+          Environment Werte der Umgebungsvariablen aus $TrackedVariables, die der Text gesetzt hat (Name -> Wort, leer = entfernt):
+                      X=1 befehl, env -u X, export, $env:X = '...', auch fuer Befehle in bash -c. Fehlt ein Name, gilt die Umgebung.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -845,6 +985,10 @@ function Get-ExecutedCommand {
     $state = @{
         Commands   = @{}
         CommandCount = 0
+        Scripts    = [System.Collections.Generic.List[string]]::new()
+        Environment = @{}
+        Variables  = @{}      # Bash: gesetzt, aber nicht exportiert
+        IsTracked  = $false   # eine Variable aus $TrackedVariables kommt vor
         Incomplete = $false
         Unknown    = $false   # ein Programm, das Text ausfuehren koennte
         Script     = $false   # eine Skriptdatei laeuft
@@ -857,11 +1001,13 @@ function Get-ExecutedCommand {
     $text = $Command.Replace("`r`n", "`n")
     $cache = $script:ExecutedCommandCache
     if ($cache -and $cache.PowerShell -eq [bool]$PowerShell -and $cache.Text -ceq $text) { return $cache.Result }
+    $state.IsTracked = $text -match ($script:TrackedVariables -join '|')
     Read-NestedText -State $state -Text $text -PowerShell ([bool]$PowerShell) -Depth 0 -Dynamic $false
     # Text, der auf einem Umweg bei einem Programm landen kann
     if ($state.Unknown -and ($state.Writes -or $state.Exports -or $state.GroupFlow)) { $state.Incomplete = $true }
     if (($state.Script -and $state.WritesAny) -or ($state.Loads -and $state.Writes)) { $state.Incomplete = $true }
-    $result = [pscustomobject]@{ Complete = -not $state.Incomplete; Commands = @(for ($i = 0; $i -lt $state.CommandCount; $i++) { $state.Commands[$i] }) }
-    $script:ExecutedCommandCache = @{ Text = $text; PowerShell = [bool]$PowerShell; Result = $result }
+    $result = [pscustomobject]@{ Complete = -not $state.Incomplete; Scripts = $state.Scripts.ToArray(); Commands = @(for ($i = 0; $i -lt $state.CommandCount; $i++) { $state.Commands[$i] }) }
+    # Mit einer Variable aus $TrackedVariables haengt das Ergebnis auch von der Umgebung ab
+    if (-not $state.IsTracked) { $script:ExecutedCommandCache = @{ Text = $text; PowerShell = [bool]$PowerShell; Result = $result } }
     $result
 }

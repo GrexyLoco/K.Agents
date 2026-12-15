@@ -1,6 +1,6 @@
 # Eval-Input 04 — commit-messenger
 
-**Aufgabe:** Generiere die Conventional-Commit-Message (erste Zeile) für die folgende Änderung.
+**Aufgabe:** Generiere die vollständige Conventional-Commit-Message (Kopfzeile, Body mit `- `-Punkten, `Ref #` nur bei erkennbarem Issue) für die folgende Änderung.
 **Original-Commit (Referenz, NICHT Teil des Modell-Inputs):** `fix(switchboard): falschen 200-status in fallback-fehlerpfad verhindern (#197)` (0adb376)
 
 ```diff

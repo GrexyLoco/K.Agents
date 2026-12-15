@@ -1,6 +1,6 @@
 ---
 name: releaseflow-coding-patterns
-description: "K.Actions.ReleaseFlow implementation patterns — unified Result-Objects, version-handler pattern, GitHub Actions output helpers, New-TestContext test factory, dot-sourcing conventions, strict mode boilerplate. USE FOR: implementing or modifying K.Actions.ReleaseFlow module code, following ReleaseFlow-specific coding conventions. DO NOT USE FOR: general PowerShell design (use powershell-module-design), general Pester tests (use pester-patterns), or ReleaseFlow process knowledge (use releaseflow-domain)."
+description: "Code conventions of the K.Actions.ReleaseFlow module: Result objects, version handlers, GitHub Actions output helpers, New-TestContext. Load when changing K.Actions.ReleaseFlow code. Process questions: use releaseflow-domain."
 ---
 
 # 1. ReleaseFlow Coding Patterns
