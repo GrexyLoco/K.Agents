@@ -1,6 +1,6 @@
 ---
 name: dotnet-build-diagnosis
-description: ".NET build error diagnosis — MSBuild (MSB*), NuGet (NU*), SDK (NETSDK*), compiler (CS*) errors, dependency conflicts, restore failures, Central Package Management, Directory.Build.props. USE FOR: diagnosing build failures, resolving NuGet version conflicts, fixing SDK version mismatches. DO NOT USE FOR: IL/AOT warnings (use dotnet-aot-compat) or runtime exceptions (use dotnet-developer agent)."
+description: ".NET build and restore errors (MSB, NU, NETSDK, CS), NuGet version conflicts, Central Package Management, Directory.Build.props. Load when dotnet build or restore fails."
 ---
 
 # 1. .NET Build-Fehler-Diagnose

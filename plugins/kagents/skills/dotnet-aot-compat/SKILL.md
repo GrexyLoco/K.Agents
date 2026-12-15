@@ -1,6 +1,6 @@
 ---
 name: dotnet-aot-compat
-description: "Native AOT and trimming compatibility for .NET — IL analyzer warnings (IL2026, IL2070, IL2067, IL2072, IL3050), IsAotCompatible, DynamicallyAccessedMembers, source-generated serialization, reflection-free DI. USE FOR: resolving IL warnings, enabling AOT compilation, making libraries trim-safe. DO NOT USE FOR: general build errors (use dotnet-build-diagnosis) or runtime performance tuning (use efcore-patterns or maui-patterns)."
+description: "Native AOT and trimming for .NET: IL2026/IL3050 warnings, IsAotCompatible, DynamicallyAccessedMembers, source generators. Load when publishing with AOT or making a library trim-safe."
 ---
 
 # 1. Native AOT & Trimming Kompatibilität

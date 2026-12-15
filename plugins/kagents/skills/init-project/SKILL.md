@@ -1,6 +1,6 @@
 ---
 name: init-project
-description: "Bootstrappt ein neues Repo mit CLAUDE.md, path-scoped Rules und .gitignore-Eintrag für CLAUDE.local.md. Analysiert den Stack automatisch und fragt nach Lücken."
+description: "Bootstrappt ein neues Repo für Claude: CLAUDE.md, path-scoped Rules, .gitignore-Eintrag für CLAUDE.local.md; erkennt den Stack und fragt nach Lücken. Laden, wenn ein Repo für Claude eingerichtet werden soll."
 ---
 
 # 1. Init Project Skill

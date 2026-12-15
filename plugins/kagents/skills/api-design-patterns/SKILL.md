@@ -1,6 +1,6 @@
 ---
 name: api-design-patterns
-description: "API-Design-Muster und ASP.NET Core Minimal API für .NET 10 — Minimal APIs vs. Controller, MapGroup, endpoint routing, TypedResults, request/response records, DTOs, Validation (AddValidation, IValidator<T>), Versioning, OpenAPI generation. USE FOR: designing REST API structure, implementing request/response patterns, versioning strategies, building REST API endpoints with Minimal API syntax, structuring endpoint groups, implementing request validation. DO NOT USE FOR: Blazor components (use blazor-patterns), general C# patterns (use csharp-patterns), or auditing endpoint authorization (use security-audit)."
+description: "REST API design for ASP.NET Core / .NET 10: Minimal APIs vs. controllers, MapGroup, TypedResults, DTOs, validation, versioning, OpenAPI. Load when designing or building HTTP API endpoints."
 ---
 
 # 1. API-Design-Muster

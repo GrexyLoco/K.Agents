@@ -1,6 +1,6 @@
 ---
 name: github-actions-patterns
-description: "GitHub Actions workflow patterns and CI/CD architecture — reusable workflows, composite actions, GitHub App Token, least-privilege permissions, secret masking, OIDC, SHA pinning, environment protection, matrix builds, caching, concurrency, Quality Gate pipelines, pwsh shell, release strategy, GitHub Packages. USE FOR: creating CI/CD workflows, architecting scalable pipelines, optimizing build performance, securing secrets and workflows, planning release strategies. DO NOT USE FOR: analyzing failed workflow runs (use github-actions-debugging), release branching strategy (use releaseflow-domain) or PowerShell module structure (use powershell-module-design)."
+description: "GitHub Actions workflows and CI/CD: reusable workflows, composite actions, matrix, caching, permissions, OIDC, SHA pinning, secrets, GitHub Packages. Load when writing, structuring or securing workflows. Failed runs: use github-actions-debugging."
 ---
 
 # 1. GitHub Actions Patterns

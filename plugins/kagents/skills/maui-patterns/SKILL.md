@@ -1,6 +1,6 @@
 ---
 name: maui-patterns
-description: ".NET MAUI cross-platform patterns — MVVM (CommunityToolkit.Mvvm, ObservableProperty, RelayCommand), Shell navigation, CollectionView, platform-specific partial classes, state management; performance (dotnet trace/counters, compiled bindings, images, AOT/PublishTrimmed), Hot Reload (XAML, C#, Blazor Hybrid, MetadataUpdateHandler), accessibility (SemanticProperties, AutomationProperties, TalkBack, VoiceOver, Narrator, heading levels, focus, WCAG 2.1). USE FOR: building MAUI views, implementing MVVM, configuring Shell navigation, profiling slow MAUI apps, optimizing layout rendering, reducing startup time, enabling trimming, troubleshooting hot reload failures, configuring dotnet watch for MAUI, understanding C# Hot Reload limitations, making MAUI apps accessible, adding screen reader support, validating WCAG compliance. DO NOT USE FOR: Blazor in MAUI (use maui-blazor-hybrid), .NET-wide AOT warnings (use dotnet-aot-compat), build errors (use dotnet-build-diagnosis), or Blazor accessibility (use blazor-patterns)."
+description: ".NET MAUI apps: MVVM (CommunityToolkit.Mvvm), Shell navigation, CollectionView, performance and startup, Hot Reload, accessibility (TalkBack, VoiceOver). Load when building, profiling or fixing MAUI apps. Blazor in MAUI: use maui-blazor-hybrid."
 ---
 
 # 1. .NET MAUI Patterns

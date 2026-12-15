@@ -1,6 +1,6 @@
 ---
 name: pester-patterns
-description: "Pester 5.6.x patterns — Describe/Context/It structure, BeforeAll/AfterAll, Mock, InModuleScope, Should assertions, test helpers, GitHub CLI mocking, exit code testing. USE FOR: writing PowerShell tests, mocking commands, testing private module functions with InModuleScope. DO NOT USE FOR: .NET tests (use tunit-patterns) or PowerShell module structure (use powershell-module-design)."
+description: "Pester 5 tests for PowerShell: Describe/It, Mock, InModuleScope, Should, mocking gh and exit codes. Load when writing or fixing PowerShell tests. .NET tests: use tunit-patterns."
 ---
 
 # 1. Pester 5.6.x Patterns
