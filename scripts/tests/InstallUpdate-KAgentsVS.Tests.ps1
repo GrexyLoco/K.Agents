@@ -68,6 +68,19 @@ Describe 'Install/Update-KAgentsVS.ps1 - Legacy-Cleanup bei aktivem Plugin' {
         $remaining = Get-ChildItem -Path $script:AgentsPath -Filter '*.agent.md' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
         @($remaining | Where-Object { $_ -in $script:KnownAgentNames }).Count | Should -Be 0
     }
+
+    It 'entfernt die in #318 zusammengelegten Skill-Ordner und laesst fremde Skills bestehen' {
+        $retired = Join-Path $script:SkillsPath 'solution-layer-design'
+        $foreign = Join-Path $script:SkillsPath 'eigener-skill'
+        New-Item -ItemType Directory -Path $retired, $foreign -Force | Out-Null
+        Set-Content -Path (Join-Path $retired 'SKILL.md') -Value 'alt'
+
+        & $script:InstallScript -AgentsPath $script:AgentsPath -SkillsPath $script:SkillsPath -SkipInstructions *>&1 | Out-Null
+
+        Test-Path $retired | Should -BeFalse
+        Test-Path $foreign | Should -BeTrue
+        Test-Path (Join-Path $script:SkillsPath 'app-architecture' 'SKILL.md') | Should -BeTrue
+    }
     }
 
     Context 'Update-KAgentsVS.ps1' {
@@ -110,6 +123,7 @@ Describe 'Uninstall-KAgentsVS.ps1 und die Liste zusammengelegter Skills (#318)' 
     BeforeAll {
         $script:UninstallScript = Join-Path $PSScriptRoot '..' 'Uninstall-KAgentsVS.ps1'
         $script:UpdateScriptPath = Join-Path $PSScriptRoot '..' 'Update-KAgentsVS.ps1'
+        $script:InstallScriptPath = Join-Path $PSScriptRoot '..' 'Install-KAgentsVS.ps1'
         $script:SkillsSource = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'plugins' 'kagents' 'skills'
 
         # Liest die Liste '$retiredSkills = @(...)' aus einem Skript, ohne es auszufuehren.
@@ -138,12 +152,14 @@ Describe 'Uninstall-KAgentsVS.ps1 und die Liste zusammengelegter Skills (#318)' 
         Remove-Item -Path $script:UninstallRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    It 'Update und Uninstall nennen dieselben 18 entfernten Skills, keiner davon existiert noch' {
+    It 'Install, Update und Uninstall nennen dieselben 18 entfernten Skills, keiner davon existiert noch' {
         $update = @(Get-RetiredSkillList -Path $script:UpdateScriptPath)
         $uninstall = @(Get-RetiredSkillList -Path $script:UninstallScript)
+        $install = @(Get-RetiredSkillList -Path $script:InstallScriptPath)
         $update | Should -HaveCount 18
         @($update | Sort-Object -Unique) | Should -HaveCount 18
         ($uninstall | Sort-Object) | Should -Be ($update | Sort-Object)
+        ($install | Sort-Object) | Should -Be ($update | Sort-Object)
         $current = Get-ChildItem -LiteralPath $script:SkillsSource -Directory | Select-Object -ExpandProperty Name
         @($update | Where-Object { $_ -in $current }) | Should -BeNullOrEmpty
     }
