@@ -115,7 +115,7 @@ Describe 'Test-PluginFrontmatter.ps1 - Skill-Koepfe' {
             $r.Output | Should -Match "Pflichtfeld 'description' ist leer"
         }
 
-        It 'schlaegt fehl, wenn description laenger als 1024 Zeichen ist (Agent-Skills-Spezifikation)' {
+        It 'schlaegt fehl, wenn description weit ueber der Grenze von 400 Zeichen liegt und nennt die Laenge' {
             New-TestSkill -Root $script:Root -Name 'long-desc' -Content "---`nname: long-desc`ndescription: `"$('x' * 1025)`"`n---`n"
             $r = Invoke-FrontmatterCheck -PluginRoot $script:Root
             $r.ExitCode | Should -Be 1

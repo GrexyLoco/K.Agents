@@ -131,7 +131,9 @@ Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude 
 
 ## 1.5 Skills
 
-### 1.5.1 Eigene Skills (17)
+Alle 31 Skills und die Namen, die mit v1.23.0 weggefallen sind: [Skills → plugins/kagents/README.md](plugins/kagents/README.md#13-skills-31). Die beiden Tabellen hier zeigen eine Auswahl.
+
+### 1.5.1 Eigene Skills (Auswahl)
 | Kategorie | Skills |
 |-----------|--------|
 | C# / .NET | `csharp-patterns`, `api-design-patterns` |
