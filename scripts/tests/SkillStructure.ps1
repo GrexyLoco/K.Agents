@@ -50,6 +50,20 @@ function Get-AgentName {
     @(Get-ChildItem -LiteralPath $d -File -Filter '*.md' | ForEach-Object { $_.Name -replace '(\.agent)?\.md$', '' })
 }
 
+# (0) Der gepruefte Stand ist nicht leer: genau so viele Skill-Ordner und Agents wie erwartet.
+function Get-PluginPopulationViolation {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$PluginRoot,
+        [Parameter(Mandatory)][int]$SkillCount,
+        [Parameter(Mandatory)][int]$AgentCount
+    )
+    $skills = @(Get-SkillDirectory -PluginRoot $PluginRoot).Count
+    $agents = @(Get-AgentName -PluginRoot $PluginRoot).Count
+    if ($skills -ne $SkillCount) { "$skills Skills statt $SkillCount unter $PluginRoot" }
+    if ($agents -ne $AgentCount) { "$agents Agents statt $AgentCount unter $PluginRoot" }
+}
+
 # (1) Groesse: jede SKILL.md hoechstens $MaxLines Zeilen und $MaxChars Zeichen;
 # Skills in $Ratchet duerfen ihre dort eingetragene Groesse nicht ueberschreiten.
 function Get-SkillSizeViolation {
