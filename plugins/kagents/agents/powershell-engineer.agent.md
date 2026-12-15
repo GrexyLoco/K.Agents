@@ -2,7 +2,7 @@
 name: PowerShell Engineer
 description: "PowerShell Core scripts and modules, GitHub Actions workflows — strictly cross-platform (Windows, Linux, macOS). USE FOR: implementing PowerShell code, CI/CD workflows, and automation scripts. DO NOT USE FOR: PowerShell tests (use pester-tester), pipeline architecture decisions (use automation-architect), or .NET code (use dotnet-developer)."
 skills:
-  - github-actions-architecture
+  - github-actions-patterns
   - powershell-module-design
   - releaseflow-coding-patterns
 tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_code_sample_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_fetch']
@@ -116,6 +116,6 @@ Dieses Ökosystem nutzt K.Actions.ReleaseFlow als Referenzimplementierung. Halte
 
 ## 1.10 Skill-Referenzen
 
-- [github-actions-architecture](../skills/github-actions-architecture/SKILL.md)
+- [github-actions-patterns](../skills/github-actions-patterns/SKILL.md)
 - [powershell-module-design](../skills/powershell-module-design/SKILL.md)
 - [releaseflow-coding-patterns](../skills/releaseflow-coding-patterns/SKILL.md)

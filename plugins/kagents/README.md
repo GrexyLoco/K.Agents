@@ -71,7 +71,7 @@ In Claude Code heißen die Agents `kagents:<Name>`, z. B. `kagents:.NET Develope
 | Security | `owasp-dotnet`, `security-audit` |
 | Release | `release-notes-patterns`, `conventional-commits`, `releaseflow-domain`, `releaseflow-coding-patterns`, `releaseflow-train-status`, `releaseflow-conflict-fix`, `releaseflow-push` |
 | Build | `dotnet-build-diagnosis`, `dotnet-aot-compat` |
-| Architektur | `app-architecture`, `automation-architecture` |
+| Architektur | `app-architecture` |
 | VCS/Git | `git-forensics` |
 | Dokumentation | `documentation-patterns` |
 

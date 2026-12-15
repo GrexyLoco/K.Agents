@@ -65,7 +65,6 @@
     "../skills/database-performance",
     "../skills/csharp-concurrency-patterns",
     "../skills/app-architecture",
-    "../skills/automation-architecture",
     "../skills/security-audit",
     "../skills/git-forensics",
     "../skills/documentation-patterns",
@@ -77,8 +76,6 @@
     "../skills/api-design-patterns",
     "../skills/code-security-review",
     "../skills/dotnet-dependency-scanning",
-    "../skills/github-actions-architecture",
-    "../skills/github-actions-security",
     "../skills/release-notes-patterns",
     "../skills/solution-layer-design"
   ]
