@@ -74,6 +74,25 @@ Im **Copilot CLI- oder Claude Code-Prompt** (nicht im Terminal):
 /plugin update kagents@kagents
 ```
 
+#### Upgrade von v1.22.0
+
+Vier Dinge ändern sich:
+
+**1. 18 alte Skill-Namen gibt es nicht mehr.** Statt 49 sind es jetzt 31 Skills. Die Inhalte stehen in anderen Skills, nur `release-management` entfällt. Welcher Name wohin gehört, zeigt die Tabelle [Zusammengelegte Skills](plugins/kagents/README.md#131-zusammengelegte-skills). Steht ein alter Name in eigenen Agents (`skills:`), in eigenen Anweisungen oder in Aufrufen wie `/kagents:readme-patterns`, trage den neuen ein.
+
+**2. Ohne PowerShell 7.4 sperrt Claude Code jeden Werkzeugaufruf.** Das gilt ab Claude Code 2.1.295, auch für `Read` und `Edit`. Gesperrt wird, wenn die Prüfung vor dem Aufruf nicht starten kann (`pwsh` fehlt oder ist älter als 7.4), abstürzt oder länger als 180 Sekunden braucht. Prüfe vor dem Update mit `pwsh --version`. Der Weg zurück steht unter [Guards (PreToolUse)](#guards-pretooluse). Ältere Versionen von Claude Code verhalten sich wie bisher: Der Aufruf läuft dann ungeprüft weiter, nach einem Zeitlimit jetzt schon nach 180 statt 600 Sekunden.
+
+**3. Der ReleaseFlow-Wächter beurteilt bei `git push` den Branch aus dem Befehl.** Bisher zählte immer der ausgecheckte Branch.
+
+- Neu geprüft: `git push origin feature/x`, auch wenn gerade ein anderer Branch ausgecheckt ist. Ohne aktiven Release-Train wird der Push blockiert, nach dem Freeze für `feature/*` auch mit Train. Bei `--all` und `--mirror` zählen alle lokalen Branches.
+- Nicht mehr aufgehalten, wenn ein `feature/*`- oder `fix/*`-Branch ausgecheckt ist: `git push origin main` und das Löschen eines Branches auf GitHub (`git push origin --delete feature/x`). Schütze `master` und `main` mit einem GitHub-Ruleset.
+- Unverändert: Nennt der Befehl keinen Branch, zählt der ausgecheckte.
+
+**4. Kopierte Skills brauchen einen eigenen Schritt.**
+
+- Visual Studio: Nimm `Update-KAgentsVS.ps1` ([Update](#184-update)).
+- Von Hand kopiert (`.github/skills/`, `.claude/skills/` oder `%USERPROFILE%\.github\skills\`): Lösche zuerst die 18 alten Ordner aus der Tabelle, dann kopiere neu. Das Kopieren allein lässt sie liegen. Prüfe vorher, ob ein Ordner mit so einem Namen dein eigener ist.
+
 ### 1.2.4 Multi-Repo-Verhalten
 
 **Plugins werden auf User-Level installiert, nicht pro Workspace.** Das bedeutet:
@@ -86,11 +105,11 @@ Im **Copilot CLI- oder Claude Code-Prompt** (nicht im Terminal):
 
 Skills verwenden **Progressive Disclosure** — ein dreistufiges Ladesystem:
 
-1. **Discovery (immer geladen):** Nur `name` und `description` aus dem YAML-Frontmatter jedes Skills. Bei 31 Skills sind das ca. 50–100 Tokens — vernachlässigbar.
+1. **Discovery (immer geladen):** Nur `name` und `description` aus dem YAML-Frontmatter jedes Skills. Alle 31 Beschreibungen zusammen haben höchstens 8.000 Zeichen; die CI prüft das.
 2. **Instructions (bei Bedarf):** Der vollständige SKILL.md-Body wird erst geladen, wenn Copilot erkennt, dass der Skill für die aktuelle Aufgabe relevant ist.
 3. **Resources (bei Bedarf):** Zusätzliche Dateien im Skill-Ordner (Scripts, Templates) werden nur geladen, wenn der Skill sie referenziert.
 
-**In der Praxis:** Bei einem typischen Prompt werden 1–3 Skills geladen, nicht alle 31. Der Token-Overhead ist minimal.
+**In der Praxis:** Bei einem typischen Prompt werden 1–3 Skills geladen, nicht alle 31. Dauerhaft im Kontext stehen nur Namen und Beschreibungen.
 
 > **Quelle:** [Agent Skills in VS Code](https://code.visualstudio.com/docs/copilot/customization/agent-skills) — *"This three-level loading system means you can install many skills without consuming context. Copilot loads only what is relevant for each task."*
 
@@ -452,6 +471,12 @@ Das Script kopiert in folgende Verzeichnisse (laut [Insiders Release Notes](http
 
 Wenn das K.Agents Copilot-Plugin bereits installiert ist, kopiert `Install-KAgentsVS.ps1` keine Agents nach `%USERPROFILE%\.github\agents\`. Stattdessen werden nur bekannte K.Agents-Legacy-Dateien in diesem Verzeichnis bereinigt, um Duplikate im Agent Picker zu vermeiden.
 
+> **Die Scripts löschen nach Ordnername, nicht nach Inhalt.** Liegt in `%USERPROFILE%\.github\skills\` ein eigener Ordner mit demselben Namen wie ein Skill von K.Agents, geht er verloren; dasselbe gilt für gleichnamige Dateien in `%USERPROFILE%\.github\agents\`. Benenne sie vorher um. `-WhatIf` zeigt die betroffenen Ordner, ohne etwas zu ändern.
+>
+> - Alle drei Scripts (Install, Update, Uninstall) löschen Ordner mit den Namen der [31 Skills](plugins/kagents/README.md#13-skills-31); Install und Update legen sie danach neu an.
+> - Update und Uninstall löschen immer auch Ordner mit den Namen der [18 alten Skills](plugins/kagents/README.md#131-zusammengelegte-skills), z. B. `readme-patterns`.
+> - Install löscht diese 18 nur, wenn im Zielordner eine K.Agents-Version vor v1.23.0 liegt: `releaseflow-domain` ist vorhanden, `security-audit/references` fehlt.
+
 Der Agents-Pfad kann in VS angepasst werden unter:
 `Tools → Options → GitHub → Copilot Chat → Custom agents user directory`
 
@@ -489,7 +514,7 @@ Push-Location ~/K.Agents; git pull; Pop-Location
 ~/K.Agents/scripts/Update-KAgentsVS.ps1 -WhatIf
 ```
 
-Das Update-Script entfernt zuerst alle K.Agents-Dateien und kopiert dann die aktuelle Version. Eigene Agents/Skills im selben Verzeichnis bleiben erhalten.
+Das Update-Script entfernt zuerst alle K.Agents-Dateien und kopiert dann die aktuelle Version. Eigene Agents/Skills im selben Verzeichnis bleiben erhalten, außer sie heißen wie welche von K.Agents ([Details](#182-installation-per-script-empfohlen)).
 
 Beim Agent-Teil gilt derselbe Duplikat-Schutz wie bei der Installation:
 
@@ -503,7 +528,7 @@ Eigene fremde `*.agent.md`-Dateien werden nicht entfernt.
 
 ### 1.8.5 Deinstallation
 
-Entfernt **nur** die Agents und Skills, die aus K.Agents stammen. Eigene Custom Agents/Skills bleiben erhalten.
+Entfernt **nur** die Agents und Skills, die aus K.Agents stammen. Eigene Custom Agents/Skills bleiben erhalten, außer sie heißen genauso ([Details](#182-installation-per-script-empfohlen)).
 
 ```powershell
 ~/K.Agents/scripts/Uninstall-KAgentsVS.ps1
@@ -632,7 +657,7 @@ code C:\repos\MeinProjekt\.github\copilot-instructions.md
 ## 1.10 FAQ
 
 ### 1.10.1 Verbrauchen 31 Skills nicht zu viele Tokens?
-Nein. Im Discovery-Schritt werden nur Name und Description geladen (~50-100 Tokens für alle 31). Der vollständige Skill-Inhalt wird erst bei Bedarf geladen (1-3 Skills pro Prompt).
+Nein. Im Discovery-Schritt werden nur Name und Description geladen (alle 31 Beschreibungen zusammen höchstens 8.000 Zeichen). Der vollständige Skill-Inhalt wird erst bei Bedarf geladen (1-3 Skills pro Prompt).
 
 ### 1.10.2 Muss ich das Plugin in jedem Repo installieren?
 Nein. Plugin-Installation ist User-global. Einmal installieren = in allen Repos verfügbar.
