@@ -36,12 +36,13 @@ Nicht jede Plattform unterscheidet alle Stufen; die Hierarchie trotzdem korrekt 
 <!-- Rein dekoratives Element -->
 <BoxView AutomationProperties.IsInAccessibleTree="False" />
 
-<!-- Eigenen Namen setzen: SemanticProperties.Description, nicht AutomationProperties.Name -->
-<Entry SemanticProperties.Description="E-Mail-Adresse eingeben"
-       Placeholder="E-Mail" />
+<!-- Eingabefeld: Placeholder plus Hint, keine Description -->
+<Entry Placeholder="E-Mail"
+       SemanticProperties.Hint="E-Mail-Adresse eingeben" />
 ```
 
 - `AutomationProperties.Name` und `HelpText` sind seit .NET 8 veraltet (`[Obsolete]`); stattdessen `SemanticProperties.Description` und `Hint`
+- Auf `Entry`/`Editor` keine `SemanticProperties.Description` (Android: TalkBack-Aktionen gehen verloren); `Placeholder` oder `Hint` nutzen. Auf iOS macht `Description` an einem Element mit Kindern die Kinder für den Screen Reader unerreichbar
 - `IsInAccessibleTree` meist nicht setzen; auf iOS erreicht der Screen Reader die Kinder eines Elements mit `IsInAccessibleTree="True"` nicht
 
 ## 4. Programmatischer Fokus & Announcements

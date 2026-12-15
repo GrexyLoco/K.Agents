@@ -61,15 +61,18 @@ Eine Binding wird nur kompiliert, wenn `x:DataType` den Typ des `BindingContext`
 
 ## 5. Startup-Zeit
 
-Standard von .NET MAUI: Android und iOS laufen im Debug mit JIT bzw. Interpreter, im Release mit Mono AOT; Windows im Release mit ReadyToRun. Nur abweichen, wenn gemessen:
+Bis .NET 10 (Mono): Android und iOS laufen im Debug mit JIT bzw. Interpreter, im Release mit Mono AOT; Windows im Release mit ReadyToRun. Nur abweichen, wenn gemessen:
 
 ```xml
+<!-- Nur .NET 10 und älter (Mono) -->
 <PropertyGroup Condition="'$(Configuration)' == 'Release'">
   <!-- Android: AOT ist im Release Standard; LLVM optimiert zusätzlich (längerer Build) -->
   <RunAOTCompilation>true</RunAOTCompilation>
   <EnableLLVM>true</EnableLLVM>
 </PropertyGroup>
 ```
+
+Ab .NET 11 läuft MAUI auf Android, iOS und Mac Catalyst mit CoreCLR und ReadyToRun; `RunAOTCompilation`, `EnableLLVM` und `UseInterpreter` sind Mono-Properties und entfallen (`RunAOTCompilation`/`EnableLLVM` brechen den Android-Build mit XA1044). ReadyToRun abschalten: `PublishReadyToRun=false`.
 
 - Lazy Initialization für teure Services
 - `CreateMauiApp()` schlank halten
