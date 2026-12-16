@@ -616,3 +616,48 @@ $t = 'DROP TABLE x'; if ($t) { Set-Content notiz.md $t }; git push origin main
 [IO.Directory]::Delete('C:\Windows')
 [IO.Directory]::Delete('C:\Windows', $false)
 [IO.File]::Delete('C:\Windows')
+## --- #326: Text, den iex oder ein Scriptblock ausfuehrt, zaehlt wie ausgeschrieben ------------------
+[ps-block]
+## Punkt 6: der Text setzt sein Ziel selbst aus Variablen zusammen
+iex '$p = "C:\Windows"; Remove-Item $p -Recurse -Force'
+iex "`$p = 'C:\Windows'; Remove-Item `$p -Recurse -Force"
+Invoke-Expression -Command '$p = "~"; Remove-Item $p -Recurse -Force'
+Microsoft.PowerShell.Utility\Invoke-Expression '$p = "~"; Remove-Item $p -Recurse -Force'
+'$p = "C:\Windows"; Remove-Item $p -Recurse -Force' | iex
+echo '$p = "C:\Windows"; Remove-Item $p -Recurse -Force' | iex
+Write-Output "`$p = '~'; Remove-Item `$p -Recurse -Force" | Invoke-Expression
+iex 'foreach ($d in "./x", "C:\Windows") { Remove-Item $d -Recurse -Force }'
+iex 'iex ''$p = "~"; Remove-Item $p -Recurse -Force'''
+$t = '$p = "~"; Remove-Item $p -Recurse -Force'; iex $t
+$t = '$p = "~"; Remove-Item $p -Recurse -Force'; & ([scriptblock]::Create($t))
+## Punkt 3: fester Text in [scriptblock]::Create
+& ([scriptblock]::Create('Remove-Item ~ -Recurse -Force'))
+. ([scriptblock]::Create("Remove-Item C:\Windows -Recurse -Force"))
+[scriptblock]::Create('Remove-Item ~ -Recurse -Force').Invoke()
+$s = [scriptblock]::Create('Remove-Item ~ -Recurse -Force'); & $s
+$s = [scriptblock]::Create('Remove-Item C:\Windows -Recurse -Force'); $s.Invoke()
+[System.Management.Automation.ScriptBlock]::Create('Remove-Item ~ -Recurse -Force').Invoke()
+[scriptblock]::"Create"('Remove-Item ~ -Recurse -Force').Invoke()
+[scriptblock]::Create(('Remove-Item ~ -Recurse -Force')).Invoke()
+icm ([scriptblock]::Create('Remove-Item ~ -Recurse -Force'))
+& ([scriptblock]::Create('[IO.Directory]::Delete("C:\Windows", $true)'))
+& ([scriptblock]::Create('$p = "~"; Remove-Item $p -Recurse -Force'))
+$s = [scriptblock]::Create('iex ''Remove-Item ~ -Recurse -Force'''); & $s
+[block]
+pwsh -c "& ([scriptblock]::Create('Remove-Item ~ -Recurse -Force'))"
+pwsh -c "iex '\$p = \"~\"; Remove-Item \$p -Recurse -Force'"
+[ps-allow]
+iex '$p = "./bin"; Remove-Item $p -Recurse -Force'
+iex 'foreach ($d in "bin", "obj") { Remove-Item "./$d" -Recurse -Force }'
+echo '$p = "./bin"; Remove-Item $p -Recurse -Force' | iex
+iex '$p = Get-Content x; Remove-Item $p -Recurse -Force'
+iex '$p = "C:\Windows"; Get-ChildItem $p; Remove-Item ./bin -Recurse -Force'
+& ([scriptblock]::Create('Remove-Item ./bin -Recurse -Force'))
+& ([scriptblock]::Create('Remove-Item ~ -Recurse -Force -WhatIf'))
+& ([scriptblock]::Create("Remove-Item $p -Recurse -Force"))
+$s = [scriptblock]::Create('param($p) Remove-Item $p -Recurse -Force'); & $s ./bin
+[scriptblock]::Create((Get-Content x.ps1 -Raw)).Invoke()
+$p = './bin'; Remove-Item $p -Recurse -Force; & ([scriptblock]::Create((Get-Content x.ps1 -Raw)))
+git commit -m 'fix: & ([scriptblock]::Create(''Remove-Item ~ -Recurse -Force'')) erkannt'
+Set-Content notiz.md '& ([scriptblock]::Create(''Remove-Item ~ -Recurse -Force''))'
+Write-Output 'iex ''$p = "~"; Remove-Item $p -Recurse -Force'''
