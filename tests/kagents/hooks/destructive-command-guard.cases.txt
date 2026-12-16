@@ -661,3 +661,32 @@ $p = './bin'; Remove-Item $p -Recurse -Force; & ([scriptblock]::Create((Get-Cont
 git commit -m 'fix: & ([scriptblock]::Create(''Remove-Item ~ -Recurse -Force'')) erkannt'
 Set-Content notiz.md '& ([scriptblock]::Create(''Remove-Item ~ -Recurse -Force''))'
 Write-Output 'iex ''$p = "~"; Remove-Item $p -Recurse -Force'''
+[ps-block]
+## Es zaehlt der Name, den PowerShell aufloest, nicht die Schreibweise im Text. (i`ex ist kein iex: `e ist das Escape-Zeichen)
+ie`x 'Get-ChildItem ~ | Remove-Item -Recurse -Force'
+i'e'x 'Get-ChildItem ~ | Remove-Item -Recurse -Force'
+& "ie`x" '[IO.Directory]::Delete("C:\Windows", $true)'
+'Get-ChildItem ~ | Remove-Item -Recurse -Force' | ie`x
+Invoke-Expres`sion '[IO.Directory]::Delete("C:\Windows", $true)'
+pw`sh -c 'Get-ChildItem ~ | Remove-Item -Recurse -Force'
+pw'sh' -c 'Get-ChildItem ~ | Remove-Item -Recurse -Force'
+pw`sh -enc UgBlAG0AbwB2AGUALQBJAHQAZQBtACAAfgAgAC0AUgBlAGMAdQByAHMAZQAgAC0ARgBvAHIAYwBlAA==
+& ([ scriptblock ]::Create('Remove-Item ~ -Recurse -Force'))
+& ([Management.Automation.ScriptBlock]::Create('Remove-Item ~ -Recurse -Force'))
+## Fester Text in Klammern, $( ), mit [string] oder als Summe
+iex ('$p = "~"; Remove-Item $p -Recurse -Force')
+iex $('$p = "~"; Remove-Item $p -Recurse -Force')
+iex ('$p = "~"; ' + 'Remove-Item $p -Recurse -Force')
+('$p = "~"; Remove-Item $p -Recurse -Force') | iex
+Write-Output ('$p = "~"; Remove-Item $p -Recurse -Force') | iex
+pwsh -c ('Get-ChildItem ~ | Remove-Item -Recurse -Force')
+& ([scriptblock]::Create('Remove-Item ~ ' + '-Recurse ' + '-Force'))
+& ([scriptblock]::Create($('Remove-Item ~ -Recurse -Force')))
+& ([scriptblock]::Create([string]'Remove-Item ~ -Recurse -Force'))
+[ps-allow]
+ie`x 'Get-ChildItem ./bin | Remove-Item -Recurse -Force'
+iex ('$p = "./bin"; Remove-Item $p -Recurse -Force')
+iex ('Remove-Item ' + $p + ' -Recurse -Force')
+('$p = "./bin"; Remove-Item $p -Recurse -Force') | iex
+& ([scriptblock]::Create('Remove-Item ./bin ' + '-Recurse -Force'))
+$p = './bin'; Remove-Item $p -Recurse -Force; [scriptblock]::Create(('a' | Out-String)); [scriptblock]::Create($(1; 2)); iex $(Get-Content x)

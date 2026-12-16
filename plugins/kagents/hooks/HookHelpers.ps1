@@ -631,22 +631,48 @@ function Get-PowerShellCommandTarget {
     [pscustomobject]@{ Recurse = $recurse; Force = $force; WhatIf = $whatIf; Targets = $targets.ToArray(); Filtered = $filtered }
 }
 
+function Get-FixedText {
+    <#
+    .SYNOPSIS
+        Liefert den Text einer Zeichenkette, auch in Klammern, $( ), mit [string] davor oder als Summe fester Texte (#326).
+        $null bei jedem anderen Ausdruck. In "...$x..." bleiben Variablen als Text stehen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][System.Management.Automation.Language.Ast]$Ast)
+
+    # a + b + c steht im Syntaxbaum als ((a + b) + c): von rechts sammeln, der Stapel liefert die Teile wieder von links
+    $parts = [System.Collections.Generic.Stack[string]]::new()
+    while ($Ast) {
+        if ($Ast -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+            $Ast -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) { return ($Ast.Value + (-join $parts)) }
+        $Ast = if ($Ast -is [System.Management.Automation.Language.ParenExpressionAst]) { $Ast.Pipeline.GetPureExpression() }
+        elseif ($Ast -is [System.Management.Automation.Language.SubExpressionAst]) {
+            if ($Ast.SubExpression.Statements.Count -eq 1 -and $Ast.SubExpression.Statements[0] -is [System.Management.Automation.Language.PipelineBaseAst]) { $Ast.SubExpression.Statements[0].GetPureExpression() }
+        } elseif ($Ast -is [System.Management.Automation.Language.ConvertExpressionAst]) { if ($Ast.Type.TypeName.FullName -match '^(?:System\.)?String$') { $Ast.Child } }
+        elseif ($Ast -is [System.Management.Automation.Language.BinaryExpressionAst] -and $Ast.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus) {
+            $right = Get-FixedText -Ast $Ast.Right
+            if ($null -ne $right) { $parts.Push($right); $Ast.Left }
+        }
+    }
+    $null
+}
+
 function Get-NestedPowerShellText {
     <#
     .SYNOPSIS
         Liefert den Skripttext, den pwsh/powershell -Command/-EncodedCommand oder Invoke-Expression/iex
-        mit einer konstanten Zeichenkette ausfuehrt, sonst $null.
+        mit festem Text (Get-FixedText) ausfuehrt, sonst $null.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][System.Management.Automation.Language.CommandAst]$Command, [Parameter(Mandatory)][bool]$IsInterpreter)
 
     $elements = $Command.CommandElements
-    $constType = [System.Management.Automation.Language.StringConstantExpressionAst]
-    $expType = [System.Management.Automation.Language.ExpandableStringExpressionAst]
     $textOf = {
         param($e)
-        if ($e -is $constType -or $e -is $expType) { $e.Value } else { $e.Extent.Text }
+        $fixed = Get-FixedText -Ast $e
+        if ($null -ne $fixed) { $fixed } else { $e.Extent.Text }
     }
     if (-not $IsInterpreter) {
         # Invoke-Expression / iex: erstes positionales Element oder -Command
@@ -656,8 +682,7 @@ function Get-NestedPowerShellText {
                 if ('command'.StartsWith($el.ParameterName.ToLowerInvariant()) -and $el.Argument) { return (& $textOf $el.Argument) }
                 continue
             }
-            if ($el -is $constType -or $el -is $expType) { return $el.Value }
-            return $null
+            return (Get-FixedText -Ast $el)
         }
         return $null
     }
@@ -698,8 +723,9 @@ function Get-NestedPowerShellText {
     $null
 }
 
-# Ohne eines dieser Woerter fuehrt ein Befehl keinen Text aus, den Get-ExecutedPowerShellText liest
-$script:ExecutedTextPattern = '\biex\b|invoke-expression|pwsh|powershell|scriptblock\]::'
+# Billige Vorpruefung fuer Get-ExecutedPowerShellText. Ein Backtick oder ein Anfuehrungszeichen mitten im Wort kann jeden Namen
+# verdecken (ie`x, i'e'x): dann entscheidet der Syntaxbaum.
+$script:ExecutedTextHint = 'iex|invoke-expression|pwsh|powershell|scriptblock|`|\w["''\u2018-\u201f]+\w'
 
 function Get-ExecutedPowerShellText {
     <#
@@ -708,21 +734,18 @@ function Get-ExecutedPowerShellText {
         [scriptblock]::Create('...') (#326).
     .DESCRIPTION
         Ein Scriptblock zaehlt schon beim Erzeugen: ob er ueber &, .Invoke(), eine Variable oder Invoke-Command laeuft, ist gleich.
+        Es gilt der aufgeloeste Name, nicht der Text: ie`x und i'e'x sind auch iex.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][System.Management.Automation.Language.Ast]$Ast)
 
-    if ($Ast.Extent.Text -notmatch $script:ExecutedTextPattern) { return }
-    $isText = { param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }
+    if ($Ast.Extent.Text -notmatch $script:ExecutedTextHint) { return }
     $isWanted = { param($n) $n -is [System.Management.Automation.Language.PipelineAst] -or $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }
     foreach ($node in $Ast.FindAll($isWanted, $true)) {
         if ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) {
-            if ($node.Expression.Extent.Text -notmatch '^\[(?:System\.Management\.Automation\.)?ScriptBlock\]$' -or
-                $node.Member.Extent.Text.Trim('"', "'") -ne 'Create' -or $null -eq $node.Arguments) { continue }
-            $text = $node.Arguments[0]
-            while ($text -is [System.Management.Automation.Language.ParenExpressionAst]) { $text = $text.Pipeline.GetPureExpression() }
-            if (& $isText $text) { $text.Value }
+            if ($node.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and $node.Expression.TypeName.FullName -match '^(?:(?:System\.)?Management\.Automation\.)?ScriptBlock$' -and
+                $node.Member.Extent.Text.Trim('"', "'") -eq 'Create' -and $null -ne $node.Arguments) { Get-FixedText -Ast $node.Arguments[0] }
             continue
         }
         $previous = $null
@@ -736,7 +759,7 @@ function Get-ExecutedPowerShellText {
                     $source = if ($previous -is [System.Management.Automation.Language.CommandExpressionAst]) { $previous.Expression }
                     elseif ($previous -is [System.Management.Automation.Language.CommandAst] -and $previous.CommandElements.Count -eq 2 -and
                         "$($previous.GetCommandName())" -in 'echo', 'Write-Output') { $previous.CommandElements[1] }
-                    if (& $isText $source) { $nested = $source.Value }
+                    $nested = Get-FixedText -Ast $source
                 }
                 if ($nested) { $nested }
             }

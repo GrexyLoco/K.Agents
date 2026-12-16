@@ -348,8 +348,12 @@ function Hide-WrittenText {
 # Grenzen gegen lange Laufzeit: Nach dem Zeitlimit aus hooks.json (180 s) blockiert Claude Code ab 2.1.295 den Aufruf,
 # aeltere Versionen und Copilot lassen ihn ungeprueft durch (#317). Work zaehlt jeden ausgewerteten
 # Ausdruck, jeden erzeugten Wert und je zwei Zeichen des Textes, den die Regeln danach lesen. Text, der ausgefuehrt wird, lesen sie
-# mehrfach: dort zaehlt jedes Zeichen (#326). Bleibt ein Wert deshalb offen, gilt sein Befehl als gefaehrlich.
+# mehrfach: dort zaehlt jedes Zeichen (#326). Das gilt auch fuer Texte aus Variablen und Summen, sobald sie zusammen laenger sind als
+# der Befehl selbst: ein langer Text, der schon im Befehl steht, kostet so nichts. Bleibt ein Wert deshalb offen, gilt sein Befehl
+# als gefaehrlich.
 $script:ConstantLimit = @{ Work = 50000; Values = 2500; Depth = 100; Definitions = 50; Variants = 8; ItemLength = 1000; TextLength = 10000 }
+# Pipelines mit diesen Woertern fuehren Text aus. Bestimmt nur, wie viel ihr Text zaehlt, nicht ob er geprueft wird.
+$script:ExecutedTextPattern = '\biex\b|invoke-expression|pwsh|powershell|scriptblock\]::'
 $script:ConstantLimitName = 'feste Werte nicht aufloesbar, Grenze erreicht'
 # Variablen mit bekannter Bedeutung bleiben als Text stehen, Get-RootDeleteTarget kennt sie
 $script:KnownVariablePattern = '^(?:HOME|PWD|env:.+|true|false|null|PSScriptRoot)$'
@@ -673,7 +677,7 @@ function Expand-PowerShellConstant {
         die Pruefung des urspruenglichen Befehls schon bewertet, hier waere er nur ein Fehlalarm. Ausnahme: Text, den iex oder
         eine Shell ausfuehrt.
         An der Grenze der Aufloesung setzt die Funktion State.IsCapped und hoert auf.
-        Text, den der Befehl ausfuehrt, steht danach in State.Scripts, auch aus einer Variable.
+        Text, den der Befehl ausfuehrt, steht danach in State.Scripts, auch aus einer Variable, wenn darin Werte aufzuloesen sind.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -686,7 +690,8 @@ function Expand-PowerShellConstant {
     }
     $tokens = $null; $parseErrors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)
-    $State.Scripts.AddRange([string[]]@(Get-ExecutedPowerShellText -Ast $ast))
+    foreach ($text in (Get-ExecutedPowerShellText -Ast $ast)) { if (Test-ConstantHint -Command $text) { $null = $State.Scripts.Add($text) } }
+    $scriptLength = 0
     Read-ConstantSource -State $State -Ast $ast
 
     # Je Befehl (aeusserste Pipeline im selben Block) die Stellen mit festen Werten
@@ -720,7 +725,15 @@ function Expand-PowerShellConstant {
         foreach ($value in (Get-ConstantValue -State $State -Ast $read)) {
             if ($value.Table) { if ($isSplat) { $null = $texts.Add($value.Table) }; continue }
             $State.Work += $value.Items.Count
-            if ($isCode) { $State.Scripts.AddRange($value.Items) }
+            if ($isCode) {
+                foreach ($item in $value.Items) {
+                    if (-not (Test-ConstantHint -Command $item) -or -not $State.Scripts.Add($item)) { continue }
+                    $scriptLength += $item.Length
+                    if ($scriptLength -gt $Command.Length) { $State.Work += $item.Length }
+                    if ($State.Work -gt $script:ConstantLimit.Work) { $State.IsCapped = $true; break }
+                }
+                if ($State.IsCapped) { break }
+            }
             $items = [string[]]@(foreach ($item in $value.Items) {
                     if ($item.Length -le $script:ConstantLimit.ItemLength -and ($isCode -or $item -notmatch '\s' -or (Test-RootPathText -Path $item))) { $item }
                 })
@@ -780,7 +793,7 @@ function Find-ConstantCommand {
     if (-not $State.ContainsKey('Seen')) { $State.Seen = [System.Collections.Generic.HashSet[string]]::new() }
     if (-not $State.Seen.Add($Command)) { return '' }
     $State.IsCapped = $false
-    $State.Scripts = [System.Collections.Generic.List[string]]::new()
+    $State.Scripts = [System.Collections.Generic.HashSet[string]]::new()
     $State.All = @{}
     $State.Definitions = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $texts = @(Expand-PowerShellConstant -Command $Command -State $State)
@@ -789,8 +802,7 @@ function Find-ConstantCommand {
         $name = Get-DestructivePattern -Command $text -PowerShell -Expanded
         if ($name) { return $name }
     }
-    foreach ($text in $State.Scripts.ToArray()) {
-        if (-not (Test-ConstantHint -Command $text)) { continue }
+    foreach ($text in $State.Scripts) {
         $name = Find-ConstantCommand -Command $text -State $State
         if ($name) { return $name }
     }

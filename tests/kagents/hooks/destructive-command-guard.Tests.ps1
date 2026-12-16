@@ -314,6 +314,7 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
         @{ Name = 'iex'; Wrap = { "iex '$_'" }; Fill = 0 }
         @{ Name = 'iex, ueber 20.000 Zeichen'; Wrap = { "iex '$_'" }; Fill = 25000 }
         @{ Name = 'Text mit Pipe an iex, ueber 20.000 Zeichen'; Wrap = { "'$_' | iex" }; Fill = 25000 }
+        @{ Name = 'iex mit Klammer'; Wrap = { "iex ('$_')" }; Fill = 0 }
         @{ Name = 'verschachteltem iex'; Wrap = { "iex 'iex ''$_'''" }; Fill = 0 }
         @{ Name = '[scriptblock]::Create'; Wrap = { "& ([scriptblock]::Create('$_'))" }; Fill = 0 }
     ) {
@@ -336,6 +337,21 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         Get-DestructivePattern -Command "foreach (`$e in $values) { `"$pairs rm `$e -r`" | iex }" -PowerShell | Should -Match 'Grenze'
         $watch.Elapsed.TotalSeconds | Should -BeLessThan 15
+    }
+    It 'zaehlt jeden aus Werten zusammengesetzten Text, den iex ausfuehrt, mit voller Laenge (#326)' {
+        $pairs = -join (1..400 | ForEach-Object { "rm ./x/a$_ -Recurse -Force; rm ./x/b$_ -Recurse -Force; " })
+        $values = (1..400 | ForEach-Object { "'$_'" }) -join ','
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Get-DestructivePattern -Command "`$t = '$pairs `$p = 1'; foreach (`$e in $values) { iex (`$e + `$t) }" -PowerShell | Should -Match 'Grenze'
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 15
+    }
+    It 'laesst einen einzelnen langen harmlosen Text frei, den iex ausfuehrt: <Name> (#326)' -TestCases @(
+        @{ Name = 'direkt'; Wrap = { "iex '$_'" } }
+        @{ Name = 'aus einer Variable'; Wrap = { "`$t = '$_'; iex `$t" } }
+        @{ Name = 'aus einer Variable, zweimal'; Wrap = { "`$t = '$_'; iex `$t; iex `$t" } }
+    ) {
+        $text = "`$p = `"./x`"; Remove-Item `$p -Recurse -Force; Write-Output `"$('x' * 60000)`""
+        Get-DestructivePattern -Command ($text | ForEach-Object $Wrap) -PowerShell | Should -BeNullOrEmpty
     }
     It 'prueft tief verschachtelten Text mit Variablen nur begrenzt oft (#315)' {
         $text = '$p = "./x"; Remove-Item $p -Recurse -Force'
