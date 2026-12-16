@@ -353,6 +353,17 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
         $text = "`$p = `"./x`"; Remove-Item `$p -Recurse -Force; Write-Output `"$('x' * 60000)`""
         Get-DestructivePattern -Command ($text | ForEach-Object $Wrap) -PowerShell | Should -BeNullOrEmpty
     }
+    It 'zaehlt einen ausgefuehrten Text nur einmal: <Count> Werte mal <Size> Zeichen in <Call> bleiben frei (#326)' -TestCases @(
+        @{ Count = 8; Size = 2000; Call = 'pwsh -c' }
+        @{ Count = 5; Size = 5000; Call = 'pwsh -c' }
+        @{ Count = 10; Size = 3000; Call = 'pwsh -c' }
+        @{ Count = 10; Size = 3000; Call = 'iex' }
+    ) {
+        $values = (1..$Count | ForEach-Object { "'proj$_'" }) -join ','
+        $fill = 'dotnet build ./src; ' * ($Size / 20)
+        $text = "`"```$o = './`$e/bin'; $fill if (Test-Path ```$o) { Remove-Item ```$o -Recurse -Force }`""
+        Get-DestructivePattern -Command "foreach (`$e in $values) { $Call $text }" -PowerShell | Should -BeNullOrEmpty
+    }
     It 'prueft tief verschachtelten Text mit Variablen nur begrenzt oft (#315)' {
         $text = '$p = "./x"; Remove-Item $p -Recurse -Force'
         foreach ($i in 1..4) { $text = "`$p = './x'; Remove-Item `$p -Recurse -Force; iex '$($text.Replace("'", "''"))'" }

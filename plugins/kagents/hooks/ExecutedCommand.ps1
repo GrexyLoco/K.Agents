@@ -867,6 +867,7 @@ function Read-PowerShellText {
             $member = if ($node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $node.Member.Value } else { 'Invoke' }
             if ($member -match '^(?:Create|NewScriptBlock|InvokeScript|Invoke|Start|AddScript|AddCommand|Run|Exec|ShellExecute)$') { $State.Incomplete = $true }
             if ($member -match '^(?:Write|Append)') { $State.Writes = $true; $State.WritesAny = $true }
+            if ($member -eq 'Create') { $calls.Add($node) }
         } elseif ($node -is [System.Management.Automation.Language.FileRedirectionAst]) {
             $target = $node.Location.Extent.Text.Trim('"', "'")
             if ($target -ne '$null') { $State.WritesAny = $true }
@@ -892,6 +893,12 @@ function Read-PowerShellText {
                 $State.Environment[$assignment.Name] = if ($isKnown -and $value.Extent.Text -eq '$null') { New-ExecutedWord }
                 elseif ($isKnown) { ConvertFrom-CommandElement -Element $value } else { New-ExecutedWord -Value '$' -Dynamic $true }
             }
+        }
+        if ($call -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) {
+            # [scriptblock]::Create('...') wie iex '...' (#326)
+            $script = Get-ScriptBlockText -Ast $call
+            if ($script) { Read-NestedText -State $State -Text $script -PowerShell $true -Depth ($Depth + 1) }
+            continue
         }
         $words = [System.Collections.Generic.List[object]]::new()
         $verbatim = $false
@@ -939,7 +946,7 @@ function Get-ExecutedCommand {
 
     .DESCRIPTION
         Erfasst auch Befehle in $( ), Backticks, Untershells, Schleifen, Bedingungen, Funktionen und Bloecken sowie den
-        Text von bash/sh -c, pwsh -Command/-EncodedCommand, cmd /c, eval, Invoke-Expression, find -exec und Text, der per
+        Text von bash/sh -c, pwsh -Command/-EncodedCommand, cmd /c, eval, Invoke-Expression, [scriptblock]::Create, find -exec und Text, der per
         Heredoc, Here-String oder fester Pipe in eine Shell geht. Vorangestellte Befehle (sudo, env, time, command, timeout,
         xargs ..., &) sind entfernt. fd -x (auch -0x) zaehlt wie find -exec. Text in Argumenten, Kommentaren, Heredocs und Suchmustern ist kein Befehl.
 
@@ -962,7 +969,7 @@ function Get-ExecutedCommand {
         Der Text ist PowerShell, sonst Bash.
 
     .OUTPUTS
-        PSCustomObject mit Complete, Scripts (PowerShell-Texte aus pwsh -c, iex ...) und Commands. Je Befehl:
+        PSCustomObject mit Complete, Scripts (PowerShell-Texte aus pwsh -c, iex, [scriptblock]::Create ...) und Commands. Je Befehl:
           Name        Programmname ohne Pfad und .exe, Schreibweise wie im Text. '' wenn er erst bei der Ausfuehrung feststeht.
           Arguments   Woerter in Reihenfolge: Value (ohne Anfuehrungszeichen), Dynamic ($true = enthaelt eine Variable, $( )
                       o. ae., Value ist dann der Quelltext oder '$()'), Quoted, Block (PowerShell-Block { }), Computed

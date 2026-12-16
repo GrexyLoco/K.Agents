@@ -349,17 +349,18 @@ function Hide-WrittenText {
 # aeltere Versionen und Copilot lassen ihn ungeprueft durch (#317). Work zaehlt jeden ausgewerteten
 # Ausdruck, jeden erzeugten Wert und je zwei Zeichen des Textes, den die Regeln danach lesen. Text, der ausgefuehrt wird, lesen sie
 # mehrfach: dort zaehlt jedes Zeichen (#326). Das gilt auch fuer Texte aus Variablen und Summen, sobald sie zusammen laenger sind als
-# der Befehl selbst: ein langer Text, der schon im Befehl steht, kostet so nichts. Bleibt ein Wert deshalb offen, gilt sein Befehl
-# als gefaehrlich.
+# der Befehl selbst: ein langer Text, der schon im Befehl steht, kostet so nichts. Denselben Text liest danach auch der Befehl mit
+# eingesetzten Werten (iex "...$e..."): je Pipeline zaehlt nur das Groessere von beiden. Bleibt ein Wert deshalb offen, gilt sein
+# Befehl als gefaehrlich.
 $script:ConstantLimit = @{ Work = 50000; Values = 2500; Depth = 100; Definitions = 50; Variants = 8; ItemLength = 1000; TextLength = 10000 }
 # Pipelines mit diesen Woertern fuehren Text aus. Bestimmt nur, wie viel ihr Text zaehlt, nicht ob er geprueft wird.
-$script:ExecutedTextPattern = '\biex\b|invoke-expression|pwsh|powershell|scriptblock\]::'
+$script:ExecutedTextPattern = '\biex\b|invoke-expression|pwsh|powershell|scriptblock\s*\]\s*::'
 $script:ConstantLimitName = 'feste Werte nicht aufloesbar, Grenze erreicht'
 # Variablen mit bekannter Bedeutung bleiben als Text stehen, Get-RootDeleteTarget kennt sie
 $script:KnownVariablePattern = '^(?:HOME|PWD|env:.+|true|false|null|PSScriptRoot)$'
 # Nur Variablen in diesen Befehlen zaehlen: gepruefte Befehle, Befehle aus einer Variable und Text, der ausgefuehrt wird
 $script:ConstantTargetPattern = '\b(?:remove-item|rm|ri|del|rd|rmdir|erase|chmod|find|format-volume|iex|invoke-expression|icm|invoke-command|pwsh|powershell|cmd|bash|sh|zsh|ssh|wsl)\b|' +
-    'scriptblock\]::create|directory\]::\s*["'']?delete|\bgit\b(?!(?:\.exe)?\s+(?:-C\s+\S+\s+)?commit\b)|(?:^|\|)\s*[&.]\s*"?[$(]'
+    'scriptblock\s*\]\s*::\s*create|directory\]::\s*["'']?delete|\bgit\b(?!(?:\.exe)?\s+(?:-C\s+\S+\s+)?commit\b)|(?:^|\|)\s*[&.]\s*"?[$(]'
 
 function New-ConstantValue {
     <#
@@ -692,6 +693,14 @@ function Expand-PowerShellConstant {
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)
     foreach ($text in (Get-ExecutedPowerShellText -Ast $ast)) { if (Test-ConstantHint -Command $text) { $null = $State.Scripts.Add($text) } }
     $scriptLength = 0
+    # Je Pipeline die Zeichen, die als ausgefuehrter Text schon gezaehlt sind
+    $paid = [System.Collections.Generic.Dictionary[object, int]]::new()
+    $addWork = {
+        param($Pipeline, [int]$Length)
+        $covered = [math]::Min($paid[$Pipeline], $Length)
+        $paid[$Pipeline] -= $covered
+        $State.Work += $Length - $covered
+    }
     Read-ConstantSource -State $State -Ast $ast
 
     # Je Befehl (aeusserste Pipeline im selben Block) die Stellen mit festen Werten
@@ -712,12 +721,13 @@ function Expand-PowerShellConstant {
         if (-not $pipeline) { continue }
         if (-not $targets.ContainsKey($pipeline)) {
             $targets[$pipeline] = $null
-            if ($pipeline.Extent.Text -match $script:ConstantTargetPattern) { $targets[$pipeline] = [System.Collections.Generic.List[object]]::new() }
+            $paid[$pipeline] = 0
+            if ($pipeline.Extent.Text -match $script:ConstantTargetPattern -or (Remove-QuoteCharacter -Text $pipeline.Extent.Text) -match $script:ConstantTargetPattern) { $targets[$pipeline] = [System.Collections.Generic.List[object]]::new() }
         }
         if ($null -eq $targets[$pipeline]) { continue }
 
         # Text, der ausgefuehrt wird: iex $b, ssh host $b, $b | iex, [scriptblock]::Create($b)
-        $isScript = $pipeline.Extent.Text -match 'scriptblock\]::create'
+        $isScript = (Remove-QuoteCharacter -Text $pipeline.Extent.Text) -match 'scriptblock\s*\]\s*::\s*create'
         $isCode = $isScript -or ($call -and (Test-ExecutesTextName -Name "$($call.GetCommandName())")) -or
             (-not $call -and @($pipeline.PipelineElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandAst] -and (Test-ExecutesTextName -Name "$($_.GetCommandName())") }).Count -gt 0)
         $separator = if ($isSplat) { ' ' } else { ',' }
@@ -729,7 +739,7 @@ function Expand-PowerShellConstant {
                 foreach ($item in $value.Items) {
                     if (-not (Test-ConstantHint -Command $item) -or -not $State.Scripts.Add($item)) { continue }
                     $scriptLength += $item.Length
-                    if ($scriptLength -gt $Command.Length) { $State.Work += $item.Length }
+                    if ($scriptLength -gt $Command.Length) { $State.Work += $item.Length; $paid[$pipeline] += $item.Length }
                     if ($State.Work -gt $script:ConstantLimit.Work) { $State.IsCapped = $true; break }
                 }
                 if ($State.IsCapped) { break }
@@ -738,8 +748,8 @@ function Expand-PowerShellConstant {
                     if ($item.Length -le $script:ConstantLimit.ItemLength -and ($isCode -or $item -notmatch '\s' -or (Test-RootPathText -Path $item))) { $item }
                 })
             if ($items.Count -gt 0) { $null = $texts.Add((ConvertTo-ConstantText -Items $items -Separator $separator)) }
-            # Die Regeln lesen den Text in Create('...') nicht als Befehl: er kommt zusaetzlich fuer sich
-            if ($isScript) { foreach ($item in $items) { if ($commands.Add($item)) { $State.Work += $item.Length } } }
+            # Create('a','b') fuehrt nur den ersten Text aus, die Regeln lesen auch nur ihn: jeder Wert kommt zusaetzlich fuer sich
+            if ($isScript) { foreach ($item in $items) { if ($commands.Add($item)) { & $addWork $pipeline $item.Length } } }
         }
         if ($State.IsCapped) { break }
         # $d[1] ohne bekannten Eintrag: nicht die ganze Liste einsetzen
@@ -753,7 +763,7 @@ function Expand-PowerShellConstant {
         $sites = $targets[$pipeline]
         if (-not $sites -or $sites.Count -eq 0) { continue }
         $count = [math]::Min($script:ConstantLimit.Variants, ($sites | ForEach-Object { $_.Texts.Count } | Measure-Object -Maximum).Maximum)
-        $share = if ($pipeline.Extent.Text -match $script:ExecutedTextPattern) { 1 } else { 2 }
+        $share = if ((Remove-QuoteCharacter -Text $pipeline.Extent.Text) -match $script:ExecutedTextPattern) { 1 } else { 2 }
         for ($variant = if ($count -eq 1) { 0 } else { -1 }; $variant -lt $count; $variant++) {
             $result = [System.Text.StringBuilder]::new()
             $position = $pipeline.Extent.StartOffset
@@ -762,7 +772,7 @@ function Expand-PowerShellConstant {
                 $position = $site.End
             }
             $text = $result.Append($Command.Substring($position, $pipeline.Extent.EndOffset - $position)).ToString()
-            if ($commands.Add($text)) { $State.Work += $text.Length / $share }
+            if ($commands.Add($text)) { & $addWork $pipeline ($text.Length / $share) }
             if ($State.Work -gt $script:ConstantLimit.Work) { $State.IsCapped = $true; break }
         }
         if ($State.IsCapped) { break }
@@ -835,8 +845,12 @@ function Find-DestructiveCommand {
     if ($name) { return $name }
 
     if ($result) {
+        # rm neben oder in [scriptblock]::Create, auch verschachtelt (iex in Create, Create in pwsh -c): Get-PowerShellScan sieht nur
+        # die oberste Ebene (#326). Ohne das Wort spart sich der Waechter die zweite Pruefung jedes rm.
+        $hasScriptBlock = $text -match 'scriptblock' -or @($result.Scripts -match 'scriptblock').Count -gt 0
         foreach ($call in $result.Commands) {
             $name = Find-DestructiveCall -Name $call.Name -Arguments ([string[]]@(foreach ($word in $call.Arguments) { $word.Value }))
+            if (-not $name -and $hasScriptBlock -and $call.Name -eq 'rm') { $name = Find-RootDelete -Words ([string[]]@('rm'; foreach ($word in $call.Arguments) { $word.Value })) }
             if (-not $name -and $call.Source) { $name = Find-DestructiveFeed -Call $call }
             if (-not $name -and $call.Opaque) { $name = Find-DestructiveWord -Text $call.Text }
             if ($name) { return $name }

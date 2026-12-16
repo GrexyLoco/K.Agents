@@ -690,3 +690,36 @@ iex ('Remove-Item ' + $p + ' -Recurse -Force')
 ('$p = "./bin"; Remove-Item $p -Recurse -Force') | iex
 & ([scriptblock]::Create('Remove-Item ./bin ' + '-Recurse -Force'))
 $p = './bin'; Remove-Item $p -Recurse -Force; [scriptblock]::Create(('a' | Out-String)); [scriptblock]::Create($(1; 2)); iex $(Get-Content x)
+[ps-block]
+## Anfuehrungszeichen am Bindestrich, leere Anfuehrungszeichen und ein Zeichen als `u{..}: der Name bleibt derselbe
+Invoke-'Expression' 'Get-ChildItem ~ | Remove-Item -Recurse -Force'
+Invoke'-Expression' '[IO.Directory]::Delete("C:\Windows", $true)'
+Invoke"-"Expression 'Get-ChildItem ~ | Remove-Item -Recurse -Force'
+Invoke""-Expression 'Get-ChildItem ~ | Remove-Item -Recurse -Force'
+'Get-ChildItem ~ | Remove-Item -Recurse -Force' | Invoke-"Expression"
+& "`u{69}ex" 'Get-ChildItem ~ | Remove-Item -Recurse -Force'
+## Text in [scriptblock]::Create geht durch dieselben Regeln wie Text in iex
+[scriptblock]::Create('rm -rf ~').Invoke()
+[scriptblock]::Create('rm -rf $HOME').Invoke()
+[scriptblock]::Create('rm -r -f ~').Invoke()
+[scriptblock]::Create('cd /; rm -rf *').Invoke()
+[scriptblock]::Create('rm -rf ' + '~').InvokeReturnAsIs()
+[scriptblock]::Create('bash -c "rm -rf ~"').Invoke()
+[scriptblock]::Create('iex ''rm -rf ~''').Invoke()
+[scriptblock]::Create('[scriptblock]::Create(''rm -rf ~'').Invoke()').Invoke()
+pwsh -c '[scriptblock]::Create("rm -rf ~").Invoke()'
+[scriptblock]::'Create'('rm -rf ~').Invoke()
+iex '[scriptblock]::Create("rm -rf ~").Invoke()'
+$t = '$p = "~"; Remove-Item $p -Recurse -Force'; ie`x $t
+$t = '$p = "~"; Remove-Item $p -Recurse -Force'; [ scriptblock ]::Create($t).Invoke()
+[ps-allow]
+Invoke-'Expression' 'Get-ChildItem ./bin | Remove-Item -Recurse -Force'
+[scriptblock]::Create('rm -rf ./bin').Invoke()
+[scriptblock]::Create('cd ./src; rm -rf bin').Invoke()
+[scriptblock]::Create('git clean -n -fdx').Invoke()
+[scriptblock]::Create('git clean -fdx').Invoke()
+[scriptblock]::Create('param($a) $a + 1').Invoke(2)
+iex '[scriptblock]::Create("rm -rf ./bin").Invoke()'
+[scriptblock]::Create('Get-Date').Invoke(); git commit -m 'fix: rm -rf ~ erkannt'
+$t = '$p = "./bin"; Remove-Item $p -Recurse -Force'; ie`x $t
+$t = '$p = "./bin"; Remove-Item $p -Recurse -Force'; [ scriptblock ]::Create($t).Invoke()

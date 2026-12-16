@@ -723,9 +723,46 @@ function Get-NestedPowerShellText {
     $null
 }
 
-# Billige Vorpruefung fuer Get-ExecutedPowerShellText. Ein Backtick oder ein Anfuehrungszeichen mitten im Wort kann jeden Namen
-# verdecken (ie`x, i'e'x): dann entscheidet der Syntaxbaum.
-$script:ExecutedTextHint = 'iex|invoke-expression|pwsh|powershell|scriptblock|`|\w["''\u2018-\u201f]+\w'
+function Remove-QuoteCharacter {
+    <#
+    .SYNOPSIS
+        Entfernt alle Anfuehrungszeichen, auch typografische, und Backticks: Invoke-'Expression' und ie`x werden zum reinen Namen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Aendert nur Text im Speicher')]
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+
+    $Text -replace '["''`\u2018-\u201f]'
+}
+
+function Test-ExecutedTextHint {
+    <#
+    .SYNOPSIS
+        Billige Vorpruefung fuer Get-ExecutedPowerShellText: kann im Text ein Name stehen, der Text ausfuehrt?
+    .DESCRIPTION
+        Nie enger als der aufgeloeste Name (#326): PowerShell uebernimmt dafuer jedes Zeichen aus dem Text und laesst nur
+        Anfuehrungszeichen weg. Andere Zeichen entstehen nur hinter einem Backtick ("`u{69}ex" ist iex), dann gilt immer $true.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+
+    $Text.Contains('`') -or (Remove-QuoteCharacter -Text $Text) -match 'iex|invoke-expression|pwsh|powershell|scriptblock'
+}
+
+function Get-ScriptBlockText {
+    <#
+    .SYNOPSIS
+        Liefert den festen Text aus [scriptblock]::Create('...'), $null bei jedem anderen Methodenaufruf.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][System.Management.Automation.Language.InvokeMemberExpressionAst]$Ast)
+
+    if ($Ast.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and $Ast.Expression.TypeName.FullName -match '^(?:(?:System\.)?Management\.Automation\.)?ScriptBlock$' -and
+        $Ast.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $Ast.Member.Value -eq 'Create' -and $null -ne $Ast.Arguments) { Get-FixedText -Ast $Ast.Arguments[0] }
+}
 
 function Get-ExecutedPowerShellText {
     <#
@@ -740,14 +777,10 @@ function Get-ExecutedPowerShellText {
     [OutputType([string])]
     param([Parameter(Mandatory)][System.Management.Automation.Language.Ast]$Ast)
 
-    if ($Ast.Extent.Text -notmatch $script:ExecutedTextHint) { return }
+    if (-not (Test-ExecutedTextHint -Text $Ast.Extent.Text)) { return }
     $isWanted = { param($n) $n -is [System.Management.Automation.Language.PipelineAst] -or $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }
     foreach ($node in $Ast.FindAll($isWanted, $true)) {
-        if ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) {
-            if ($node.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and $node.Expression.TypeName.FullName -match '^(?:(?:System\.)?Management\.Automation\.)?ScriptBlock$' -and
-                $node.Member.Extent.Text.Trim('"', "'") -eq 'Create' -and $null -ne $node.Arguments) { Get-FixedText -Ast $node.Arguments[0] }
-            continue
-        }
+        if ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) { Get-ScriptBlockText -Ast $node; continue }
         $previous = $null
         foreach ($element in $node.PipelineElements) {
             $name = if ($element -is [System.Management.Automation.Language.CommandAst]) { "$($element.GetCommandName())" } else { '' }
