@@ -349,7 +349,8 @@ function Hide-WrittenText {
 # aeltere Versionen und Copilot lassen ihn ungeprueft durch (#317). Work zaehlt jeden ausgewerteten
 # Ausdruck, jeden erzeugten Wert und je zwei Zeichen des Textes, den die Regeln danach lesen. Text, der ausgefuehrt wird, lesen sie
 # mehrfach: dort zaehlt jedes Zeichen (#326). Das gilt auch fuer Texte aus Variablen und Summen, sobald sie zusammen laenger sind als
-# der Befehl selbst: ein langer Text, der schon im Befehl steht, kostet so nichts. Denselben Text liest danach auch der Befehl mit
+# der Befehl selbst. Fester Text, der schon im Befehl steht, zaehlt nicht zur Grenze; seine Pruefzeit waechst mit der Laenge
+# des Befehls. Denselben Text liest danach auch der Befehl mit
 # eingesetzten Werten (iex "...$e..."): je Pipeline zaehlt nur das Groessere von beiden. Bleibt ein Wert deshalb offen, gilt sein
 # Befehl als gefaehrlich.
 $script:ConstantLimit = @{ Work = 50000; Values = 2500; Depth = 100; Definitions = 50; Variants = 8; ItemLength = 1000; TextLength = 10000 }
@@ -586,6 +587,14 @@ function Get-VariableConstant {
     for ($i = $from; $i -lt $definitions.Count -and -not $State.IsCapped; $i++) {
         $definition = $definitions[$i]
         if ($definition.Start -gt $start -and $definition.Start -ge $loopEnd) { break }
+        if ($definition.Source -and $definition.Source.Parent -is [System.Management.Automation.Language.ParameterAst]) {
+            # Ein Parameter gilt nur in seinem Block und nicht in einem inneren mit einem Parameter desselben Namens
+            for ($node = $Variable.Parent; $node; $node = $node.Parent) {
+                $parameters = if ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $node.Parameters } elseif ($node -is [System.Management.Automation.Language.ScriptBlockAst] -and $node.ParamBlock) { $node.ParamBlock.Parameters }
+                if (@($parameters | Where-Object { $_ -and $_.Name.VariablePath.UserPath -eq $name }).Count) { break }
+            }
+            if ($node -ne $definition.Source.Parent.Parent.Parent) { continue }
+        }
         if ($null -eq $definition.Values) {
             # Waehrend der Auswertung leer: $p = "$p\x" in einer Schleife endet so
             $definition.Values = @()
@@ -659,6 +668,12 @@ function Read-ConstantSource {
             else { & $define $node.Left $node.Right $node $node.Parent $isDirect $isAppend $false }
         } elseif ($node -is [System.Management.Automation.Language.ForEachStatementAst]) {
             & $define $node.Variable $node.Condition $node $node.Body $true $false $true
+        } elseif ($node -is [System.Management.Automation.Language.ParameterAst] -and $node.DefaultValue -and $node.Parent -is [System.Management.Automation.Language.ParamBlockAst]) {
+            # & { param($p = 'x') ... } (#326): der Standardwert gilt nur sicher, wenn der Block ohne Argumente und ohne Pipeline davor
+            # laeuft. Bei einer Funktion oder & $s kann ihn jeder Aufruf ersetzen, er bleibt unbekannt.
+            $block = $node.Parent.Parent
+            $call = if ($block.Parent) { $block.Parent.Parent -as [System.Management.Automation.Language.CommandAst] }
+            if ($call -and $call.CommandElements.Count -eq 1 -and $call.Parent.PipelineElements[0] -eq $call) { & $define $node.Name $node.DefaultValue $node $block $false $false $false }
         } elseif ($node -is [System.Management.Automation.Language.VariableExpressionAst] -or $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -or
             $node -is [System.Management.Automation.Language.UsingExpressionAst] -or $node -is [System.Management.Automation.Language.IndexExpressionAst]) { $node }
         # Von a + b + c nur die ganze Summe
@@ -763,8 +778,11 @@ function Expand-PowerShellConstant {
         $sites = $targets[$pipeline]
         if (-not $sites -or $sites.Count -eq 0) { continue }
         $count = [math]::Min($script:ConstantLimit.Variants, ($sites | ForEach-Object { $_.Texts.Count } | Measure-Object -Maximum).Maximum)
+        # Alle Werte als Liste, dann einzeln. Nur ein Unterbefehl von git zaehlt auch hinter der Grenze einzeln (#326): git $s --hard
+        $variants = @(if ($count -gt 1) { -1 }; 0..($count - 1)
+            foreach ($site in $sites) { foreach ($word in "'push'", "'reset'", "'clean'") { $at = [array]::IndexOf($site.Texts, $word); if ($at -ge $count) { $at } } })
         $share = if ((Remove-QuoteCharacter -Text $pipeline.Extent.Text) -match $script:ExecutedTextPattern) { 1 } else { 2 }
-        for ($variant = if ($count -eq 1) { 0 } else { -1 }; $variant -lt $count; $variant++) {
+        foreach ($variant in $variants) {
             $result = [System.Text.StringBuilder]::new()
             $position = $pipeline.Extent.StartOffset
             foreach ($site in $sites) {
@@ -816,7 +834,14 @@ function Find-ConstantCommand {
         $name = Find-ConstantCommand -Command $text -State $State
         if ($name) { return $name }
     }
-    ''
+    # $env:X = '...' und danach $env:X (#326): derselbe Text noch einmal mit X als gewoehnlicher Variable. Das fuegt nur Blockaden
+    # hinzu, $env:USERPROFILE und andere bekannte Namen behalten oben ihre Bedeutung. Alle diese Durchlaeufe zusammen haben einen
+    # eigenen Zaehler: sonst stiesse ein harmloser Befehl frueher an die Grenze.
+    $names = @([regex]::Matches($Command, '(?i)\$\{?env:(?!PATH\b)(\w+)\}?\s*=') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique |
+            Where-Object { $Command -match "\`$\{?env:$_\b(?!\}?\s*=)" })
+    if ($names.Count -eq 0) { return '' }
+    if (-not $State.ContainsKey('Second')) { $State.Second = @{ Work = 0 }; $State.Second.Second = $State.Second }
+    Find-ConstantCommand -Command ($Command -replace "\`$(\{?)env:(?=(?:$($names -join '|'))\b)", '$$$1env_') -State $State.Second
 }
 
 # --- Einstieg --------------------------------------------------------------------------

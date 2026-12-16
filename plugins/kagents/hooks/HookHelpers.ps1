@@ -1234,10 +1234,11 @@ function Test-PowerShellRootDeleteAst {
         if ($Depth -lt 3) {
             foreach ($nested in @(Get-ExecutedPowerShellText -Ast $ast)) { if ($nested -and (Test-PowerShellRootDeleteAst -Command $nested -Depth ($Depth + 1))) { return $true } }
         }
-        # [IO.Directory]::Delete(<Ordner>, $true). Ohne zweites Argument loescht die Methode nur leere Ordner (#315)
+        # [IO.Directory]::Delete(<Ordner>, $true). Ohne zweites Argument loescht die Methode nur leere Ordner (#315). [Directory]
+        # gibt es nur mit using namespace System.IO, sonst scheitert der Befehl: das using selbst braucht keine Pruefung (#326)
         if ($Command -match 'directory\]::\s*["'']?delete') {
             foreach ($call in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static }, $true)) {
-                if ($call.Expression.Extent.Text -notmatch '^\[(?:System\.)?IO\.Directory\]$' -or $call.Member.Extent.Text.Trim('"', "'") -ne 'Delete') { continue }
+                if ($call.Expression.Extent.Text -notmatch '^\[(?:(?:System\.)?IO\.)?Directory\]$' -or $call.Member.Extent.Text.Trim('"', "'") -ne 'Delete') { continue }
                 if (@($call.Arguments).Count -lt 2 -or $call.Arguments[1].Extent.Text -match '^(?:\$false|0)$') { continue }
                 foreach ($t in @(Get-PowerShellPathString -Ast $call.Arguments[0])) { if (Test-RootPathText -Path $t) { return $true } }
             }

@@ -168,11 +168,11 @@ Describe 'releaseflow-guardrail: Branch aus dem Push-Befehl (#315)' {
         @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "feature/*"' }
         @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin :' }
         # Muster mit Quelle und Ziel: es zaehlt der feste Anfang, auch ohne passenden lokalen Branch
-        @{ From = 'feature/x'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/feature/*:refs/heads/release/*"' }
-        @{ From = 'fix/z'; Block = 'feature/'; Cmd = 'git push origin "+refs/heads/feature/*:refs/heads/release/*"' }
-        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
-        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/feature/*"' }
-        @{ From = 'fix/z'; Block = 'feature/'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/release/*"' }
+        @{ From = 'feature/x'; Block = 'feature/*'; Cmd = 'git push origin "refs/heads/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/z'; Block = 'feature/*'; Cmd = 'git push origin "+refs/heads/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/y'; Block = 'feature/*'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
+        @{ From = 'fix/y'; Block = 'feature/*'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/feature/*"' }
+        @{ From = 'fix/z'; Block = 'feature/*'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/release/*"' }
         @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "refs/heads/*:refs/heads/release/*"' }
         @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "refs/heads/*:refs/heads/release/*"' }
         @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/fix/*"' }
@@ -212,7 +212,7 @@ Describe 'releaseflow-guardrail: Branch aus dem Push-Befehl (#315)' {
         Mock Get-TrainState { [pscustomobject]@{ State = 'Active'; Phase = 'Freeze'; Version = '1.22.0'; ReleaseBranch = 'release/v1.22.0' } }
         foreach ($tool in 'Bash', 'PowerShell') {
             $reason = Invoke-Guard $Cmd $tool (Get-Cwd $From)
-            if ($Block) { $reason | Should -Match "Feature-Freeze[\s\S]*Branch '$Block'" -Because $tool } else { $reason | Should -BeNullOrEmpty -Because $tool }
+            if ($Block) { $reason | Should -Match "Feature-Freeze[\s\S]*Branch '$([regex]::Escape($Block))'" -Because $tool } else { $reason | Should -BeNullOrEmpty -Because $tool }
         }
     }
     It 'ohne Zug von <From> aus, blockiert=<Block>: <Cmd>' -TestCases @(
@@ -221,15 +221,18 @@ Describe 'releaseflow-guardrail: Branch aus dem Push-Befehl (#315)' {
         @{ From = 'master'; Block = ''; Cmd = 'git push origin --delete feature/x' }
         @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin :feature/alt' }
         @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin fix/y feature/x' }
-        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
-        @{ From = 'fix/y'; Block = 'fix/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/release/*"' }
+        @{ From = 'fix/y'; Block = 'feature/*'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
+        @{ From = 'fix/y'; Block = 'fix/*'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/release/*"' }
+        # Die Meldung nennt das ganze Muster, die Entscheidung braucht keinen passenden lokalen Branch (#326)
+        @{ From = 'master'; Block = 'fix/*'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/fix/*"' }
+        @{ From = 'master'; Block = 'fix/3*-x'; Cmd = 'git push origin "+refs/heads/fix/3*-x:refs/heads/fix/3*-x"' }
         @{ From = 'feature/x'; Block = 'fix/y'; Cmd = 'git push origin fix/y' }
         @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin main' }
         @{ From = 'master'; Block = ''; Cmd = 'git push' }
     ) {
         Mock Get-TrainState { [pscustomobject]@{ State = 'None'; Reason = 'Test' } }
         $reason = Invoke-Guard $Cmd 'Bash' (Get-Cwd $From)
-        if ($Block) { $reason | Should -Match "Kein aktiver Train[\s\S]*Branch '$Block'" } else { $reason | Should -BeNullOrEmpty }
+        if ($Block) { $reason | Should -Match "Kein aktiver Train[\s\S]*Branch '$([regex]::Escape($Block))'" } else { $reason | Should -BeNullOrEmpty }
     }
     It 'nimmt bei git -C das genannte Repo und den genannten Branch' {
         Mock Get-TrainState { [pscustomobject]@{ State = 'Active'; Phase = 'Freeze'; Version = '1.22.0'; ReleaseBranch = 'release/v1.22.0' } }
@@ -446,6 +449,29 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
             @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = $x; gh pr merge 12'; Block = $true }
             @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/$x"; gh pr merge 12'; Block = $true }
             @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Repo"; gh pr merge 12; $env:GH_REPO = "Owner/Other"; gh pr merge 12'; Block = $true }
+            # Ohne $env:X = ... entfernt (#326): danach gilt das Repo im Arbeitsordner, dort blockiert 13 statt 12
+            foreach ($text in 'Remove-Item Env:GH_REPO;', 'Remove-Item -Path Env:\GH_REPO -ErrorAction SilentlyContinue;', 'ri "env:gh_repo" -Force 2>$null;', 'Remove-Item Env:GH_REPO &&',
+                'Set-Item Env:GH_REPO $null;', '[Environment]::SetEnvironmentVariable("GH_REPO", $null);', '[System.Environment]::SetEnvironmentVariable(''GH_REPO'', '''', ''Process'');') {
+                @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 12"; Block = $false }
+                @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 13"; Block = $true }
+            }
+            # Ebenso gesetzt: es gilt das genannte Repo
+            foreach ($text in 'Set-Item Env:GH_REPO Owner/Other;', 'Set-Item -Path Env:GH_REPO -Value "Owner/Other";', 'si ''Env:GH_REPO'' ''Owner/Other'' -Force;',
+                '[Environment]::SetEnvironmentVariable("GH_REPO", "Owner/Other");', '[Environment]::SetEnvironmentVariable("GH_REPO", "Owner/Other", [EnvironmentVariableTarget]::Process);') {
+                @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 12"; Block = $true }
+                @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 13"; Block = $false }
+            }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Other"; gh pr merge 13; Remove-Item Env:GH_REPO; gh pr merge 12'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = 'Remove-Item Env:GH_REPO; $env:GH_REPO = "Owner/Other"; gh pr merge 12'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = 'gh pr merge 12; Set-Item Env:GH_REPO Owner/Other'; Block = $false }
+            @{ Tool = 'Bash'; Repo = 'Owner/Other'; Cmd = 'pwsh -c "Remove-Item Env:GH_REPO; gh pr merge 13"'; Block = $true }
+            # Wirkt nicht auf gh oder steht nicht fest: das bisherige Repo zaehlt weiter
+            foreach ($text in '[Environment]::SetEnvironmentVariable("GH_REPO", "Owner/Other", "User");', 'Set-Item Env:GH_REPO Owner/Other -WhatIf;', 'Set-Item Env:GH_REPO $x;',
+                'Set-Item Env:GH_REPO "Owner/$x";', '[Environment]::SetEnvironmentVariable("GH_REPO", $x);', 'if ($x) { Set-Item Env:GH_REPO Owner/Other };',
+                'Start-Job { Set-Item Env:GH_REPO Owner/Other };', 'Set-Item Env:GH_HOST Owner/Other; <# GH_REPO #>', 'Write-Output "Set-Item Env:GH_REPO Owner/Other";') {
+                @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 12"; Block = $false }
+                @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 13"; Block = $true }
+            }
         ) {
             $env:GH_REPO = $Repo
             $reason = Invoke-Guard $Cmd $Tool

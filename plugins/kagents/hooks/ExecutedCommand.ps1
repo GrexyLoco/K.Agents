@@ -89,6 +89,12 @@ $script:CmdletPattern = '^(?:[A-Za-z][\w.]*\\)?(?:[A-Za-z]+-[A-Za-z]+|rm|ri|del|
 $script:AliasCommands = 'alias', 'set-alias', 'new-alias', 'sal', 'nal'
 # Umgebungsvariablen, deren Wert je Befehl feststehen soll (Environment in Get-ExecutedCommand, #315)
 $script:TrackedVariables = , 'GH_REPO'
+# Dasselbe in PowerShell ohne $env:X = ...: Remove-Item Env:X, Set-Item Env:X wert, SetEnvironmentVariable('X', 'wert') (#326).
+# Nur feste Werte. Alles andere, auch ein Ziel wie 'User', aendert nichts: dann gilt der Wert davor. Die Optionen entfallen vorher.
+$script:EnvironmentOptionPattern = '\s+(?:-(?:Force|(?:ErrorAction|ea)[\s:]+\w+|(?:Literal)?Path|Value)(?=\s|$)|2>\s*\$null)'
+$script:EnvironmentCommandPattern = '^(?:(?:Remove-Item|rm|ri|del|rd|rmdir|erase)\s+["'']?Env:[\\/]?(?<name>\w+)["'']?|' +
+    '(?:Set-Item|si)\s+["'']?Env:[\\/]?(?<name>\w+)["'']?\s+(?<value>["''][^"''$`]*["'']|\$null|\w[\w./:-]*)|' +
+    '\[(?:System\.)?Environment\]::SetEnvironmentVariable\(\s*["''](?<name>\w+)["'']\s*,\s*(?<value>["''][^"''$`]*["'']|\$null)\s*(?:,[^,]*\bProcess["'']?\s*)?\))$'
 # Filter, hinter denen xargs noch dieselben Pfade bekommt. grep und awk waehlen aus und gehoeren nicht dazu.
 $script:PassThroughCommands = 'sort', 'uniq', 'head', 'tail', 'tac', 'cat', 'tee', 'shuf'
 # Lange Optionen von git push (es gibt sie auch mit no- davor) und die davon, deren Wert ein eigenes Wort ist
@@ -862,6 +868,9 @@ function Read-PowerShellText {
             $calls.Add($node)
         } elseif ($node -is [System.Management.Automation.Language.PipelineAst]) {
             for ($i = 1; $i -lt $node.PipelineElements.Count; $i++) { $previous[$node.PipelineElements[$i]] = [pscustomobject]@{ Stage = $node.PipelineElements[$i - 1]; IsFirst = $i -eq 1 } }
+            if ($State.IsTracked -and ($node.Extent.Text -replace $script:EnvironmentOptionPattern, '') -match $script:EnvironmentCommandPattern -and $Matches['name'] -in $script:TrackedVariables) {
+                $assignments.Add([pscustomobject]@{ Name = $Matches['name']; Node = $node; Value = New-ExecutedWord -Value ("$($Matches['value'])" -replace '^\$null$|["'']') })
+            }
         } elseif ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) {
             # .NET-Methoden, die Text ausfuehren oder Dateien schreiben
             $member = if ($node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $node.Member.Value } else { 'Invoke' }
@@ -876,7 +885,7 @@ function Read-PowerShellText {
         } elseif ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) {
             if ($node.Left.Extent.Text -match '^\$\{?env:(?!PATH\b)' -and $node.Right.Extent.Text -match '[\s$]') { $State.Exports = $true }
             if ($node.Left.Extent.Text -match $script:CommandVariablePattern) { $State.Incomplete = $true }
-            if ($State.IsTracked -and $node.Left.Extent.Text -match '^\$\{?env:(?<name>\w+)\}?$' -and $Matches['name'] -in $script:TrackedVariables) { $assignments.Add([pscustomobject]@{ Name = $Matches['name']; Node = $node }) }
+            if ($State.IsTracked -and $node.Left.Extent.Text -match '^\$\{?env:(?<name>\w+)\}?$' -and $Matches['name'] -in $script:TrackedVariables) { $assignments.Add([pscustomobject]@{ Name = $Matches['name']; Node = $node; Value = $null }) }
         }
     }
     $environment = $State.Environment
@@ -888,6 +897,11 @@ function Read-PowerShellText {
             foreach ($assignment in $assignments) {
                 $node = $assignment.Node
                 if ($node.Extent.EndOffset -gt $start) { break }
+                if ($assignment.Value) {
+                    # In einem anderen Block (if, Start-Job) ist offen, ob der Befehl lief
+                    if ($node.Parent.Extent.EndOffset -ge $start) { $State.Environment[$assignment.Name] = $assignment.Value }
+                    continue
+                }
                 $value = if ($node.Right -is [System.Management.Automation.Language.CommandExpressionAst]) { $node.Right.Expression }
                 $isKnown = $value -and $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Equals -and $node.Parent.Extent.EndOffset -ge $start
                 $State.Environment[$assignment.Name] = if ($isKnown -and $value.Extent.Text -eq '$null') { New-ExecutedWord }
@@ -983,7 +997,7 @@ function Get-ExecutedCommand {
           Text        Quelltext des Befehls samt Heredoc.
           Source      Woerter des Befehls, dessen Ausgabe xargs an diesen anhaengt, sonst $null.
           Environment Werte der Umgebungsvariablen aus $TrackedVariables, die der Text gesetzt hat (Name -> Wort, leer = entfernt):
-                      X=1 befehl, env -u X, export, $env:X = '...', auch fuer Befehle in bash -c. Fehlt ein Name, gilt die Umgebung.
+                      X=1 befehl, env -u X, export, $env:X = '...', Set-Item Env:X ..., auch fuer Befehle in bash -c. Fehlt ein Name, gilt die Umgebung.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]

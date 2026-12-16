@@ -723,3 +723,56 @@ iex '[scriptblock]::Create("rm -rf ./bin").Invoke()'
 [scriptblock]::Create('Get-Date').Invoke(); git commit -m 'fix: rm -rf ~ erkannt'
 $t = '$p = "./bin"; Remove-Item $p -Recurse -Force'; ie`x $t
 $t = '$p = "./bin"; Remove-Item $p -Recurse -Force'; [ scriptblock ]::Create($t).Invoke()
+## --- #326 Punkt 5: weitere Stellen mit festen Werten -----------------------------------------------
+[ps-block]
+## Standardwert eines Parameters, wenn der Block sicher ohne Argumente laeuft
+& { param($p = "~") Remove-Item $p -Recurse -Force }
+. { param([string]$p = "C:\Windows", $q) Remove-Item $p -Recurse -Force }
+& { param($a, $p = (Join-Path $HOME 'Documents')) Get-ChildItem $p | Remove-Item -Recurse -Force }
+& { param($b = '+main') git push origin $b }
+iex '& { param($p = "~") Remove-Item $p -Recurse -Force }'
+$p = '~'; & { param($p = './x') Remove-Item $p -Recurse -Force }
+## Umgebungsvariable, die der Befehl selbst setzt
+$env:X = "~"; Remove-Item $env:X -Recurse -Force
+$env:X = 'C:\Windows'; Remove-Item "$env:X\System32" -Recurse -Force
+${env:X} = '~'; $p = $env:X; Remove-Item $p -Recurse -Force
+$env:F = '--force'; git push $env:F origin main
+pwsh -c '$env:X = "~"; Remove-Item $env:X -Recurse -Force'
+$env:USERPROFILE = './t'; $p = $env:USERPROFILE; Remove-Item $p -Recurse -Force
+$env:X = 'a/b'; $p = "C:/$env:X"; Remove-Item $p -Recurse -Force
+## using namespace System.IO
+using namespace System.IO; [Directory]::Delete("C:\Windows", $true)
+using namespace System.IO<NL>[Directory]::Delete($HOME, $true)
+using namespace System.IO<NL>$p = 'C:\Windows'; [Directory]::Delete($p, $true)
+## Unterbefehl von git hinter dem achten Wert
+foreach ($s in 'a','b','c','d','e','f','g','h','reset') { git $s --hard }
+foreach ($s in 'a','b','c','d','e','f','g','h','i','push','j') { git $s --force }
+'a','b','c','d','e','f','g','h','clean' | ForEach-Object { git $_ -fdx ~ }
+[ps-allow]
+## Ein Aufruf mit Argument oder Pipeline ersetzt den Standardwert, bei Funktionen und & $s ist er nicht bekannt
+& { param($p = "~") Remove-Item $p -Recurse -Force } ./bin
+& { param($p = "~") Remove-Item $p -Recurse -Force } -p ./bin
+& { param($p = "~") Remove-Item $p -Recurse -Force } @a
+'./bin' | & { param([Parameter(ValueFromPipeline)]$p = "~") process { Remove-Item $p -Recurse -Force } }
+Invoke-Command { param($p = "~") Remove-Item $p -Recurse -Force } -ArgumentList ./bin
+function f { param($p = "~") Remove-Item $p -Recurse -Force }; f ./bin
+$s = { param($p = "~") Remove-Item $p -Recurse -Force }; & $s ./bin
+[scriptblock]::Create('param($p = "~") Remove-Item $p -Recurse -Force').Invoke('./bin')
+& { param($p = "./bin") Remove-Item $p -Recurse -Force }
+& { param($p = "~") $p = './bin'; Remove-Item $p -Recurse -Force }
+& { param($p = "~") Get-ChildItem $p }; Remove-Item $p -Recurse -Force
+foreach ($i in 1, 2) { Remove-Item $p -Recurse -Force; & { param($p = "~") Get-ChildItem $p } }
+& { param($p = "~") & { param($p = './x') Remove-Item $p -Recurse -Force }; Get-ChildItem $p }
+& { param($p = "~") function f($p) { Remove-Item $p -Recurse -Force }; f ./bin; Get-ChildItem $p }
+& { param($p = "~") function f { param($p) Remove-Item $p -Recurse -Force }; f ./bin; Get-ChildItem $p }
+$env:X = './bin'; Remove-Item $env:X -Recurse -Force
+$env:X = '~'; Get-ChildItem $env:X; $env:X = './bin'; Remove-Item $env:X -Recurse -Force
+$env:X = $x; Remove-Item $env:X -Recurse -Force
+$env:R = 'C:'; $env:D = 'Temp/x'; Remove-Item "$env:R/$env:D" -Recurse -Force
+$env:PATH = "C:\x;$env:PATH"; Remove-Item ./bin -Recurse -Force
+$env:X = './out'; foreach ($a in 1..50) { foreach ($b in 1..50) { Remove-Item "$env:X/$a/$b" -Recurse -Force } }
+$env:X = './out'; $l = 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49; foreach ($a in $l) { foreach ($b in $l) { Remove-Item "$env:X/$a/$b" -Recurse -Force } }
+using namespace System.IO<NL>[Directory]::Delete('./bin', $true)
+using namespace System.IO<NL>[Directory]::Delete('C:\Windows')
+foreach ($s in 'a','b','c','d','e','f','g','h','reset') { git $s --soft }
+foreach ($s in 'a','b','c','d','e','f','g','h','push') { git $s origin main }
