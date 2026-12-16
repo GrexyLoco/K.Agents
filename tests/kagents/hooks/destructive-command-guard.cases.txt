@@ -731,6 +731,7 @@ $t = '$p = "./bin"; Remove-Item $p -Recurse -Force'; [ scriptblock ]::Create($t)
 & { param($a, $p = (Join-Path $HOME 'Documents')) Get-ChildItem $p | Remove-Item -Recurse -Force }
 & { param($b = '+main') git push origin $b }
 iex '& { param($p = "~") Remove-Item $p -Recurse -Force }'
+## Gewollter Fehlalarm: blockierte schon v1.23.0, aufgeloeste Werte kommen nur dazu
 $p = '~'; & { param($p = './x') Remove-Item $p -Recurse -Force }
 ## Umgebungsvariable, die der Befehl selbst setzt
 $env:X = "~"; Remove-Item $env:X -Recurse -Force
@@ -738,6 +739,7 @@ $env:X = 'C:\Windows'; Remove-Item "$env:X\System32" -Recurse -Force
 ${env:X} = '~'; $p = $env:X; Remove-Item $p -Recurse -Force
 $env:F = '--force'; git push $env:F origin main
 pwsh -c '$env:X = "~"; Remove-Item $env:X -Recurse -Force'
+## Gewollte Fehlalarme wie oben
 $env:USERPROFILE = './t'; $p = $env:USERPROFILE; Remove-Item $p -Recurse -Force
 $env:X = 'a/b'; $p = "C:/$env:X"; Remove-Item $p -Recurse -Force
 ## using namespace System.IO
