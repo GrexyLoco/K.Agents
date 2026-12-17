@@ -108,7 +108,7 @@ jobs:
 - Ruleset Bypass als Integration-Actor
 - Kurzlebig, an die App gebunden statt an eine Person: kein Risiko bei Mitarbeiterwechsel
 - Löst Folge-Workflows (`on: push`) aus, was `GITHUB_TOKEN` absichtlich nicht tut
-- Beispiel: SKILL.md 1.2; ReleaseFlow-Variante mit zweitem Repository: releaseflow-domain, Token-Strategie
+- Beispiel: SKILL.md 1.2; ReleaseFlow-Variante mit zweitem Repository: releaseflow-domain, references/consumer-setup.md, Token-Strategie
 
 `GITHUB_TOKEN` ist das automatisch erzeugte Token je Lauf; es reicht für Arbeit im eigenen Repository. PATs in Workflows vermeiden: langlebig, an eine Person gebunden, oft zu breit.
 
