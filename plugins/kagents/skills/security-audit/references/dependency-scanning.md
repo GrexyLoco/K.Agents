@@ -26,7 +26,7 @@ dotnet list ./src/MyApp/MyApp.csproj package --vulnerable --include-transitive
 # Maschinenlesbar für Tooling (ab SDK 7.0.200)
 dotnet list package --vulnerable --include-transitive --format json > audit-results.json
 
-# Veraltete Pakete (OWASP A06)
+# Veraltete Pakete (OWASP A03:2025, Software Supply Chain Failures)
 dotnet list package --outdated
 ```
 
