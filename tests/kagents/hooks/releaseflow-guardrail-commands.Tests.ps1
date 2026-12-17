@@ -491,7 +491,13 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
                 'Remove-Item Env:GH_REPO; Invoke-Command -FilePath ./x.ps1;', 'Set-Item Env:GH_REPO Owner/Repo ||', 'Remove-Item Env:GH_REPO; $ExecutionContext.SessionState.Path.SetLocation("../other");',
                 # Nur gh, git, Ausgabe und feste Aenderungen: alles andere faellt auf v1.23.0 zurueck
                 '$old = $env:GH_REPO; Remove-Item Env:GH_REPO;', 'Remove-Item Env:GH_REPO; Write-Output "war $env:GH_REPO";', 'Remove-Item Env:GH_REPO; git -C ../other status;',
-                'Remove-Item Env:GH_REPO; dotnet build;', 'Remove-Item Env:GH_REPO; gh pr list | Out-Null;', 'Remove-Item Env:GH_REPO; gh pr list $x;', 'Remove-Item Env:GH_REPO; $env:GH_HOST = "example.org";') {
+                'Remove-Item Env:GH_REPO; dotnet build;', 'Remove-Item Env:GH_REPO; gh pr list | Out-Null;', 'Remove-Item Env:GH_REPO; gh pr list $x;', 'Remove-Item Env:GH_REPO; $env:GH_HOST = "example.org";',
+                # Re-Review 3: Unterbefehle, die das Repo fuer gh umstellen, nur eine kurze Liste von gh und git zaehlt
+                'Remove-Item Env:GH_REPO; gh repo set-default Owner/Other;', 'Remove-Item Env:GH_REPO; git remote set-url origin https://github.com/Owner/Other.git;',
+                'Remove-Item Env:GH_REPO; git remote add upstream https://github.com/Owner/Other.git;', 'Remove-Item Env:GH_REPO; git config remote.origin.url https://github.com/Owner/Other.git;',
+                'Remove-Item Env:GH_REPO; git config remote.origin.gh-resolved base;', 'Remove-Item Env:GH_REPO; git -c alias.x="!git remote set-url origin x" x;', 'Remove-Item Env:GH_REPO; git x;',
+                'Remove-Item Env:GH_REPO; gh alias set m "pr merge";', 'Remove-Item Env:GH_REPO; gh pr checkout 7;', 'Remove-Item Env:GH_REPO; git switch other;', 'Remove-Item Env:GH_REPO; gh api user;',
+                'Remove-Item Env:GH_REPO; git --git-dir=../other/.git status;', 'Remove-Item Env:GH_REPO; gh -R Owner/Other pr list;') {
                 @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 12"; Block = $true }
                 @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 13"; Block = $false }
             }
@@ -510,6 +516,7 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
             # Flache Folge aus festen Aenderungen, gh, git und Ausgabe: das Repo steht fest
             @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; Write-Output "los"; git status; gh pr list --state open; gh pr merge 12 --squash'; Block = $false }
             @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO<NL>git fetch origin && gh pr merge 13'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; git log -1; git diff --stat; gh pr checks 12; gh pr view 12; gh run list; gh pr merge 12'; Block = $false }
             @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; if ($x) { gh pr merge 12 }; & { gh pr merge 12 }'; Block = $true }
             @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'git status && Remove-Item Env:GH_REPO; gh pr merge 12'; Block = $true }
             @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Set-Item Env:GH_REPO Owner/Other; Remove-Item Env:GH_REPO; gh pr merge 13'; Block = $true }

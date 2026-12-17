@@ -850,8 +850,9 @@ function Test-KnownEnvironment {
         Prueft, ob nach Remove-Item Env:X, Set-Item Env:X ... der Wert an jeder Stelle eines Textes feststeht (#326).
     .DESCRIPTION
         Positivliste: Der Text ist eine flache Folge von Anweisungen auf oberster Ebene, getrennt durch ;, Zeilenumbruch oder &&.
-        Jede Anweisung ist eine erkannte Aenderung mit festem Wert (eine Aenderung nur am Anfang einer Kette), gh oder git ohne -C,
-        --git-dir und --work-tree, oder eine Ausgabe. Alle Werte sind feste Texte. Alles andere (Bloecke, ||, &, Skripte, ein anderer
+        Jede Anweisung ist eine erkannte Aenderung mit festem Wert (eine Aenderung nur am Anfang einer Kette), ein lesender Unterbefehl
+        von gh oder git (gh pr view/list/status/checks/diff/merge, issue und run view/list, git status/log/diff/show/rev-parse/fetch, ohne
+        Optionen davor) oder eine Ausgabe. Alle Werte sind feste Texte. Alles andere (Bloecke, ||, &, Skripte, ein anderer
         Ordner, Variablen) kann den Wert oder den Ordner aendern: dann zaehlen diese Formen im ganzen Text nicht.
     .PARAMETER Assignments
         Die Aenderungen aus Read-PowerShellText.
@@ -885,13 +886,15 @@ function Test-KnownEnvironment {
             }
             if ($part -isnot [System.Management.Automation.Language.PipelineAst] -or $part.Background -or $part.PipelineElements.Count -ne 1) { return $false }
             $call = $part.PipelineElements[0] -as [System.Management.Automation.Language.CommandAst]
-            if (-not $call -or $call.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Unknown -or
-                $call.CommandElements[0].Extent.Text -cnotmatch '^(?:gh|git|Write-(?:Output|Host|Information|Verbose|Warning)|echo)$') { return $false }
+            if (-not $call -or $call.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Unknown) { return $false }
             foreach ($element in @($call.CommandElements | Select-Object -Skip 1)) {
                 if ($element -is [System.Management.Automation.Language.CommandParameterAst]) { if ($element.Argument -and -not (& $isFixed $element.Argument)) { return $false } }
                 elseif (-not (& $isFixed $element)) { return $false }
             }
-            if ($call.CommandElements[0].Extent.Text -ceq 'git' -and @($call.CommandElements | Where-Object { $_.Extent.Text -cmatch '^(?:-C|--git-dir|--work-tree)' }).Count) { return $false }
+            # Nur Unterbefehle, die weder Remotes noch Standard-Repo, Branch oder Aliase aendern. Keine Optionen davor (-R, -C, -c)
+            $words = (@($call.CommandElements | Select-Object -First 3 | ForEach-Object { $_.Extent.Text }) + '', '') -join ' '
+            if ($words -cnotmatch '^(?:gh (?:pr (?:view|list|status|checks|diff|merge)|issue (?:view|list)|run (?:list|view)) |git (?:status|log|diff|show|rev-parse|fetch) |' +
+                '(?:Write-(?:Output|Host|Information|Verbose|Warning)|echo) )') { return $false }
         }
     }
     $true
