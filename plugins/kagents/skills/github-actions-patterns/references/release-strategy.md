@@ -24,7 +24,7 @@ Consumer-Workflow (Artefakte, Paket-Push, Deployment, Badges)
 - Quality Gate als Reusable Workflow mit Trigger `workflow_call` + `pull_request` ([workflow-structure.md](workflow-structure.md))
 - Tags und GitHub Releases nie in der eigenen Pipeline anlegen: das macht ReleaseFlow
 - Badges in einem eigenen Job, der die Pipeline nicht blockiert
-- Onboarding: GitHub App installieren; Rulesets, `.github/releaseflow.json` und die Phasen-Workflows kommen automatisch (releaseflow-domain, Consumer-Onboarding)
+- Onboarding: GitHub App installieren; Rulesets, `.github/releaseflow.json` und die Phasen-Workflows kommen automatisch (releaseflow-domain, references/consumer-setup.md, Consumer-Onboarding)
 
 ## 2. Branching-Modelle im Vergleich
 

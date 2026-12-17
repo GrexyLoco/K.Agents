@@ -103,7 +103,7 @@ on:
     types: [published]
 ```
 
-In ReleaseFlow-Repos sind die Phasen-Workflows und ihre Trigger vorgegeben (releaseflow-domain, Workflow-Architektur); eigene Workflows hängen sich über Consumer-Hooks (`repository_dispatch`) an.
+In ReleaseFlow-Repos sind die Phasen-Workflows und ihre Trigger vorgegeben (releaseflow-domain, references/workflows.md, Workflow-Architektur); eigene Workflows hängen sich über Consumer-Hooks (`repository_dispatch`) an.
 
 ## 5. Bedingte Jobs mit Source-Branch-Filter
 

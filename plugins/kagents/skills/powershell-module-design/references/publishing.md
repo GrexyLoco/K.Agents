@@ -48,5 +48,5 @@ Für GitHub Packages verlangt Microsoft Learn ein Token mit Paketrechten (PAT) a
 
 1. Pester-Tests lokal und in CI grün
 2. Version festlegen: in ReleaseFlow-Repos bestimmt der Train die Version; der Consumer-Hook liefert sie in `client_payload.version` und das Skript schreibt sie vor dem Packen nach `ModuleVersion`
-3. Veröffentlichen im Consumer-Workflow auf `repository_dispatch` mit Typ `releaseflow-stable` (Muster: releaseflow-domain, Consumer-Hook-Pattern)
+3. Veröffentlichen im Consumer-Workflow auf `repository_dispatch` mit Typ `releaseflow-stable` (Muster: releaseflow-domain, references/consumer-setup.md, Consumer-Hook-Pattern)
 4. Keine Tags und keine GitHub Releases von Hand: die setzt ReleaseFlow

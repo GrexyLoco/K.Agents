@@ -12,12 +12,6 @@ BeforeAll {
     $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $script:Plugin = Join-Path $script:RepoRoot 'plugins' 'kagents'
 
-    # Skills, die schon vor #318 groesser als 150 Zeilen / 4.500 Zeichen waren. Sie
-    # werden in #318 nicht geteilt und duerfen nicht wachsen; Aufteilung: #327.
-    $script:Ratchet = @{
-        'releaseflow-domain'          = @{ Lines = 297; Chars = 15083 }
-    }
-
     # Startlast je Agent beim Train-Start 82c7f4f: Zeichen aller unter 'skills:'
     # genannten SKILL.md plus Agent-Koerper (LF). Einmalig gemessen mit
     # scripts/Measure-SkillLoad.ps1 -Ref 82c7f4f; im CI ist 82c7f4f nicht ausgecheckt.
@@ -93,8 +87,10 @@ Describe 'Geprueft wird der echte Plugin-Stand (#318)' {
 }
 
 Describe 'Skill-Groesse (#318)' {
-    It 'jede SKILL.md hat hoechstens 150 Zeilen und 4.500 Zeichen (Ratchet-Skills: nicht groesser als ihr Stand)' {
-        @(Get-SkillSizeViolation -PluginRoot $script:Plugin -Ratchet $script:Ratchet) | Should -BeNullOrEmpty
+    # Seit #327 ohne Ausnahme: kein Skill steht mehr im Ratchet. Das Ratchet bleibt
+    # in Get-SkillSizeViolation und wird am Fixture unten geprueft.
+    It 'jede SKILL.md hat hoechstens 150 Zeilen und 4.500 Zeichen' {
+        @(Get-SkillSizeViolation -PluginRoot $script:Plugin -Ratchet @{}) | Should -BeNullOrEmpty
     }
 
     It 'meldet eine zu grosse SKILL.md, einen gewachsenen Ratchet-Skill und einen verwaisten Ratchet-Eintrag' {
