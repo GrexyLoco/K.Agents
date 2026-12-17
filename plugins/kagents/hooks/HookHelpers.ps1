@@ -374,16 +374,17 @@ function Get-DestructivePattern {
     if ($PowerShell) { $rootDelete = try { Test-PowerShellRootDelete -Command $Command } catch { Test-PowerShellRootDeleteText -Command $Command } }
     $hasHint = $Expanded -or $rootDelete -or (Test-DestructiveHint -Command $Command)
     $hasConstant = $PowerShell -and -not $Expanded -and (Test-ConstantHint -Command $Command)
+    $constants = @{ Work = 0 }
     if (-not $hasHint -and -not $hasConstant) { return '' }
     try {
         $name = ''
         if ($hasHint) {
             Import-HookLibrary -LibraryName 'BashCommand.ps1', 'ExecutedCommand.ps1', 'DestructiveCommand.ps1'
-            $name = Find-DestructiveCommand -Command $Command -PowerShell:$PowerShell -RootDelete:$rootDelete -Expanded:$Expanded
+            $name = Find-DestructiveCommand -Command $Command -PowerShell:$PowerShell -RootDelete:$rootDelete -Expanded:$Expanded -Constants $constants
         }
         if (-not $name -and $hasConstant) {
             Import-HookLibrary -LibraryName 'DestructiveCommand.ps1'
-            $name = Find-ConstantCommand -Command $Command
+            $name = Find-ConstantCommand -Command $Command -State $constants
         }
         "$name"
     } catch {
@@ -630,22 +631,48 @@ function Get-PowerShellCommandTarget {
     [pscustomobject]@{ Recurse = $recurse; Force = $force; WhatIf = $whatIf; Targets = $targets.ToArray(); Filtered = $filtered }
 }
 
+function Get-FixedText {
+    <#
+    .SYNOPSIS
+        Liefert den Text einer Zeichenkette, auch in Klammern, $( ), mit [string] davor oder als Summe fester Texte (#326).
+        $null bei jedem anderen Ausdruck. In "...$x..." bleiben Variablen als Text stehen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][System.Management.Automation.Language.Ast]$Ast)
+
+    # a + b + c steht im Syntaxbaum als ((a + b) + c): von rechts sammeln, der Stapel liefert die Teile wieder von links
+    $parts = [System.Collections.Generic.Stack[string]]::new()
+    while ($Ast) {
+        if ($Ast -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+            $Ast -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) { return ($Ast.Value + (-join $parts)) }
+        $Ast = if ($Ast -is [System.Management.Automation.Language.ParenExpressionAst]) { $Ast.Pipeline.GetPureExpression() }
+        elseif ($Ast -is [System.Management.Automation.Language.SubExpressionAst]) {
+            if ($Ast.SubExpression.Statements.Count -eq 1 -and $Ast.SubExpression.Statements[0] -is [System.Management.Automation.Language.PipelineBaseAst]) { $Ast.SubExpression.Statements[0].GetPureExpression() }
+        } elseif ($Ast -is [System.Management.Automation.Language.ConvertExpressionAst]) { if ($Ast.Type.TypeName.FullName -match '^(?:System\.)?String$') { $Ast.Child } }
+        elseif ($Ast -is [System.Management.Automation.Language.BinaryExpressionAst] -and $Ast.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus) {
+            $right = Get-FixedText -Ast $Ast.Right
+            if ($null -ne $right) { $parts.Push($right); $Ast.Left }
+        }
+    }
+    $null
+}
+
 function Get-NestedPowerShellText {
     <#
     .SYNOPSIS
         Liefert den Skripttext, den pwsh/powershell -Command/-EncodedCommand oder Invoke-Expression/iex
-        mit einer konstanten Zeichenkette ausfuehrt, sonst $null.
+        mit festem Text (Get-FixedText) ausfuehrt, sonst $null.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][System.Management.Automation.Language.CommandAst]$Command, [Parameter(Mandatory)][bool]$IsInterpreter)
 
     $elements = $Command.CommandElements
-    $constType = [System.Management.Automation.Language.StringConstantExpressionAst]
-    $expType = [System.Management.Automation.Language.ExpandableStringExpressionAst]
     $textOf = {
         param($e)
-        if ($e -is $constType -or $e -is $expType) { $e.Value } else { $e.Extent.Text }
+        $fixed = Get-FixedText -Ast $e
+        if ($null -ne $fixed) { $fixed } else { $e.Extent.Text }
     }
     if (-not $IsInterpreter) {
         # Invoke-Expression / iex: erstes positionales Element oder -Command
@@ -655,8 +682,7 @@ function Get-NestedPowerShellText {
                 if ('command'.StartsWith($el.ParameterName.ToLowerInvariant()) -and $el.Argument) { return (& $textOf $el.Argument) }
                 continue
             }
-            if ($el -is $constType -or $el -is $expType) { return $el.Value }
-            return $null
+            return (Get-FixedText -Ast $el)
         }
         return $null
     }
@@ -695,6 +721,84 @@ function Get-NestedPowerShellText {
         }
     }
     $null
+}
+
+function Remove-QuoteCharacter {
+    <#
+    .SYNOPSIS
+        Entfernt alle Anfuehrungszeichen, auch typografische, und Backticks: Invoke-'Expression' und ie`x werden zum reinen Namen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Aendert nur Text im Speicher')]
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+
+    $Text -replace '["''`\u2018-\u201f]'
+}
+
+function Test-ExecutedTextHint {
+    <#
+    .SYNOPSIS
+        Billige Vorpruefung fuer Get-ExecutedPowerShellText: kann im Text ein Name stehen, der Text ausfuehrt?
+    .DESCRIPTION
+        Nie enger als der aufgeloeste Name (#326): PowerShell uebernimmt dafuer jedes Zeichen aus dem Text und laesst nur
+        Anfuehrungszeichen weg. Andere Zeichen entstehen nur hinter einem Backtick ("`u{69}ex" ist iex), dann gilt immer $true.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+
+    $Text.Contains('`') -or (Remove-QuoteCharacter -Text $Text) -match 'iex|invoke-expression|pwsh|powershell|scriptblock'
+}
+
+function Get-ScriptBlockText {
+    <#
+    .SYNOPSIS
+        Liefert den festen Text aus [scriptblock]::Create('...'), $null bei jedem anderen Methodenaufruf.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][System.Management.Automation.Language.InvokeMemberExpressionAst]$Ast)
+
+    if ($Ast.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and $Ast.Expression.TypeName.FullName -match '^(?:(?:System\.)?Management\.Automation\.)?ScriptBlock$' -and
+        $Ast.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $Ast.Member.Value -eq 'Create' -and $null -ne $Ast.Arguments) { Get-FixedText -Ast $Ast.Arguments[0] }
+}
+
+function Get-ExecutedPowerShellText {
+    <#
+    .SYNOPSIS
+        Liefert die festen Texte, die ein PowerShell-Befehl als PowerShell ausfuehrt: iex '...', pwsh -c '...', '...' | iex und
+        [scriptblock]::Create('...') (#326).
+    .DESCRIPTION
+        Ein Scriptblock zaehlt schon beim Erzeugen: ob er ueber &, .Invoke(), eine Variable oder Invoke-Command laeuft, ist gleich.
+        Es gilt der aufgeloeste Name, nicht der Text: ie`x und i'e'x sind auch iex.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][System.Management.Automation.Language.Ast]$Ast)
+
+    if (-not (Test-ExecutedTextHint -Text $Ast.Extent.Text)) { return }
+    $isWanted = { param($n) $n -is [System.Management.Automation.Language.PipelineAst] -or $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }
+    foreach ($node in $Ast.FindAll($isWanted, $true)) {
+        if ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) { Get-ScriptBlockText -Ast $node; continue }
+        $previous = $null
+        foreach ($element in $node.PipelineElements) {
+            $name = if ($element -is [System.Management.Automation.Language.CommandAst]) { "$($element.GetCommandName())" } else { '' }
+            $isInterpreter = $name -match '(?i)(?:^|[\\/])(?:pwsh|powershell)(?:\.exe)?$'
+            if ($isInterpreter -or $name -match '^(?i:(?:Microsoft\.PowerShell\.Utility\\)?(?:invoke-expression|iex))$') {
+                $nested = Get-NestedPowerShellText -Command $element -IsInterpreter $isInterpreter
+                if (-not $nested -and -not $isInterpreter) {
+                    # '...' | iex und echo '...' | iex
+                    $source = if ($previous -is [System.Management.Automation.Language.CommandExpressionAst]) { $previous.Expression }
+                    elseif ($previous -is [System.Management.Automation.Language.CommandAst] -and $previous.CommandElements.Count -eq 2 -and
+                        "$($previous.GetCommandName())" -in 'echo', 'Write-Output') { $previous.CommandElements[1] }
+                    $nested = Get-FixedText -Ast $source
+                }
+                if ($nested) { $nested }
+            }
+            $previous = $element
+        }
+    }
 }
 
 function Test-PowerShellRootDeleteText {
@@ -1104,8 +1208,6 @@ function Test-PowerShellRootDeleteAst {
     $text = $Command
     try {
         $deletePattern = '^(?i:(?:Microsoft\.PowerShell\.Management\\)?(?:remove-item|rm|ri|del|rd|rmdir|erase))$'
-        $interpreterPattern = '(?i)(?:^|[\\/])(?:pwsh|powershell)(?:\.exe)?$'
-        $iexPattern = '^(?i:(?:Microsoft\.PowerShell\.Utility\\)?(?:invoke-expression|iex))$'
 
         # Position jedes Befehls in seiner Pipeline einmal berechnen (linear).
         $pipeIndex = [System.Collections.Generic.Dictionary[System.Management.Automation.Language.Ast, int]]::new()
@@ -1127,27 +1229,16 @@ function Test-PowerShellRootDeleteAst {
                 if ($info.Targets.Count -gt 0) { continue }
                 # Keine eigenen Ziele: die direkt vorgeschaltete Stufe liefert sie (ungefilterter Wurzelinhalt).
                 if ($pipeline -and $index -ge 1 -and (Test-ProducesRootListing -Ast $pipeline.PipelineElements[$index - 1])) { return $true }
-                continue
-            }
-
-            if ($Depth -ge 3) { continue }
-            $isInterpreter = $name -match $interpreterPattern
-            if ($isInterpreter -or $name -match $iexPattern) {
-                $nested = Get-NestedPowerShellText -Command $cmd -IsInterpreter $isInterpreter
-                if (-not $nested -and -not $isInterpreter -and $pipeline -and $index -ge 1) {
-                    $prev = $pipeline.PipelineElements[$index - 1]
-                    if ($prev -is [System.Management.Automation.Language.CommandExpressionAst] -and
-                        $prev.Expression -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
-                        $nested = $prev.Expression.Value
-                    }
-                }
-                if ($nested -and (Test-PowerShellRootDeleteAst -Command $nested -Depth ($Depth + 1))) { return $true }
             }
         }
-        # [IO.Directory]::Delete(<Ordner>, $true). Ohne zweites Argument loescht die Methode nur leere Ordner (#315)
+        if ($Depth -lt 3) {
+            foreach ($nested in @(Get-ExecutedPowerShellText -Ast $ast)) { if ($nested -and (Test-PowerShellRootDeleteAst -Command $nested -Depth ($Depth + 1))) { return $true } }
+        }
+        # [IO.Directory]::Delete(<Ordner>, $true). Ohne zweites Argument loescht die Methode nur leere Ordner (#315). [Directory]
+        # gibt es nur mit using namespace System.IO, sonst scheitert der Befehl: das using selbst braucht keine Pruefung (#326)
         if ($Command -match 'directory\]::\s*["'']?delete') {
             foreach ($call in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static }, $true)) {
-                if ($call.Expression.Extent.Text -notmatch '^\[(?:System\.)?IO\.Directory\]$' -or $call.Member.Extent.Text.Trim('"', "'") -ne 'Delete') { continue }
+                if ($call.Expression.Extent.Text -notmatch '^\[(?:(?:System\.)?IO\.)?Directory\]$' -or $call.Member.Extent.Text.Trim('"', "'") -ne 'Delete') { continue }
                 if (@($call.Arguments).Count -lt 2 -or $call.Arguments[1].Extent.Text -match '^(?:\$false|0)$') { continue }
                 foreach ($t in @(Get-PowerShellPathString -Ast $call.Arguments[0])) { if (Test-RootPathText -Path $t) { return $true } }
             }
@@ -1194,8 +1285,8 @@ function Test-PowerShellRootDelete {
         Get-ChildItem/Get-Item auf eine Wurzel ohne -Filter/-Include/-Exclude. Zwischen- oder
         Filterstufen (Where-Object usw.) lassen den Aufruf zu.
 
-        Auch konstante Skripttexte von pwsh/powershell -Command/-EncodedCommand und Invoke-Expression/iex
-        werden ausgewertet (Tiefe 3). Laesst sich der Text nicht parsen, wird der teilweise AST genutzt
+        Auch konstante Skripttexte von pwsh/powershell -Command/-EncodedCommand, Invoke-Expression/iex und
+        [scriptblock]::Create werden ausgewertet (Tiefe 3). Laesst sich der Text nicht parsen, wird der teilweise AST genutzt
         und zusaetzlich eine Textpruefung als Rueckfall.
     .OUTPUTS
         System.Boolean — $true, wenn der Befehl blockiert werden soll.

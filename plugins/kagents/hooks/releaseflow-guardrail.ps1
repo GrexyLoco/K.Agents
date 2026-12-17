@@ -18,6 +18,7 @@
     ausgecheckte (#315). Das Loeschen eines Branches ist kein Push. Einen Push auf master/main haelt dieser Hook nicht auf, das
     ist Sache der GitHub-Rulesets.
     'gh pr merge' fragt das Repo ab, das auch gh naehme: --repo vor GH_REPO vor dem Repo im Arbeitsordner (#315).
+    GH_REPO zaehlt, wie der Befehl es davor mit festem Wert setzt oder entfernt, auch mit Set-Item oder Remove-Item Env:GH_REPO (#326).
     Der Arbeitsordner darf ein Unterordner des Repos sein.
 
     Geprueft werden nur Befehle, die ausgefuehrt wuerden (#304, Get-ExecutedCommand in ExecutedCommand.ps1), auch
@@ -198,10 +199,11 @@ function Get-PushedBranch {
     <#
     .SYNOPSIS
         Liefert die Branches, nach denen Check 0 einen Push beurteilt (#315). 'HEAD' steht fuer den ausgecheckten Branch,
-        ein Name mit * fuer alle lokalen Branches, auf die er passt.
+        ein Name mit * fuer alle lokalen Branches, auf die er passt, ':fix/*' fuer das Muster selbst.
     .DESCRIPTION
         Es zaehlt das Ziel jeder Angabe: x, +x, quelle:ziel, refs/heads/x. --all, --mirror und ':' meinen alle lokalen Branches.
-        Loeschen (--delete x, :x) schiebt nichts und liefert nichts. Bei quelle:ziel mit * zaehlt der feste Anfang. Nimmt das Ziel nicht an Check 0 teil (HEAD:master), zaehlt die Quelle: sonst kaeme ein
+        Loeschen (--delete x, :x) schiebt nichts und liefert nichts. Bei quelle:ziel mit * zaehlt das Muster auch ohne lokalen
+        Branch, der passt. Nimmt das Ziel nicht an Check 0 teil (HEAD:master), zaehlt die Quelle: sonst kaeme ein
         feature/* im Freeze auf diesem Weg in den Zug. Was eine Variable offen laesst, zaehlt wie ohne Angabe.
     #>
     [CmdletBinding()]
@@ -227,9 +229,9 @@ function Get-PushedBranch {
         $names = @(foreach ($name in $target, $source) { $name -replace '^(?:refs/)?heads/', '' -replace '^(?:@|head)$', 'HEAD' })
         if ($cut -ge 0 -and $value.Contains('*')) {
             $names = @($names[0], ($names[1] -replace '^refs/remotes/[^/]+/', ''))
-            # feature/* steht hier als 'feature/', ein Name mit * meint nur die lokalen Branches
+            # Der Doppelpunkt davor trennt das Muster von einem Namen mit *, der nur die lokalen Branches meint
             $fixed = @($names -match $script:TrainBranchPattern)
-            if ($fixed.Count -gt 0) { $fixed[0] -replace '\*.*$', '' } elseif ($word.Dynamic) { 'HEAD' } else { $names }
+            if ($fixed.Count -gt 0) { ':' + $fixed[0] } elseif ($word.Dynamic) { 'HEAD' } else { $names }
         } elseif ($names[0] -match $script:TrainBranchPattern -or $names[0] -eq 'HEAD') { $names[0] }
         elseif ($word.Dynamic) { 'HEAD' }
         elseif ($names[0].Contains('*')) { $names[0] }
@@ -356,7 +358,7 @@ function Get-GuardedCall {
         $result = Get-ExecutedCommand -Command $Command -PowerShell:$PowerShell
         $calls = @(
             foreach ($item in $result.Commands) {
-                # GH_REPO (#315): im Befehl gesetzt oder entfernt, sonst aus der Umgebung. '$' steht fuer einen unbekannten Wert
+                # GH_REPO (#315, #326): im Befehl gesetzt oder entfernt, sonst aus der Umgebung. '$' steht fuer einen unbekannten Wert
                 $assigned = $item.Environment['GH_REPO']
                 $repo = if (-not $assigned) { $env:GH_REPO } elseif ($assigned.Dynamic) { '$' } else { $assigned.Value }
                 if ($item.Name -eq 'git') { Get-GitPushCall -Arguments $item.Arguments -Cwd $Cwd }
@@ -463,9 +465,9 @@ function Invoke-ReleaseFlowGuard {
     # =========================================================
     foreach ($path in @($calls | Where-Object { $_.Kind -eq 'push' } | ForEach-Object { $_.Path } | Select-Object -Unique)) {
         $named = @($calls | Where-Object { $_.Kind -eq 'push' -and $_.Path -eq $path } | ForEach-Object { $_.Branches } | Select-Object -Unique)
-        $local = @(if ($named -like '*[*]*') { try { & git -C $path for-each-ref '--format=%(refname:lstrip=2)' refs/heads 2>$null } catch { $null = $_ } })
+        $local = @(if ($named -match '^(?!:).*\*') { try { & git -C $path for-each-ref '--format=%(refname:lstrip=2)' refs/heads 2>$null } catch { $null = $_ } })
         $pushed = @(foreach ($name in $named) {
-                if ($name -ceq 'HEAD') { $branches[$path] } elseif ($name.Contains('*')) { $local -like ($name -replace '([\[\]?`])', '`$1') } else { $name }
+                if ($name -ceq 'HEAD') { $branches[$path] } elseif ($name.StartsWith(':')) { $name.Substring(1) } elseif ($name.Contains('*')) { $local -like ($name -replace '([\[\]?`])', '`$1') } else { $name }
             }) -match $script:TrainBranchPattern
         if ($pushed.Count -eq 0) { continue }
         # feature/* zuerst: nur das blockiert nach dem Freeze
