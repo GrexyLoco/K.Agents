@@ -61,7 +61,7 @@ Polling: CI ~2 Min nach Commit prüfen, dann alle ≥ 5 Min; Phase-Progression ~
 | Manuell Tags erstellen (`git tag`, `gh release create`) | Korrumpiert Tag-Sequenz, bricht Smart Tags |
 | Promo-PR (dev→release oder release→master) selbst anlegen oder mergen | ReleaseFlow legt sie selbst an; Merge nur auf ausdrücklichen Befehl des Users, sonst Phase-Gate übersprungen |
 | Direkt auf `master`, `release/*` pushen | Push-Sentinel → Audit-Issue |
-| PR von `feature/*` auf `release/v*` | Kein Guard blockiert; G5 (Action) verbietet ihn, läuft dabei aber nicht; Code landet ohne Tag und Prüfung im Release-Branch |
+| PR von `feature/*` auf `release/v*` | Kein Guard blockiert; G5 (Action) verbietet ihn, läuft dabei aber nicht; Code landet ohne Tag und Guardrail-Prüfung im Release-Branch |
 | Branch ohne Prefix `feature/` oder `fix/` erstellen | branch-prefix-guard blockiert PR |
 | Auf `feature/*` oder `fix/*` pushen ohne aktiven Train | `releaseflow-guardrail`-Hook blockiert; Fehlermeldung enthält Fix-Befehl |
 
