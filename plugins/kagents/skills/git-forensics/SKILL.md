@@ -9,136 +9,33 @@ description: "Git-Historie mit blame, bisect und pickaxe. Laden bei der Frage, w
 
 Dieses Skill behandelt systematische Git-Analyse um herauszufinden, wann Änderungen eingeführt wurden, welche Issues sie betreffen und wie sie zusammenhängen. Es umfasst Conventional Commits Enforcement und automatische Changelog-Generierung.
 
-## 1.2 ReleaseFlow-Branching-Kontext
+## 1.2 Workflow
 
-K.Actions.ReleaseFlow nutzt ein standardisiertes Branching-Modell:
+1. **Frage verstehen:** Wann? Wer? Warum? Welches Issue?
+2. **Passende Methode:** blame, log, bisect, diff wählen
+3. **Analyse:** Git-Befehle ausführen
+4. **Ergebnis:** Commit, Autor, Datum, Issue-Referenz dokumentieren
+5. **Bei Bedarf:** Handoff an Developer für Fix
 
-### 1.2.1 Branch-Struktur
-```
-feature/* → dev/vX.Y.Z (Alpha-Phase)
-fix/*     → dev/vX.Y.Z oder release/vX.Y.Z (Alpha/Beta)
-dev/vX.Y.Z → release/vX.Y.Z (Feature-Freeze Promotion)
-release/vX.Y.Z → main (Stable-Release)
-```
+## 1.3 Kernbefehle
 
-### 1.2.2 Tag-Typen
-- **Alpha:** `vX.Y.Z-alphaN` (instabil, Development)
-- **Beta:** `vX.Y.Z-betaN` (pre-release Testing)
-- **Freeze:** `vX.Y.Z-freeze` (Feature-Freeze Markierung)
-- **Stable:** `vX.Y.Z` (Release-Tag)
-- **Smart Tags:** `vX`, `vX.Y`, `latest` (automatisch verschoben bei Stable-Release)
-
-### 1.2.3 Release-Train Analyse
 ```bash
-# Commits im Release-Train finden
-git log --all --grep="dev/v" --oneline
-
-# Zwischen Release-Versions
-git log vX.Y.Z-freeze..release/vX.Y.Z
-```
-
-Freeze-Tags markieren den Feature-Freeze-Punkt. Backflow PRs (`main` → offene `dev/*`) nach Stable-Release prüfen.
-
-## 1.3 Analysemethoden
-
-### 1.3.1 „Wann kam diese Änderung rein?"
-
-**Pickaxe (Suche nach Code-Änderung):**
-```bash
+# Wann kam der Text rein? (Pickaxe)
 git log --all -S "searchtext" --oneline --date=short --format="%h %ad %s"
-```
 
-Findet alle Commits, die die Zeile hinzugefügt oder entfernt haben.
-
-**Log mit Commit-Messages:**
-```bash
-git log --all --grep="suchtext" --oneline
-```
-
-Sucht in Commit-Message nach Keyword.
-
-**Blame für spezifische Zeile:**
-```bash
+# Wer änderte diese Zeile zuletzt?
 git blame -L 42,42 path/to/file.cs
-```
 
-Zeigt wer zuletzt diese Zeile geändert hat.
-
-**Follow mit Renames:**
-```bash
-git log --follow -p path/to/file.cs
-```
-
-Trackt Datei auch wenn sie umbenannt wurde.
-
-### 1.3.2 „Seit wann existiert dieser Bug?"
-
-**Automatischer Bisect:**
-```bash
+# Seit wann existiert der Bug? (automatischer Bisect)
 git bisect start
 git bisect bad HEAD
 git bisect good v1.0.0
 git bisect run dotnet test --filter "TestName"
 ```
 
-Bisect findet automatisch den ersten Bad-Commit durch Binärsuche.
-
-**Manueller Bisect:**
-```bash
-git bisect start
-git bisect bad
-git bisect good abc123
-# Test und prüfen
-git bisect good  # oder git bisect bad
-# ... bis Commit gefunden
-```
-
-### 1.3.3 „Welches Issue/PR hat das eingeführt?"
-
-1. Commit via `git blame` oder `git log -S` finden
-2. Commit-Message auf Issue-Referenzen prüfen (`#42`, `fixes #42`)
-3. PR suchen, der diesen Commit enthält: `gh pr list --search <sha> --state merged` oder `gh api "repos/{owner}/{repo}/commits/<sha>/pulls"` (Endpunkt in Anführungszeichen, sonst scheitert PowerShell an den Klammern)
-4. Issue aus PR-Beschreibung oder Linked Issues extrahieren
-
-### 1.3.4 „Was hat sich zwischen Releases geändert?"
-
-```bash
-# Commits zwischen Tags
-git log --oneline v1.0.0..v1.1.0
-
-# Nur Dateien die geändert wurden
-git diff --stat v1.0.0..v1.1.0
-
-# Änderungen gruppiert nach Autor
-git shortlog v1.0.0..v1.1.0
-
-# Nur feat und fix Commits
-git log --oneline v1.0.0..v1.1.0 --grep="^feat"
-git log --oneline v1.0.0..v1.1.0 --grep="^fix"
-```
-
-### 1.3.5 „Wer hat zuletzt an dieser Datei gearbeitet?"
-
-```bash
-# Letzte 10 Änderungen an einer Datei
-git log --follow --oneline -10 path/to/file.cs
-
-# Autoren-Statistik
-git shortlog -sn --all -- path/to/file.cs
-```
-
 ## 1.4 Conventional Commits
 
-### 1.4.1 Format (Pflicht, Hook commit-msg.ps1)
-```
-<type>(<scope>): <beschreibung, klein beginnend>
-
-- <was geändert, warum>
-
-Ref #<issue>
-```
-
-Beispiel:
+Format (Pflicht, Hook commit-msg.ps1):
 <!-- commit-msg-example -->
 ```
 feat(api): benutzer-endpoint mit pagination
@@ -148,103 +45,28 @@ feat(api): benutzer-endpoint mit pagination
 Ref #42
 ```
 
-### 1.4.2 Types und SemVer
-
-| Type | Beschreibung | SemVer | Changelog |
-|------|-------------|--------|-----------|
-| `feat` | Neues Feature | MINOR | Added |
-| `fix` | Bugfix | PATCH | Fixed |
-| `docs` | Nur Dokumentation | — | (skip) |
-| `style` | Formatierung, kein Code-Change | — | (skip) |
-| `refactor` | Weder Feature noch Fix | — | Changed |
-| `perf` | Performance-Verbesserung | PATCH | Changed |
-| `test` | Tests hinzufügen/ändern | — | (skip) |
-| `chore` | Build, Dependencies | — | (skip) |
-| `ci` | CI/CD Konfiguration | — | (skip) |
-
-### 1.4.3 Scopes (projektspezifisch)
-
-- **Modules:** `blazor`, `maui`, `api`, `efcore`, `aspire`
-- **Automation:** `ci`, `cd`, `actions`, `github`
-- **Scripting:** `ps`, `pwsh` (PowerShell)
-- **Infrastructure:** `infra`, `azure`, `docker`
-- **Documentation:** `docs`
-
-### 1.4.4 Breaking Changes
-
-<!-- commit-msg-example -->
-```
-feat(api)!: fehlerformat auf rfc 7807 umgestellt
-
-- /api/users liefert ProblemDetails statt ErrorResponse
-
-BREAKING CHANGE: Client-Code auf ProblemDetails umstellen.
-```
-
-Nutze `!` vor dem Doppelpunkt oder `BREAKING CHANGE:` Footer für MAJOR-Version.
-
-### 1.4.5 Commit-Message-Qualität Validierung
-
 **Verboten:**
 - „fix", „update", „changes", „stuff", „wip" als alleinige Message
 - Commits ohne Type-Prefix
 - Scope fehlt bei Monorepo-Änderungen
 - Breaking Changes ohne `!` oder `BREAKING CHANGE:` Footer
 
-**Gut** (Kopfzeilen):
-- `feat(blazor): benutzer-tabelle mit sortierung`
-- `fix(api): null-reference bei leerem query-parameter`
-- `chore(ci): build-cache für nuget-pakete aktiviert`
-
 ## 1.5 Changelog-Generierung
 
-Commits ab dem letzten Stable-Tag (ohne `-alphaN`, `-betaN`, `-freeze`):
+Regeln, Tag-Muster und git-Befehle stehen nur im Skill `release-notes-patterns`, [references/changelog.md](../release-notes-patterns/references/changelog.md). Hier nicht wiederholen.
 
-```bash
-last=$(git describe --tags --abbrev=0 --match 'v*.*.*' --exclude '*-*')
-git log "$last..HEAD" --no-merges --format='%h %s'
-```
-
-```markdown
-## [1.2.0] - 2026-03-21
-
-### Breaking Changes
-- `/api/v1/legacy` entfernt (#40)
-
-### Added
-- Benutzer-Export als CSV (#42)
-
-### Changed
-- API-Fehler als RFC 7807 Problem Details (#43)
-
-### Fixed
-- Datumsformat in der Benutzeransicht (#44)
-```
-
-**Kategorisierung** (Keep a Changelog, Details: Skill `release-notes-patterns`):
-1. Breaking Changes (`!`, `BREAKING CHANGE:`) immer oben
-2. `feat` → Added, `fix` → Fixed
-3. `perf`, sichtbares `refactor` → Changed
-4. Issue-Referenzen verlinken
-
-## 1.6 Workflow
-
-1. **Frage verstehen:** Wann? Wer? Warum? Welches Issue?
-2. **Passende Methode:** blame, log, bisect, diff wählen
-3. **Analyse:** Git-Befehle ausführen
-4. **Ergebnis:** Commit, Autor, Datum, Issue-Referenz dokumentieren
-5. **Bei Bedarf:** Handoff an Developer für Fix
-
-## 1.7 Related Skills
-
-- conventional-commits
-- releaseflow-domain
-- release-notes-patterns
-
-## 1.8 Regeln
+## 1.6 Regeln
 
 - Ergebnisse immer mit **konkreten Commits** belegen (SHA, Datum, Autor)
 - Keine Vermutungen — nur Git-Historie zeigen
 - Bisect: Reproduzierbaren Test-Befehl dokumentieren
 - Conventional Commits durchsetzen in Code Reviews
 - Keine Code-Fixes selbst implementieren
+
+## 1.7 Referenzen
+
+- [references/analysis-methods.md](references/analysis-methods.md): Pickaxe, Log, Blame, Rename-Follow, manueller Bisect, Issue/PR zum Commit, Diff zwischen Releases, Autoren-Statistik; lesen bei jeder Analyse über den Kernbefehlen hinaus
+- [references/release-train.md](references/release-train.md): ReleaseFlow-Branches, Tag-Typen, Release-Train-Analyse; lesen bei Fragen zu Branches, Tags oder Freeze
+- [references/commit-conventions.md](references/commit-conventions.md): Types mit SemVer, Scopes, Breaking Changes, Qualitätsprüfung; lesen beim Prüfen von Commits
+- [release-notes-patterns/references/changelog.md](../release-notes-patterns/references/changelog.md): Changelog aus Commits erzeugen; lesen vor jedem Changelog
+- Verwandte Skills: `conventional-commits`, `releaseflow-domain`, `release-notes-patterns`
