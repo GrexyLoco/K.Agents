@@ -35,7 +35,16 @@ git bisect run dotnet test --filter "TestName"
 
 ## 1.4 Conventional Commits
 
-Format (Pflicht, Hook commit-msg.ps1):
+Vorlage (Pflicht, Hook commit-msg.ps1):
+```
+<type>(<scope>): <beschreibung, klein beginnend>
+
+- <was geändert, warum>
+
+Ref #<issue>
+```
+
+Beispiel:
 <!-- commit-msg-example -->
 ```
 feat(api): benutzer-endpoint mit pagination

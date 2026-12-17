@@ -48,7 +48,7 @@ Separate Handler pro Projekttyp in `Functions/Private/Handlers/`:
 - CI-Scripts (`.github/scripts/`): Comment-Based Help (`.SYNOPSIS`, `.DESCRIPTION`, `.PARAMETER`, `.OUTPUTS`, `.EXAMPLE`), `[CmdletBinding()]` + `param()`, Outputs via `$env:GITHUB_OUTPUT`
 - Keine `Write-Host` — verwende `Write-Information`, `Write-Verbose`, `Write-Output`
 - Exit-Codes: `exit 0` (Erfolg), `exit 1` (Fehler)
-- Consumer-Hooks: `client_payload` immer validieren (Version/Tag/Phase nicht leer); Commits zurück ins Repo mit Bot-Identität `k-releaseflow[bot]` und `[skip ci]`, damit keine Release-Pipeline neu startet
+- Consumer-Hooks: `client_payload` immer validieren (Version/Tag/Phase nicht leer); Commits zurück ins Repo mit Bot-Identität `k-releaseflow[bot]` (oder eigener Bot in `push_sentinel.allowed_bots`) und `[skip ci]`, damit keine Release-Pipeline neu startet
 
 ## 1.3 Referenzen
 
