@@ -450,7 +450,7 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
             @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/$x"; gh pr merge 12'; Block = $true }
             @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Repo"; gh pr merge 12; $env:GH_REPO = "Owner/Other"; gh pr merge 12'; Block = $true }
             # Ohne $env:X = ... entfernt (#326): danach gilt das Repo im Arbeitsordner, dort blockiert 13 statt 12
-            foreach ($text in 'Remove-Item Env:GH_REPO;', 'Remove-Item -Path Env:\GH_REPO -ErrorAction SilentlyContinue;', 'ri "env:gh_repo" -Force 2>$null;', 'Remove-Item Env:GH_REPO &&',
+            foreach ($text in 'Remove-Item Env:GH_REPO;', 'Remove-Item -Path Env:\GH_REPO -ErrorAction SilentlyContinue;', 'ri "env:GH_REPO" -Force 2>$null;', 'Remove-Item Env:GH_REPO &&',
                 'Set-Item Env:GH_REPO $null;', '[Environment]::SetEnvironmentVariable("GH_REPO", $null);', '[System.Environment]::SetEnvironmentVariable(''GH_REPO'', '''', ''Process'');') {
                 @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 12"; Block = $false }
                 @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 13"; Block = $true }
@@ -472,6 +472,33 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
                 @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 12"; Block = $false }
                 @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 13"; Block = $true }
             }
+            # Nennt eine Stelle GH_REPO auf andere Art, steht das Repo nicht fest: alles wie ohne diese Formen (#326)
+            foreach ($text in '$old = $env:GH_REPO; Remove-Item Env:GH_REPO; gh pr list; Set-Item Env:GH_REPO $old;', 'Remove-Item Env:GH_REPO; Set-Item Env:GH_REPO $x;',
+                'Remove-Item Env:GH_REPO; [Environment]::SetEnvironmentVariable("GH_REPO", $x);', 'Remove-Item Env:GH_REPO; if ($x) { Set-Item Env:GH_REPO Owner/Other };',
+                'Remove-Item Env:GH_REPO; & { Set-Item Env:GH_REPO Owner/Other };', 'Remove-Item Env:GH_REPO; try { Set-Item Env:GH_REPO Owner/Other } catch { };',
+                'Remove-Item Env:GH_REPO; git status && Set-Item Env:GH_REPO Owner/Other;', 'Remove-Item Env:GH_REPO; Set-Item Env:GH_REPO Owner/Other -PassThru;',
+                'Remove-Item Env:GH_REPO; Set-Item -Value Owner/Other -Path Env:GH_REPO;', 'Remove-Item Env:GH_REPO; Set-Item Env:GH_REPO Owner/Other | Out-Null;',
+                'Remove-Item Env:GH_REPO; New-Item Env:GH_REPO -Value Owner/Other;', 'Remove-Item Env:GH_REPO; Set-Content Env:GH_REPO Owner/Other;',
+                'Remove-Item Env:GH_REPO &', 'Set-Item Env:GH_REPO Owner/Repo &', 'Remove-Item Env:GH_REPO && Get-Date &',
+                'Remove-Item Env:GH_REPO; iex "Set-Item Env:GH_REPO Owner/Other";', 'iex "Remove-Item Env:GH_REPO; gh pr list";', 'iex ''if ($x) { Remove-Item Env:GH_REPO; gh pr list }'';',
+                'Remove-Item Env:GH_REPO; $null = [ref]$env:GH_REPO;', 'Remove-Item Env:GH_REPO; [string]$env:GH_REPO = "Owner/Other";', 'Remove-Item Env:GH_REPO; $env:GH_REPO, $b = "Owner/Other", 1;',
+                'Set-Alias ri Get-Item; ri Env:GH_REPO;', 'function Remove-Item { }; Remove-Item Env:GH_REPO;', '$WhatIfPreference = $true; Remove-Item Env:GH_REPO;',
+                'Remove-Item Env:GH_REPO; [Environment]::SetEnvironmentVariable("GH_$x", "Owner/Other");', 'Remove-Item Env:GH_REPO; Set-Item "Env:$n" Owner/Other;',
+                'Remove-Item Env:GH_REPO; . ./umgebung.ps1;', 'Remove-Item Env:GH_REPO; Push-Location ../other;', 'Remove-Item Env:GH_REPO; cd ..;', 'Set-Item Env:GH_REPO Owner/Repo; Get-ChildItem Env: | Remove-Item -Exclude PATH;') {
+                @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 12"; Block = $true }
+                @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 13"; Block = $false }
+            }
+            # Ein Block mit gh kann erst nach der spaeteren Aenderung laufen
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; function f { gh pr merge 12 }; Set-Item Env:GH_REPO Owner/Other; f'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; function f { gh pr merge 12 }; $env:GH_REPO = "Owner/Other"; f'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; $s = { gh pr merge 12 }; $env:GH_REPO = "Owner/Other"; & $s'; Block = $true }
+            @{ Tool = 'Bash'; Repo = 'Owner/Other'; Cmd = 'pwsh -c "Remove-Item Env:GH_REPO; $X; gh pr merge 12"'; Block = $true }
+            # Lesen und feste Werte an oberster Stelle aendern nichts daran, dass das Repo feststeht
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = '$old = $env:GH_REPO; Remove-Item Env:GH_REPO; Write-Output "war $env:GH_REPO"; gh pr merge 12'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = '$old = $env:GH_REPO; Remove-Item Env:GH_REPO; gh pr merge 13'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; if ($x) { gh pr merge 12 }; & { gh pr merge 12 }'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Set-Item Env:GH_REPO Owner/Other; Remove-Item Env:GH_REPO; gh pr merge 13'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = 'Remove-Item Env:GH_REPO; Set-Item Env:GH_REPO Owner/Other; gh pr merge 13'; Block = $false }
         ) {
             $env:GH_REPO = $Repo
             $reason = Invoke-Guard $Cmd $Tool

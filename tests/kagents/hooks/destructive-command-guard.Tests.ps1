@@ -345,6 +345,13 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
         Get-DestructivePattern -Command "`$t = '$pairs `$p = 1'; foreach (`$e in $values) { iex (`$e + `$t) }" -PowerShell | Should -Match 'Grenze'
         $watch.Elapsed.TotalSeconds | Should -BeLessThan 15
     }
+    It 'kennt den Standardwert auch hinter 70 gleichnamigen Parametern (#326)' {
+        $blocks = -join (1..70 | ForEach-Object { "& { param(`$p = './o$_') Remove-Item `$p -Recurse -Force }; " })
+        Get-DestructivePattern -Command "$blocks & { param(`$p = '~') Remove-Item `$p -Recurse -Force }" -PowerShell | Should -Match 'Wurzelpfad'
+        Get-DestructivePattern -Command "$blocks & { param(`$p = './x') Remove-Item `$p -Recurse -Force }" -PowerShell | Should -BeNullOrEmpty
+        # Viele Parameter verdecken nicht, dass der Wert der Variable laengst ersetzt ist
+        Get-DestructivePattern -Command "`$p = '~'; Get-ChildItem `$p; `$p = './bin'; $blocks Remove-Item `$p -Recurse -Force" -PowerShell | Should -BeNullOrEmpty
+    }
     It 'laesst einen einzelnen langen harmlosen Text frei, den iex ausfuehrt: <Name> (#326)' -TestCases @(
         @{ Name = 'direkt'; Wrap = { "iex '$_'" } }
         @{ Name = 'aus einer Variable'; Wrap = { "`$t = '$_'; iex `$t" } }

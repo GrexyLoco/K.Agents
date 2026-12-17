@@ -90,11 +90,17 @@ $script:AliasCommands = 'alias', 'set-alias', 'new-alias', 'sal', 'nal'
 # Umgebungsvariablen, deren Wert je Befehl feststehen soll (Environment in Get-ExecutedCommand, #315)
 $script:TrackedVariables = , 'GH_REPO'
 # Dasselbe in PowerShell ohne $env:X = ...: Remove-Item Env:X, Set-Item Env:X wert, SetEnvironmentVariable('X', 'wert') (#326).
-# Nur feste Werte. Alles andere, auch ein Ziel wie 'User', aendert nichts: dann gilt der Wert davor. Die Optionen entfallen vorher.
+# Nur feste Werte, die Optionen entfallen vorher. Diese Formen zaehlen nur, wenn der Wert sicher feststeht (Test-KnownEnvironment).
 $script:EnvironmentOptionPattern = '\s+(?:-(?:Force|(?:ErrorAction|ea)[\s:]+\w+|(?:Literal)?Path|Value)(?=\s|$)|2>\s*\$null)'
-$script:EnvironmentCommandPattern = '^(?:(?:Remove-Item|rm|ri|del|rd|rmdir|erase)\s+["'']?Env:[\\/]?(?<name>\w+)["'']?|' +
+$script:EnvironmentCommandPattern = '^(?:(?:Remove-Item|ri|del|rd|erase)\s+["'']?Env:[\\/]?(?<name>\w+)["'']?|' +
     '(?:Set-Item|si)\s+["'']?Env:[\\/]?(?<name>\w+)["'']?\s+(?<value>["''][^"''$`]*["'']|\$null|\w[\w./:-]*)|' +
     '\[(?:System\.)?Environment\]::SetEnvironmentVariable\(\s*["''](?<name>\w+)["'']\s*,\s*(?<value>["''][^"''$`]*["'']|\$null)\s*(?:,[^,]*\bProcess["'']?\s*)?\))$'
+# Jede Stelle, die den Wert betreffen kann: der Name, ein berechneter Name, alle Variablen (Env:), ein Skript im selben Prozess
+# (. ./x.ps1), ein umbenannter oder nur simulierter Befehl und ein Ordnerwechsel: ohne GH_REPO entscheidet der Ordner, den der
+# Waechter nicht verfolgt
+$script:EnvironmentMentionPattern = '(?i)' + ($script:TrackedVariables -join '|') + '|SetEnvironmentVariable|\benv:[\\/]?(?:\w*[$`*?(\[]|(?!\w))|(?:^|[\n;{}(&|=])\s*\.\s|' +
+    '\b(?:cd|chdir|sl|pushd|popd|Set-Location|Push-Location|Pop-Location)\b|\b(?:set-alias|new-alias|sal|nal)\b|\b(?:alias|function):|' +
+    '\bfunction\s+(?:Remove-Item|Set-Item|ri|si|del|rd|erase)\b|WhatIfPreference|ConfirmPreference|PSDefaultParameterValues'
 # Filter, hinter denen xargs noch dieselben Pfade bekommt. grep und awk waehlen aus und gehoeren nicht dazu.
 $script:PassThroughCommands = 'sort', 'uniq', 'head', 'tail', 'tac', 'cat', 'tee', 'shuf'
 # Lange Optionen von git push (es gibt sie auch mit no- davor) und die davon, deren Wert ein eigenes Wort ist
@@ -334,7 +340,9 @@ function Read-PowerShellCall {
     }
     $text = Join-ExecutedWord -Words $Arguments -From $i
     # pwsh -Command { ... }: die Befehle im Block stehen schon im Syntaxbaum
+    $State.IsProcess = -not $text.Dynamic
     if ($text.Count -gt 0) { Read-NestedText -State $State -Text $text.Value -PowerShell $true -Depth ($Depth + 1) -Dynamic $text.Dynamic -Computed $text.Computed }
+    $State.IsProcess = $false
     ''
 }
 
@@ -844,6 +852,59 @@ function Get-CommandElementWord {
     $current
 }
 
+function Test-KnownEnvironment {
+    <#
+    .SYNOPSIS
+        Prueft, ob nach Remove-Item Env:X, Set-Item Env:X ... der Wert an jeder Stelle eines Textes feststeht (#326).
+    .DESCRIPTION
+        Nur dann, wenn jede Stelle, die X nennt, ein reines Lesen ($env:X) ist oder eine feste Aenderung an oberster Stelle: eine
+        eigene Anweisung oder der Anfang einer Kette mit && und ||, nicht im Hintergrund. Was es auf andere Art nennt (if, try, iex,
+        ein anderes Cmdlet, ein unbekannter Wert), muss hier niemand kennen: dann zaehlen diese Formen im ganzen Text nicht.
+    .PARAMETER Assignments
+        Die Aenderungen aus Read-PowerShellText.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][System.Management.Automation.Language.Ast]$Ast, [Parameter(Mandatory)][AllowEmptyString()][string]$Text, [Parameter(Mandatory)][object[]]$Assignments)
+
+    $known = [System.Collections.Generic.List[object]]::new()
+    $lastChange = 0
+    foreach ($assignment in $Assignments) {
+        $node = $assignment.Node
+        if ($assignment.Value) {
+            if ($node.Background) { return $false }
+            while ($node.Parent -is [System.Management.Automation.Language.PipelineChainAst] -and $node.Parent.LhsPipelineChain -eq $node) { $node = $node.Parent; if ($node.Background) { return $false } }
+        } elseif ($node.Operator -ne [System.Management.Automation.Language.TokenKind]::Equals -or $node.Right -isnot [System.Management.Automation.Language.CommandExpressionAst] -or
+            $node.Right.Extent.Text -notmatch '^(?:"[^"$`]*"|''[^'']*''|\$null)$') { return $false }
+        if ($node.Parent -isnot [System.Management.Automation.Language.NamedBlockAst] -or -not $node.Parent.Unnamed -or $node.Parent.Parent -ne $Ast) { return $false }
+        $known.Add($assignment.Node.Extent)
+        $lastChange = [math]::Max($lastChange, $assignment.Node.Extent.StartOffset)
+    }
+    foreach ($node in $Ast.FindAll({ $true }, $true)) {
+        if ($node -is [System.Management.Automation.Language.VariableExpressionAst]) {
+            if (-not $node.VariablePath.IsDriveQualified) { continue }
+            # Reines Lesen: kein Ziel einer Zuweisung oder Schleife, kein [ref], kein ++
+            for ($parent = $node.Parent; $parent; $parent = $parent.Parent) {
+                if ($parent -is [System.Management.Automation.Language.ConvertExpressionAst] -or $parent -is [System.Management.Automation.Language.UnaryExpressionAst] -or
+                    ($parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Extent.EndOffset -le $parent.Left.Extent.EndOffset) -or
+                    ($parent -is [System.Management.Automation.Language.ForEachStatementAst] -and $parent.Variable -eq $node)) { break }
+            }
+            if (-not $parent) { $known.Add($node.Extent) }
+        } elseif ((($node -is [System.Management.Automation.Language.ScriptBlockAst] -and $node -ne $Ast) -or $node -is [System.Management.Automation.Language.TrapStatementAst] -or
+                (($node -is [System.Management.Automation.Language.PipelineAst] -or $node -is [System.Management.Automation.Language.PipelineChainAst]) -and $node.Background)) -and
+            $node.Extent.StartOffset -lt $lastChange -and $node.Extent.Text -match '\bgh\b') {
+            # Ein Block mit gh (function, & $s, Job) kann nach einer spaeteren Aenderung laufen
+            return $false
+        }
+    }
+    foreach ($mention in [regex]::Matches($Text, $script:EnvironmentMentionPattern)) {
+        $isKnown = $false
+        foreach ($extent in $known) { if ($extent.StartOffset -le $mention.Index -and $mention.Index -lt $extent.EndOffset) { $isKnown = $true; break } }
+        if (-not $isKnown) { return $false }
+    }
+    $true
+}
+
 function Read-PowerShellText {
     <#
     .SYNOPSIS
@@ -854,6 +915,8 @@ function Read-PowerShellText {
     param([hashtable]$State, [AllowEmptyString()][string]$Text, [int]$Depth)
 
     if ($Depth -gt 0) { $State.Scripts.Add($Text) }
+    $isProcess = $Depth -eq 0 -or $State.IsProcess
+    $State.IsProcess = $false
     # Sehr viele Klammern: Schutz vor Stapelueberlauf im Parser
     if (($Text -replace '[^({\[]', '').Length -gt 2000) { throw [System.FormatException]::new('Zu viele Klammern') }
     $tokens = $null; $parseErrors = $null
@@ -868,7 +931,7 @@ function Read-PowerShellText {
             $calls.Add($node)
         } elseif ($node -is [System.Management.Automation.Language.PipelineAst]) {
             for ($i = 1; $i -lt $node.PipelineElements.Count; $i++) { $previous[$node.PipelineElements[$i]] = [pscustomobject]@{ Stage = $node.PipelineElements[$i - 1]; IsFirst = $i -eq 1 } }
-            if ($State.IsTracked -and ($node.Extent.Text -replace $script:EnvironmentOptionPattern, '') -match $script:EnvironmentCommandPattern -and $Matches['name'] -in $script:TrackedVariables) {
+            if ($State.IsTracked -and ($node.Extent.Text -replace $script:EnvironmentOptionPattern, '') -match $script:EnvironmentCommandPattern -and $Matches['name'] -cin $script:TrackedVariables) {
                 $assignments.Add([pscustomobject]@{ Name = $Matches['name']; Node = $node; Value = New-ExecutedWord -Value ("$($Matches['value'])" -replace '^\$null$|["'']') })
             }
         } elseif ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) {
@@ -888,6 +951,13 @@ function Read-PowerShellText {
             if ($State.IsTracked -and $node.Left.Extent.Text -match '^\$\{?env:(?<name>\w+)\}?$' -and $Matches['name'] -in $script:TrackedVariables) { $assignments.Add([pscustomobject]@{ Name = $Matches['name']; Node = $node; Value = $null }) }
         }
     }
+    # Ohne sicheren Wert bleibt nur $env:X = ... wie bisher. Text in iex und Create laeuft im selben Prozess wie der Befehl darum und
+    # zaehlt nie, Text in pwsh -c nur, wenn der Befehl ausserhalb davon nichts dazu sagt.
+    if (@($assignments | Where-Object { $_.Value }).Count -and -not ($isProcess -and
+            [regex]::Matches($Text, $script:EnvironmentMentionPattern).Count -eq [regex]::Matches($State.Text, $script:EnvironmentMentionPattern).Count -and
+            (Test-KnownEnvironment -Ast $ast -Text $Text -Assignments $assignments))) {
+        $assignments = @($assignments | Where-Object { -not $_.Value })
+    }
     $environment = $State.Environment
     foreach ($call in $calls) {
         if ($assignments.Count -gt 0) {
@@ -897,11 +967,7 @@ function Read-PowerShellText {
             foreach ($assignment in $assignments) {
                 $node = $assignment.Node
                 if ($node.Extent.EndOffset -gt $start) { break }
-                if ($assignment.Value) {
-                    # In einem anderen Block (if, Start-Job) ist offen, ob der Befehl lief
-                    if ($node.Parent.Extent.EndOffset -ge $start) { $State.Environment[$assignment.Name] = $assignment.Value }
-                    continue
-                }
+                if ($assignment.Value) { $State.Environment[$assignment.Name] = $assignment.Value; continue }
                 $value = if ($node.Right -is [System.Management.Automation.Language.CommandExpressionAst]) { $node.Right.Expression }
                 $isKnown = $value -and $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Equals -and $node.Parent.Extent.EndOffset -ge $start
                 $State.Environment[$assignment.Name] = if ($isKnown -and $value.Extent.Text -eq '$null') { New-ExecutedWord }
@@ -1009,6 +1075,8 @@ function Get-ExecutedCommand {
         Scripts    = [System.Collections.Generic.List[string]]::new()
         Environment = @{}
         Variables  = @{}      # Bash: gesetzt, aber nicht exportiert
+        Text       = ''       # der ganze Befehl
+        IsProcess  = $false   # der naechste PowerShell-Text laeuft in einer eigenen Shell (pwsh -c)
         IsTracked  = $false   # eine Variable aus $TrackedVariables kommt vor
         Incomplete = $false
         Unknown    = $false   # ein Programm, das Text ausfuehren koennte
@@ -1022,6 +1090,7 @@ function Get-ExecutedCommand {
     $text = $Command.Replace("`r`n", "`n")
     $cache = $script:ExecutedCommandCache
     if ($cache -and $cache.PowerShell -eq [bool]$PowerShell -and $cache.Text -ceq $text) { return $cache.Result }
+    $state.Text = $text
     $state.IsTracked = $text -match ($script:TrackedVariables -join '|')
     Read-NestedText -State $state -Text $text -PowerShell ([bool]$PowerShell) -Depth 0 -Dynamic $false
     # Text, der auf einem Umweg bei einem Programm landen kann

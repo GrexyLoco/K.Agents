@@ -557,6 +557,20 @@ function Get-VariableConstant {
         return
     }
     $definitions = $State.Definitions[$name]
+    $default = $null
+    if ($State.Parameters.Count -gt 0) {
+        # Standardwert des innersten Blocks, der einen Parameter dieses Namens hat (#326). Er kommt an seiner Stelle in die Liste
+        for ($node = $Variable.Parent; $node; $node = $node.Parent) {
+            $parameters = if ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $node.Parameters } elseif ($node -is [System.Management.Automation.Language.ScriptBlockAst] -and $node.ParamBlock) { $node.ParamBlock.Parameters }
+            if (@($parameters | Where-Object { $_ -and $_.Name.VariablePath.UserPath -eq $name }).Count) { $default = $State.Parameters["$($node.Extent.StartOffset) $name"]; break }
+        }
+        if ($default) {
+            $definitions = [System.Collections.Generic.List[object]]::new([object[]]@(if ($definitions) { $definitions }))
+            $at = 0
+            while ($at -lt $definitions.Count -and $definitions[$at].Start -lt $default.Start) { $at++ }
+            $definitions.Insert($at, $default)
+        }
+    }
     if (-not $definitions) { return }
 
     # Letzte Zuweisung vor der Stelle (binaere Suche, die Liste ist nach Position geordnet)
@@ -572,7 +586,7 @@ function Get-VariableConstant {
     $first = [math]::Max(0, $last - $script:ConstantLimit.Definitions)
     for ($i = $last; $i -ge $first; $i--) { if (-not $definitions[$i].IsAppend -and (& $isSure $definitions[$i])) { $from = $i; break } }
     $isAll = $from -lt 0 -and $first -gt 0
-    if ($isAll -and $State.All.ContainsKey($name)) { return $State.All[$name] }
+    if ($isAll -and -not $default -and $State.All.ContainsKey($name)) { return $State.All[$name] }
     $killStart = if ($from -ge 0) { $definitions[$from].ScopeStart } else { -1 }
     $from = [math]::Max($from, 0)
     # Aeusserster Bereich um die Stelle, der mehrfach oder spaeter laeuft und die gueltige Zuweisung nicht enthaelt
@@ -587,14 +601,6 @@ function Get-VariableConstant {
     for ($i = $from; $i -lt $definitions.Count -and -not $State.IsCapped; $i++) {
         $definition = $definitions[$i]
         if ($definition.Start -gt $start -and $definition.Start -ge $loopEnd) { break }
-        if ($definition.Source -and $definition.Source.Parent -is [System.Management.Automation.Language.ParameterAst]) {
-            # Ein Parameter gilt nur in seinem Block und nicht in einem inneren mit einem Parameter desselben Namens
-            for ($node = $Variable.Parent; $node; $node = $node.Parent) {
-                $parameters = if ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $node.Parameters } elseif ($node -is [System.Management.Automation.Language.ScriptBlockAst] -and $node.ParamBlock) { $node.ParamBlock.Parameters }
-                if (@($parameters | Where-Object { $_ -and $_.Name.VariablePath.UserPath -eq $name }).Count) { break }
-            }
-            if ($node -ne $definition.Source.Parent.Parent.Parent) { continue }
-        }
         if ($null -eq $definition.Values) {
             # Waehrend der Auswertung leer: $p = "$p\x" in einer Schleife endet so
             $definition.Values = @()
@@ -620,7 +626,7 @@ function Get-VariableConstant {
     }
     $seen = [System.Collections.Generic.HashSet[string]]::new()
     $result = @(foreach ($value in $values) { if ($seen.Add("$($value.Items -join "`n")`t$($value.Table)")) { New-ConstantValue -Items $value.Items.ToArray() -IsList $value.IsList -Table $value.Table } })
-    if ($isAll) { $State.All[$name] = $result }
+    if ($isAll -and -not $default) { $State.All[$name] = $result }
     $result
 }
 
@@ -673,7 +679,14 @@ function Read-ConstantSource {
             # laeuft. Bei einer Funktion oder & $s kann ihn jeder Aufruf ersetzen, er bleibt unbekannt.
             $block = $node.Parent.Parent
             $call = if ($block.Parent) { $block.Parent.Parent -as [System.Management.Automation.Language.CommandAst] }
-            if ($call -and $call.CommandElements.Count -eq 1 -and $call.Parent.PipelineElements[0] -eq $call) { & $define $node.Name $node.DefaultValue $node $block $false $false $false }
+            if ($call -and $call.CommandElements.Count -eq 1 -and $call.Parent.PipelineElements[0] -eq $call) {
+                & $define $node.Name $node.DefaultValue $node $block $false $false $false
+                # Er gilt nur in diesem Block und steht deshalb nicht bei den Zuweisungen
+                $name = Get-ConstantName -Variable $node.Name
+                $all = $State.Definitions[$name]
+                $State.Parameters["$($block.Extent.StartOffset) $name"] = $all[$all.Count - 1]
+                $all.RemoveAt($all.Count - 1)
+            }
         } elseif ($node -is [System.Management.Automation.Language.VariableExpressionAst] -or $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -or
             $node -is [System.Management.Automation.Language.UsingExpressionAst] -or $node -is [System.Management.Automation.Language.IndexExpressionAst]) { $node }
         # Von a + b + c nur die ganze Summe
@@ -780,7 +793,7 @@ function Expand-PowerShellConstant {
         $count = [math]::Min($script:ConstantLimit.Variants, ($sites | ForEach-Object { $_.Texts.Count } | Measure-Object -Maximum).Maximum)
         # Alle Werte als Liste, dann einzeln. Nur ein Unterbefehl von git zaehlt auch hinter der Grenze einzeln (#326): git $s --hard
         $variants = @(if ($count -gt 1) { -1 }; 0..($count - 1)
-            foreach ($site in $sites) { foreach ($word in "'push'", "'reset'", "'clean'") { $at = [array]::IndexOf($site.Texts, $word); if ($at -ge $count) { $at } } })
+            foreach ($site in $sites) { foreach ($word in "'push'", "'reset'", "'clean'") { $at = [array]::IndexOf($site.Texts, $word); if ($at -ge $count) { $at } } }) | Select-Object -Unique
         $share = if ((Remove-QuoteCharacter -Text $pipeline.Extent.Text) -match $script:ExecutedTextPattern) { 1 } else { 2 }
         foreach ($variant in $variants) {
             $result = [System.Text.StringBuilder]::new()
@@ -823,6 +836,7 @@ function Find-ConstantCommand {
     $State.IsCapped = $false
     $State.Scripts = [System.Collections.Generic.HashSet[string]]::new()
     $State.All = @{}
+    $State.Parameters = @{}
     $State.Definitions = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $texts = @(Expand-PowerShellConstant -Command $Command -State $State)
     if ($State.IsCapped) { return $script:ConstantLimitName }
