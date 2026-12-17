@@ -31,4 +31,4 @@ gh run list --repo OWNER/REPO --limit 5
 | `-alphaN` | Alpha läuft |
 | `-freeze` | Freeze abgeschlossen, Beta bereit |
 | `-betaN` | Beta läuft |
-| (clean, z.B. `v1.2.0`) | Stable — kein aktiver Train |
+| (clean, z.B. `v1.2.0`) | Stable; ob schon ein neuer Train läuft, zeigt nur die Regel für den aktiven Train oben |

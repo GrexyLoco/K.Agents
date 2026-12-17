@@ -56,7 +56,7 @@ Describe 'releaseflow-domain: Verbote stehen im Kern (#327)' {
             @{ Name = 'keine Tags oder Releases von Hand'; Patterns = @('`git tag`', '`gh release create`', 'Tag-Sequenz', 'Smart Tags') }
             @{ Name = 'Promo-PR nicht selbst anlegen oder mergen'; Patterns = @('Promo-PR', 'dev.*release.*master', 'anlegen', 'mergen', 'ausdr\u00fccklichen Befehl', 'Phase-Gate') }
             @{ Name = 'nicht direkt auf master oder release/* pushen'; Patterns = @('`master`', '`release/\*`', 'push', 'Push-Sentinel', 'Audit-Issue') }
-            @{ Name = 'kein PR von feature/* auf release/v*'; Patterns = @('PR', '`feature/\*`', '`release/v\*`', 'G2/G3', 'Branch-Prefix-Guard') }
+            @{ Name = 'kein PR von feature/* auf release/v*'; Patterns = @('PR', '`feature/\*`', '`release/v\*`', 'G5', 'ohne Tag') }
             @{ Name = 'kein Branch ohne Prefix feature/ oder fix/'; Patterns = @('ohne Prefix', '`feature/`', '`fix/`', 'branch-prefix-guard') }
             @{ Name = 'kein Push ohne aktiven Train'; Patterns = @('`feature/\*`', '`fix/\*`', 'ohne aktiven Train', 'releaseflow-guardrail', 'Fix-Befehl') }
         )
@@ -86,5 +86,25 @@ Describe 'releaseflow-domain: Verbote stehen im Kern (#327)' {
                 @($Patterns | Where-Object { $row -notmatch $_ }).Count -eq 0
             })
         $hit.Count | Should -Be 1 -Because "eine Zeile enthaelt alle Muster: $($Patterns -join ', ')"
+    }
+}
+
+# #327, Korrekturrunde 1: Regeln, die die vier Agents ohne references/ brauchen.
+Describe 'releaseflow-domain: Train-Regeln stehen im Kern (#327)' {
+    BeforeAll {
+        $skill = Join-Path $PSScriptRoot '..' '..' 'plugins' 'kagents' 'skills' 'releaseflow-domain' 'SKILL.md'
+        $script:Core = Get-Content -LiteralPath $skill -Raw -Encoding utf8
+    }
+
+    It 'bestimmt den aktiven Train ueber Milestone, Draft und Branches, nicht ueber den letzten Tag' {
+        $script:Core | Should -Match 'Aktiver Train: offener Milestone `vX\.Y\.Z` \+ Draft-Release `vX\.Y\.Z` \+ `dev/`[^\n]*nicht der letzte Tag'
+    }
+
+    It 'nimmt ab dem Freeze-Tag kein feature/* mehr an' {
+        $script:Core | Should -Match 'Ab `vX\.Y\.Z-freeze` nimmt der Train kein `feature/\*` mehr an'
+    }
+
+    It 'nennt die Phase-Labels als Aufgabe der Workflows' {
+        $script:Core | Should -Match '\| Labels `phase:in-alpha`, `phase:in-beta` \|'
     }
 }

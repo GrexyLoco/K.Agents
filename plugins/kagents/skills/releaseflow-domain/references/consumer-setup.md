@@ -18,7 +18,7 @@ K.Actions.ReleaseFlow ist eine GitHub App + Composite Action + PowerShell-Modul 
 
 **Immer GitHub App Token** (nie PATs):
 - Scoped Permissions pro Repo
-- Audit Trail als `k-releaseflow[bot]` (wichtig für `push_sentinel.yml` Allowlist)
+- Audit Trail als `k-releaseflow[bot]` (wichtig für die Allowlist `push_sentinel.allowed_bots` des Workflows `push-sentinel.yml`)
 - Ruleset Bypass als Integration-Actor
 - Downstream-Trigger für `on: push` Workflows
 

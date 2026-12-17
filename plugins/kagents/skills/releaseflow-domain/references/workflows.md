@@ -33,13 +33,18 @@ Issues bleiben **open** bis zum Stable-Merge — dann Bulk-Close via GitHub-Clos
 
 ## 4. Branch-Prefix-Policy (enforced durch `branch-prefix-guard.yml`)
 
+Der Guard läuft bei PRs auf `dev/v*`, `release/v*`, `master` und `main`.
+
 | Head | Base | Erlaubt? |
 |------|------|----------|
-| `feature/*`, `fix/*` | `dev/v*`, `release/v*` | ✅ Code-PR |
+| `feature/*`, `fix/*` | jede (geprüft wird nur der Head) | ✅ Code-PR |
 | `dev/v*` | `release/v*` | ✅ Promotion (Freeze) |
+| `dev/vX.Y.Z` | `master`, `main` | ❌ Block mit Hinweis auf `release/vX.Y.Z` |
 | `release/v*` | `master`, `main` | ✅ Stable-PR |
-| `master`, `main` | `dev/v*`, `release/v*` | ✅ Backflow |
+| `master`, `main` | jede | ✅ Backflow |
 | alles andere | — | ❌ Block |
+
+Ein PR von `feature/*` auf `release/v*` kommt also durch den Guard. Die Action-Prüfung G5 verbietet ihn, aber kein Workflow ruft bei diesem Merge die Action auf (`beta-release.yml` nur bei Head `fix/*`, `release.yml` nur bei Head `dev/v*` oder `release/v*`). Der Code landet ohne Tag und Guardrail-Prüfung im Release-Branch.
 
 Der **PR-Titel-Typ** (klein geschrieben: `feat:`, `fix:`, `docs:`, `refactor:` usw.) ist unabhängig vom Branch-Prefix. `auto-pr.yml` setzt ihn aus dem Issue-Titel oder aus dem Branch-Typ (`feature/*` → `feat:`, `fix/*` → `fix:`).
 

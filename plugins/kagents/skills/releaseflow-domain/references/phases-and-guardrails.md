@@ -34,7 +34,7 @@ Ein vorhandener `release/vX.Y.Z`-Branch allein täuscht keine Beta-Phase vor: Ma
 | ID | Name | Prüft | Blockiert |
 |----|------|-------|-----------|
 | **G1** | Dev-Gate | Draft-Intent existiert für Zielversion | Merge ohne Release-Plan |
-| **G2** | Freeze-Gate | Release-Branch existiert → keine neuen Features | Feature-PRs nach Freeze |
+| **G2** | Freeze-Gate | Tag `vX.Y.Z-freeze` existiert → keine `feature/*` mehr nach `dev/vX.Y.Z` (der Release-Branch allein zählt nicht, er existiert seit plan-release) | Feature-PRs nach Freeze |
 | **G3** | Beta-Gate | Nur fix/* Commits seit Freeze | Nicht-autorisierte Änderungen |
 | **G4** | Stable-Gate | CI grün, alle Betas erfolgreich | Broken Release |
 | **G5** | Feature-Freeze-Enforcement | Freeze-Tag aktiv → nur Bugfixes | Feature-PRs während Freeze |
@@ -46,8 +46,10 @@ Ein vorhandener `release/vX.Y.Z`-Branch allein täuscht keine Beta-Phase vor: Ma
 `New-ReleaseTrain -TargetVersion "2.0.0"` erstellt atomar:
 1. Draft-Release (Intent) mit Tag `v2.0.0`
 2. Dev-Branch `dev/v2.0.0` vom letzten Stable-Tag
+3. Release-Branch `release/v2.0.0` von derselben Basis
+4. Draft-Promotion-PR `dev/v2.0.0` → `release/v2.0.0`; sein Merge ist der Freeze
 
-**PO-Guardrails:** PD-1 (Duplikat-Intent), PD-2 (Tag existiert), PD-3 (Branch existiert), PD-4 (Base existiert), PD-5 (Downgrade-Schutz)
+**PO-Guardrails:** PD-1 (Duplikat-Intent), PD-2 (Tag existiert), PD-3 (Branch existiert), PD-4 (Base existiert), PD-5 (Downgrade-Schutz), PD-6 (Release-Branch existiert)
 
 ## 4. Tagging-Strategie
 
