@@ -15,7 +15,7 @@ Diese Codebase gehört zu einer Software-Entwicklungsabteilung mit folgenden Sch
 
 ## 1.2 Agent-Routing
 
-Einstieg ist der **Orchestrator**: Er analysiert die Aufgabe und delegiert an den passenden Agenten (16 Agents: 15 spezialisierte + 1 Orchestrator). In Copilot wählst du Agents im Agent-Picker, in Claude Code heißen sie `kagents:<Name>` (`name` aus dem Agent-Kopf). Welche Aufgabe zu welchem Agent gehört, steht in der `description` jedes Agents (`plugins/kagents/agents/*.agent.md`) und in der Routing-Tabelle von `plugins/kagents/agents/orchestrator.agent.md`.
+Einstieg ist der **Orchestrator**: Er analysiert die Aufgabe und delegiert an den passenden Agenten (16 Agents). In Copilot wählst du Agents im Agent-Picker, in Claude Code heißen sie `kagents:<Name>` (`name` aus dem Agent-Kopf); Aufruf: `@agent-kagents:Orchestrator` oder `claude --agent kagents:Orchestrator`, bei Leerzeichen im Namen per @-Typeahead. Die Zuordnung Aufgabe → Agent steht in der `description` jedes Agents (`plugins/kagents/agents/*.agent.md`) und in der Routing-Tabelle von `plugins/kagents/agents/orchestrator.agent.md`.
 
 ## 1.3 Globale Regeln (gelten für ALLE Agents)
 

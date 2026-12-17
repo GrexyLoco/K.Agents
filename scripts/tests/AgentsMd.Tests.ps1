@@ -17,6 +17,8 @@ BeforeAll {
     $script:Section13 = $script:Text.Substring($start13).TrimEnd()
 
     # SHA-256 von Abschnitt 1.3 (inkl. aller Unterpunkte) im Stand von db26f69, LF, ohne Schlussleerraum.
+    # Neu berechnen nach einer gewollten Aenderung an 1.3 (Text ab '## 1.3 ' in $s, LF, TrimEnd):
+    #   [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s))) -replace '-', ''
     $script:Hash13 = 'EFFBBBE341FF03658D19B88915550C4113B7F2023B8F45A17DEAD362526B1392'
 }
 
@@ -35,6 +37,6 @@ Describe 'AGENTS.md (#336)' {
     It 'Abschnitt 1.3 ist unveraendert' {
         $bytes = [Text.Encoding]::UTF8.GetBytes($script:Section13)
         $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($bytes)) -replace '-', ''
-        $hash | Should -Be $script:Hash13
+        $hash | Should -Be $script:Hash13 -Because "Abschnitt 1.3 hat jetzt die Pruefsumme $hash (bei gewollter Aenderung als Hash13 eintragen)"
     }
 }
