@@ -564,6 +564,8 @@ function Get-VariableConstant {
             $parameters = if ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $node.Parameters } elseif ($node -is [System.Management.Automation.Language.ScriptBlockAst] -and $node.ParamBlock) { $node.ParamBlock.Parameters }
             if (@($parameters | Where-Object { $_ -and $_.Name.VariablePath.UserPath -eq $name }).Count) { $default = $State.Parameters["$($node.Extent.StartOffset) $name"]; break }
         }
+        # param($q = $p, $p = 'x'): ein Standardwert sieht nur die Parameter davor
+        if ($default -and $default.Start -gt $start) { $default = $null }
         if ($default) {
             $definitions = [System.Collections.Generic.List[object]]::new([object[]]@(if ($definitions) { $definitions }))
             $at = 0
