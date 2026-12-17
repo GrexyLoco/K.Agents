@@ -16,10 +16,6 @@ BeforeAll {
     # werden in #318 nicht geteilt und duerfen nicht wachsen; Aufteilung: #327.
     $script:Ratchet = @{
         'releaseflow-domain'          = @{ Lines = 297; Chars = 15083 }
-        'releaseflow-coding-patterns' = @{ Lines = 290; Chars = 9667 }
-        'git-forensics'               = @{ Lines = 250; Chars = 6757 }
-        'pester-patterns'             = @{ Lines = 219; Chars = 6018 }
-        'setup-identity'              = @{ Lines = 135; Chars = 4545 }
     }
 
     # Startlast je Agent beim Train-Start 82c7f4f: Zeichen aller unter 'skills:'
