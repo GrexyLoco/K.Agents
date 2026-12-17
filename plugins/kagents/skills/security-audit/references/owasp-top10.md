@@ -45,8 +45,8 @@ Erweitert die frühere Kategorie "Vulnerable Components" auf die ganze Lieferket
 - [ ] Veraltete Pakete geprüft (`dotnet list package --outdated`)
 - [ ] Regelmäßige Audit-Läufe in CI
 - [ ] .NET: `packages.lock.json` eingecheckt (`RestorePackagesWithLockFile`), CI restauriert mit `dotnet restore --locked-mode`; gilt für Anwendungen, nicht für Bibliotheken
-- [ ] .NET: Package Source Mapping in `NuGet.Config`; jede Paket-ID, auch transitive, ist genau einer Quelle zugeordnet
-- [ ] .NET: Paketsignaturen prüfbar (`dotnet nuget verify <paket>.nupkg`); unsignierte Pakete aus fremden Quellen bewusst bewerten
+- [ ] .NET: Package Source Mapping in `NuGet.Config`; jede Paket-ID, auch transitive, passt auf ein Muster (bevorzugt eine Quelle je ID; dasselbe Muster bei mehreren Quellen ist erlaubt, aber nicht empfohlen). Gilt nur bei Restore, Install und Update: `dotnet list package --outdated`/`--vulnerable` fragen alle konfigurierten Quellen ab
+- [ ] .NET: Paketsignaturen prüfbar mit `dotnet nuget verify <paket>.nupkg`, wo SDK und Betriebssystem es unterstützen (nötig ist ein Root-Store für Codesignatur und Zeitstempel); unsignierte Pakete aus fremden Quellen bewusst bewerten
 - [ ] SBOM für alle Komponenten inklusive transitiver Abhängigkeiten erzeugt und verwaltet
 - [ ] CI/CD-Werkzeuge und Actions aktuell, Actions auf SHA gepinnt ([security.md](../../github-actions-patterns/references/security.md))
 - [ ] PowerShell: `Install-PSResource -Version` auf eine Version oder einen Bereich festlegen; `-TrustRepository` nur für bewusst vertraute Repositories (ein nicht als vertrauenswürdig markiertes Repository fragt sonst nach)
@@ -90,11 +90,11 @@ Erweitert die frühere Kategorie "Vulnerable Components" auf die ganze Lieferket
 - [ ] Keine sensiblen Daten in Logs (Passwörter, Tokens, PII)
 - [ ] Audit-Trails für kritische Operationen
 - [ ] Fehlerbehandlung ohne Information Disclosure
-- [ ] Fehlgeschlagene Logins, Zugriffs- und Validierungsfehler werden geloggt und lösen bei Häufung einen Alarm aus (z. B. Azure Monitor Log-Search-Alert auf die Log-Tabelle); ein Log ohne Alarm gilt als Befund
+- [ ] Fehlgeschlagene Logins, Zugriffs- und Validierungsfehler werden geloggt und lösen bei Häufung einen Alarm aus (Alarmregel im Log-Backend, z. B. Azure Monitor oder das im Projekt eingesetzte Backend); ein Log ohne Alarm gilt als Befund
 - [ ] .NET: feste Message-Templates statt String-Interpolation (`logger.LogWarning("... {UserId}", id)`, Analyzer CA2254), damit Werte als Felder und nicht als Text im Log landen
-- [ ] .NET: sensible Werte über `Microsoft.Extensions.Compliance.Redaction` schwärzen; `EnableSensitiveDataLogging` (EF Core) nur lokal
+- [ ] .NET: sensible Werte klassifizieren und schwärzen: `Microsoft.Extensions.Compliance.Redaction`, Redactor je Klassifizierung registrieren (`AddRedaction`) und im Logging aktivieren (`EnableRedaction()`); `EnableSensitiveDataLogging` (EF Core) nur lokal
 - [ ] .NET: ab .NET 10 schreibt die Exception-Middleware für von `IExceptionHandler` behandelte Fehler keine Logs und Metriken mehr; der Handler loggt selbst oder `SuppressDiagnosticsCallback` liefert `false`
-- [ ] PowerShell: Script Block Logging bzw. Module Logging auf Servern und Runnern aktiv; bei Einsatz über Diagnose hinaus mit Protected Event Logging
+- [ ] PowerShell Script Block Logging bzw. Module Logging auf Servern und Runnern aktiv; bei Einsatz über Diagnose hinaus mit Protected Event Logging. Windows: Event-Log (about_Logging_Windows); Linux und macOS: journald/syslog bzw. Unified Logging, Konfiguration in `powershell.config.json` (about_Logging_Non-Windows)
 
 ## A10 Mishandling of Exceptional Conditions
 Neu in 2025. Leitregel: bei einem Fehler nie "fail open" (kein Zugriff, keine Freigabe, keine Teil-Transaktion).
