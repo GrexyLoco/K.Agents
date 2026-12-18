@@ -1,6 +1,6 @@
 ---
 name: pester-patterns
-description: "Pester 5 tests for PowerShell: Describe/It, Mock, InModuleScope, Should, mocking gh and exit codes. Load when writing or fixing PowerShell tests. .NET tests: use tunit-patterns."
+description: "Pester-5-Tests für PowerShell: Describe/It, Mock, InModuleScope, Should, Mocken von gh und Exitcodes. Laden beim Schreiben oder Reparieren von PowerShell-Tests. .NET-Tests: tunit-patterns verwenden."
 ---
 
 # 1. Pester 5.6.x Patterns

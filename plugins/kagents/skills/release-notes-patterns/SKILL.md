@@ -1,6 +1,6 @@
 ---
 name: release-notes-patterns
-description: "Release Notes und Changelogs: nutzerorientierte Texte, Keep a Changelog, Changelog aus Conventional Commits. Laden beim Schreiben von Release Notes oder Changelogs. Versionen, Tags und Release-Ablauf: use releaseflow-domain."
+description: "Release Notes und Changelogs: nutzerorientierte Texte, Keep a Changelog, Changelog aus Conventional Commits. Laden beim Schreiben von Release Notes oder Changelogs. Versionen, Tags und Release-Ablauf: releaseflow-domain verwenden."
 ---
 
 # 1. Release-Notes-Muster

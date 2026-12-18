@@ -1,6 +1,6 @@
 ---
 name: app-architecture
-description: ".NET application architecture: Modular Monolith vs. Microservices, Clean Architecture and solution layers (Domain, Application, Infrastructure, Presentation) for Blazor, MAUI and ASP.NET Core. Load when structuring a solution or choosing an architecture."
+description: ".NET-Anwendungsarchitektur: Modular Monolith vs. Microservices, Clean Architecture und Solution-Schichten (Domain, Application, Infrastructure, Presentation) für Blazor, MAUI und ASP.NET Core. Laden beim Strukturieren einer Solution oder bei der Wahl einer Architektur."
 ---
 
 # 1. App-Architecture Skill

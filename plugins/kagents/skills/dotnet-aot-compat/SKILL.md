@@ -1,6 +1,6 @@
 ---
 name: dotnet-aot-compat
-description: "Native AOT and trimming for .NET: IL2026/IL3050 warnings, IsAotCompatible, DynamicallyAccessedMembers, source generators. Load when publishing with AOT or making a library trim-safe."
+description: "Native AOT und Trimming für .NET: Warnungen IL2026/IL3050, IsAotCompatible, DynamicallyAccessedMembers, Source Generators. Laden beim Veröffentlichen mit AOT oder wenn eine Bibliothek trim-sicher werden soll."
 ---
 
 # 1. Native AOT & Trimming Kompatibilität

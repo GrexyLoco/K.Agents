@@ -1,6 +1,6 @@
 ---
 name: blazor-patterns
-description: "Blazor (Server, WASM, Static SSR) for .NET 10: render modes, components, state, EventCallback. Load when building Blazor components or choosing a render mode or state approach. Blazor inside MAUI: use maui-blazor-hybrid."
+description: "Blazor (Server, WASM, Static SSR) für .NET 10: Render Modes, Komponenten, State, EventCallback. Laden beim Bauen von Blazor-Komponenten oder bei der Wahl von Render Mode oder State-Ansatz. Blazor in MAUI: maui-blazor-hybrid verwenden."
 ---
 
 # 1. Blazor Patterns (.NET 10)

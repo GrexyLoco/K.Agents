@@ -1,6 +1,6 @@
 ---
 name: maui-blazor-hybrid
-description: "Blazor Hybrid in .NET MAUI: BlazorWebView, JS interop, shared Razor Class Libraries, platform services. Load when embedding Blazor UI in a MAUI app."
+description: "Blazor Hybrid in .NET MAUI: BlazorWebView, JS-Interop, geteilte Razor Class Libraries, Plattformdienste. Laden beim Einbetten von Blazor-UI in eine MAUI-App."
 ---
 
 # 1. MAUI Blazor Hybrid

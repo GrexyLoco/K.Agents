@@ -1,6 +1,6 @@
 ---
 name: releaseflow-push
-description: "Sicherer git push für feature/* oder fix/* mit ReleaseFlow-Validierung. ALWAYS LOAD WHEN: vor jedem git push auf feature/* oder fix/*."
+description: "Sicherer git push für feature/* oder fix/* mit ReleaseFlow-Validierung. IMMER LADEN BEI: vor jedem git push auf feature/* oder fix/*."
 ---
 
 # 1. ReleaseFlow-sicherer Push
