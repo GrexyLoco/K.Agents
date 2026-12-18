@@ -1,6 +1,6 @@
 ---
 name: dotnet-build-diagnosis
-description: ".NET build and restore errors (MSB, NU, NETSDK, CS), NuGet version conflicts, Central Package Management, Directory.Build.props. Load when dotnet build or restore fails."
+description: ".NET-Build- und Restore-Fehler (MSB, NU, NETSDK, CS), NuGet-Versionskonflikte, Central Package Management, Directory.Build.props. Laden, wenn dotnet build oder restore fehlschlägt."
 ---
 
 # 1. .NET Build-Fehler-Diagnose

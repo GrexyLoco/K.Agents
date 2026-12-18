@@ -1,6 +1,6 @@
 ---
 name: efcore-patterns
-description: "Entity Framework Core for .NET 10: DbContext, Fluent API, migrations, queries and their performance (N+1, split and compiled queries, indexes). Load when modeling entities, writing migrations or speeding up EF Core queries."
+description: "Entity Framework Core für .NET 10: DbContext, Fluent API, Migrationen, Abfragen und ihre Performance (N+1, Split und Compiled Queries, Indizes). Laden beim Modellieren von Entitäten, Schreiben von Migrationen oder Beschleunigen von EF-Core-Abfragen."
 ---
 
 # 1. EF Core Patterns

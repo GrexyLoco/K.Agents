@@ -1,6 +1,6 @@
 ---
 name: aspire-architecture
-description: ".NET Aspire AppHost and Service Defaults: integrations (Postgres, Redis), service discovery, health checks, resilience, telemetry. Load when configuring Aspire orchestration. Tests: use aspire-integration-testing."
+description: ".NET Aspire AppHost und Service Defaults: Integrationen (Postgres, Redis), Service Discovery, Health Checks, Resilience, Telemetrie. Laden beim Konfigurieren der Aspire-Orchestrierung. Tests: aspire-integration-testing verwenden."
 ---
 
 # 1. .NET Aspire Architecture

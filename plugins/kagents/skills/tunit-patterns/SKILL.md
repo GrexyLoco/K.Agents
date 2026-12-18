@@ -1,6 +1,6 @@
 ---
 name: tunit-patterns
-description: "TUnit tests for .NET: [Test], [Arguments], [MatrixDataSource], ClassDataSource fixtures, async Assert.That, hooks, parallel by default. Load when writing .NET unit or integration tests. PowerShell: use pester-patterns; Blazor E2E: use playwright-blazor-testing; Aspire: use aspire-integration-testing."
+description: "TUnit-Tests für .NET: [Test], [Arguments], [MatrixDataSource], ClassDataSource-Fixtures, async Assert.That, Hooks, standardmäßig parallel. Laden beim Schreiben von .NET-Unit- oder Integrationstests. PowerShell: pester-patterns verwenden; Blazor-E2E: playwright-blazor-testing verwenden; Aspire: aspire-integration-testing verwenden."
 ---
 
 # 1. TUnit Patterns

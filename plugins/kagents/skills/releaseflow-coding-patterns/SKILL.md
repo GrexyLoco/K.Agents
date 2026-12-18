@@ -1,6 +1,6 @@
 ---
 name: releaseflow-coding-patterns
-description: "Code conventions of the K.Actions.ReleaseFlow module: Result objects, version handlers, GitHub Actions output helpers, New-TestContext. Load when changing K.Actions.ReleaseFlow code. Process questions: use releaseflow-domain."
+description: "Code-Konventionen des Moduls K.Actions.ReleaseFlow: Result-Objekte, Version Handlers, GitHub-Actions-Output-Helfer, New-TestContext. Laden beim Ändern von K.Actions.ReleaseFlow-Code. Prozessfragen: releaseflow-domain verwenden."
 ---
 
 # 1. ReleaseFlow Coding Patterns

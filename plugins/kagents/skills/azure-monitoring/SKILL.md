@@ -1,6 +1,6 @@
 ---
 name: azure-monitoring
-description: "Azure Monitor, Application Insights and OpenTelemetry for .NET: custom metrics, traces, logs, SLO alerts. Load when instrumenting services or setting up monitoring and alerts."
+description: "Azure Monitor, Application Insights und OpenTelemetry für .NET: eigene Metriken, Traces, Logs, SLO-Alarme. Laden beim Instrumentieren von Diensten oder beim Einrichten von Monitoring und Alarmen."
 ---
 
 # 1. Azure Monitoring & OpenTelemetry

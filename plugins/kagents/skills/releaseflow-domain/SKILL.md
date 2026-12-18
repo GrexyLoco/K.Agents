@@ -1,6 +1,6 @@
 ---
 name: releaseflow-domain
-description: "K.Actions.ReleaseFlow process: branching (feature → dev → release → main), phases Alpha, Freeze, Beta, Stable, guardrails G1–G5, what AI may and may not do. ALWAYS LOAD WHEN: prompts mention ReleaseFlow, release train, alpha, freeze, beta, stable, promotion PR, guardrail, auto-pr, plan-release, phase detection or tag strategy. Release notes: use release-notes-patterns."
+description: "K.Actions.ReleaseFlow-Prozess: Branching (feature → dev → release → main), Phasen Alpha, Freeze, Beta, Stable, Guardrails G1–G5, Grenzen der KI. IMMER LADEN BEI: Aufträgen, die ReleaseFlow, Release Train, Alpha, Freeze, Beta, Stable, Promotion-PR, Guardrail, auto-pr, plan-release, Phasenerkennung oder Tag-Strategie erwähnen. Release Notes: release-notes-patterns verwenden."
 ---
 
 # 1. ReleaseFlow – Domänenwissen

@@ -51,14 +51,25 @@ Wenn ein Skill aus einem externen Repo stammt:
 ### 1.4.1 Sprache
 - **Code:** Englisch
 - **Dokumentation, Kommentare, SKILL.md-Beschreibungen:** Deutsch
-- **YAML-Frontmatter `description`:** Deutsch
+- **YAML-Frontmatter `description` von Skills:** Deutsch (gemessen in #332). Diese Regel gilt nicht für `description` von Agents.
 
 ### 1.4.2 Commits
+Beschreibung klein beginnend, Leerzeile, Rumpf mit Aufzählungspunkten, Leerzeile, `Ref #<Nr>` (nie `Closes`/`Fixes`). Erzwungen von `plugins/kagents/hooks/commit-msg.ps1`.
+
 ```
-feat(agent): Neuen Security Auditor Agent hinzugefügt
-fix(skill): TUnit-Pattern für Playwright korrigiert
-docs(readme): Skill-Tabelle aktualisiert
-chore(plugin): plugin.json um neuen Skill ergänzt
+feat(agent): neuen security-auditor-agent hinzugefügt
+
+- Agent prüft Abhängigkeiten und OWASP Top 10
+- Skill security-audit eingebunden
+
+Ref #123
+```
+
+Weitere Kopfzeilen:
+```
+fix(skill): tunit-pattern für playwright korrigiert
+docs(readme): skill-tabelle aktualisiert
+chore(plugin): plugin.json um neuen skill ergänzt
 ```
 
 ### 1.4.3 Qualitätskriterien für Skills
