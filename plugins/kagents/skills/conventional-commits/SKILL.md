@@ -1,6 +1,6 @@
 ---
 name: conventional-commits
-description: "Conventional Commits: type(scope): description, breaking changes, SemVer impact. Load when writing or checking commit messages."
+description: "Conventional Commits: type(scope): description, Breaking Changes, SemVer-Auswirkung. Laden beim Schreiben oder Prüfen von Commit-Nachrichten."
 ---
 
 # 1. Conventional Commits

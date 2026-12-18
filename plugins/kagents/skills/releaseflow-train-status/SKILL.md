@@ -1,6 +1,6 @@
 ---
 name: releaseflow-train-status
-description: "Aktuellen ReleaseFlow-Train abfragen: Phase, erlaubte Branches, Milestone, blockierende Issues. ALWAYS LOAD WHEN: Fragen nach dem aktuellen Train oder Zug, der Phase, ob ein Push erlaubt ist, oder Freeze-Readiness."
+description: "Aktuellen ReleaseFlow-Train abfragen: Phase, erlaubte Branches, Milestone, blockierende Issues. IMMER LADEN BEI: Fragen nach dem aktuellen Train oder Zug, der Phase, ob ein Push erlaubt ist, oder Freeze-Readiness."
 ---
 
 # 1. ReleaseFlow Train-Status

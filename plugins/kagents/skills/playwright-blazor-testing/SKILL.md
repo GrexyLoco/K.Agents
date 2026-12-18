@@ -1,6 +1,6 @@
 ---
 name: playwright-blazor-testing
-description: "End-to-end UI tests for Blazor with Playwright and TUnit: browser fixtures, render waits, screenshots. Load when writing Blazor E2E tests."
+description: "End-to-End-UI-Tests für Blazor mit Playwright und TUnit: Browser-Fixtures, Render-Wartezeiten, Screenshots. Laden beim Schreiben von Blazor-E2E-Tests."
 ---
 
 # 1. Playwright Blazor Testing (TUnit-Adaption)

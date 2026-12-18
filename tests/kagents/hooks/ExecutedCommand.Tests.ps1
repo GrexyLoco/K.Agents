@@ -57,6 +57,7 @@ Describe 'Get-ExecutedCommand' {
         @{ Cmd = 'rm a,b -r'; Expect = @('rm|a|b|-r') }
         @{ Cmd = 'pwsh -Command ''Remove-Item'', ''x'''; Expect = @('pwsh|-Command|Remove-Item|x', 'Remove-Item|x') }
         @{ Cmd = 'iex "git push"'; Expect = @('iex|git push', 'git|push') }
+        @{ Cmd = '[scriptblock]::Create("git push").Invoke()'; Expect = @('git|push') }
         @{ Cmd = 'bash -c "git push"'; Expect = @('bash|-c|git push', 'git|push') }
         @{ Cmd = 'pwsh -c { git push }'; Expect = @('pwsh|-c|{ git push }', 'git|push') }
         @{ Cmd = 'Write-Output "git push" # git push'; Expect = @('Write-Output|git push') }

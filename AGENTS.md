@@ -15,38 +15,7 @@ Diese Codebase gehört zu einer Software-Entwicklungsabteilung mit folgenden Sch
 
 ## 1.2 Agent-Routing
 
-Dieses Projekt verfügt über 16 Agents (15 spezialisierte + 1 Orchestrator). Der **Orchestrator** ist der empfohlene Einstiegspunkt — er analysiert die Aufgabe und delegiert automatisch an den passenden Agenten.
-
-Wähle den Orchestrator im **Agent-Picker** (Copilot Chat) oder mit `@agent-kagents:Orchestrator` (Claude Code). In Claude Code heißen die Agents `kagents:<Name>` mit dem `name` aus dem Agent-Kopf, z. B. `kagents:.NET Developer`; die Tabellen hier nennen die Dateinamen.
-
-**Beispiele — Orchestrator leitet automatisch weiter:**
-
-| Eingabe | Ziel-Agent |
-|---------|------------|
-| "Implementiere einen User-Service mit EF Core Repository-Pattern" | `dotnet-developer` |
-| "Schreibe Pester-Tests für das Deployment-Script" | `pester-tester` |
-| "Welche Azure-Ressourcen brauchen wir für .NET Aspire mit EU-Daten?" | `azure-specialist` |
-
-Wähle direkt einen spezialisierten Agenten, wenn der Aufgabentyp klar ist:
-
-| Aufgabe | Agent |
-|---------|-------|
-| Beliebige Aufgabe (automatisches Routing) | `orchestrator` |
-| Feature planen, Issues erstellen (über `gh`, nach Freigabe) | `planning` |
-| .NET/Blazor/MAUI Architektur entscheiden | `app-architect` |
-| .NET-Technologie auswählen, Refactoring planen | `dotnet-architect` |
-| CI/CD-Pipelines, Release-Strategie entwerfen | `automation-architect` |
-| C#/.NET Code schreiben | `dotnet-developer` |
-| PowerShell Scripts/Module implementieren | `powershell-engineer` |
-| Azure, Aspire, Monitoring konfigurieren | `azure-specialist` |
-| EF Core Schema, Migrations, Queries | `database-engineer` |
-| .NET Tests mit TUnit schreiben | `tunit-tester` |
-| PowerShell Tests mit Pester schreiben | `pester-tester` |
-| Security-Audit durchführen | `security-auditor` |
-| Code Review | `code-reviewer` |
-| Dokumentation erstellen | `documentation` |
-| Git-Historie analysieren, Commits prüfen | `git-forensics` |
-| Commit-Nachricht formulieren | `commit-messenger` |
+Einstieg ist der **Orchestrator**: Er analysiert die Aufgabe und delegiert an den passenden Agenten (16 Agents). In Copilot wählst du Agents im Agent-Picker, in Claude Code heißen sie `kagents:<Name>` (`name` aus dem Agent-Kopf); Aufruf: `@agent-kagents:Orchestrator` oder `claude --agent kagents:Orchestrator`, bei Leerzeichen im Namen per @-Typeahead. Die Zuordnung Aufgabe → Agent steht in der `description` jedes Agents (`plugins/kagents/agents/*.agent.md`) und in der Routing-Tabelle von `plugins/kagents/agents/orchestrator.agent.md`.
 
 ## 1.3 Globale Regeln (gelten für ALLE Agents)
 

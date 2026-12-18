@@ -1,6 +1,6 @@
 ---
 name: powershell-module-design
-description: "PowerShell 7 modules: manifest, Public/Private layout, CmdletBinding, StrictMode, cross-platform rules, PSScriptAnalyzer, publishing (Gallery, GitHub Packages). Load when structuring, writing or publishing a PowerShell module or CI script. Tests: use pester-patterns."
+description: "PowerShell-7-Module: Manifest, Public/Private-Layout, CmdletBinding, StrictMode, plattformübergreifende Regeln, PSScriptAnalyzer, Veröffentlichung (Gallery, GitHub Packages). Laden beim Strukturieren, Schreiben oder Veröffentlichen eines PowerShell-Moduls oder CI-Skripts. Tests: pester-patterns verwenden."
 ---
 
 # 1. PowerShell Module Design
