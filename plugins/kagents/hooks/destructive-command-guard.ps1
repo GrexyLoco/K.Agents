@@ -35,7 +35,12 @@
     Feste Werte (#315): Setzt ein PowerShell-Befehl sein Ziel aus Variablen, foreach, ForEach-Object oder Splatting mit festen
     Werten zusammen, gilt dasselbe wie fuer den ausgeschriebenen Befehl ($p = '...'; Remove-Item $p -Recurse -Force). Bei
     mehreren moeglichen Werten reicht ein gefaehrlicher. Ein unbekannter Wert blockiert nicht. Ist ein Ziel nur offen, weil die
-    Aufloesung ihre Grenze erreicht (sehr viele Kombinationen), blockiert der Befehl.
+    Aufloesung ihre Grenze erreicht (sehr viele Kombinationen), blockiert der Befehl. Dasselbe gilt fuer festen Text, den iex,
+    pwsh -c oder [scriptblock]::Create('...') ausfuehrt (#326). Zwei Grenzen: Im Bash-Werkzeug loest der Waechter in pwsh -c '...'
+    ueber 20.000 Zeichen keine Werte auf. Und eine Variable, die ausserhalb des Textes gesetzt ist, bleibt in einfachen
+    Anfuehrungszeichen unbekannt ($d = '...'; iex 'Remove-Item $d ...'). Feste Werte sind auch $env:X = '...' und der Standardwert in
+    & { param($p = '...') ... } ohne Argumente. Der Standardwert einer Funktion oder von & $s bleibt unbekannt, jeder Aufruf kann ihn
+    ersetzen.
 
     Die Liste der geschuetzten Ordner steht nur in Get-RootDeleteTarget (HookHelpers.ps1). Die Formen prueft
     DestructiveCommand.ps1 je ausgefuehrtem Befehl, die Textmuster in BashCommand.ps1 und HookHelpers.ps1 bleiben das Netz.

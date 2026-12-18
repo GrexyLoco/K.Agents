@@ -1,6 +1,6 @@
 ---
 name: documentation-patterns
-description: "Technische Dokumentation: README, XML-Doc (C#), Comment-Based Help (PowerShell) und Inline-Kommentare. Laden beim Schreiben von READMEs, API-Doku oder Code-Kommentaren. Changelogs: use release-notes-patterns."
+description: "Technische Dokumentation: README, XML-Doc (C#), Comment-Based Help (PowerShell) und Inline-Kommentare. Laden beim Schreiben von READMEs, API-Doku oder Code-Kommentaren. Changelogs: release-notes-patterns verwenden."
 ---
 
 # 1. Documentation-Patterns

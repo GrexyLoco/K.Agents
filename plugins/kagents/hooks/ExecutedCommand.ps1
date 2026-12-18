@@ -89,6 +89,12 @@ $script:CmdletPattern = '^(?:[A-Za-z][\w.]*\\)?(?:[A-Za-z]+-[A-Za-z]+|rm|ri|del|
 $script:AliasCommands = 'alias', 'set-alias', 'new-alias', 'sal', 'nal'
 # Umgebungsvariablen, deren Wert je Befehl feststehen soll (Environment in Get-ExecutedCommand, #315)
 $script:TrackedVariables = , 'GH_REPO'
+# Dasselbe in PowerShell ohne $env:X = ...: Remove-Item Env:X, Set-Item Env:X wert, SetEnvironmentVariable('X', 'wert') (#326).
+# Nur feste Werte, die Optionen entfallen vorher. Diese Formen zaehlen nur, wenn der Wert sicher feststeht (Test-KnownEnvironment).
+$script:EnvironmentOptionPattern = '\s+(?:-(?:Force|(?:ErrorAction|ea)[\s:]+\w+|(?:Literal)?Path|Value)(?=\s|$)|2>\s*\$null)'
+$script:EnvironmentCommandPattern = '^(?:(?:Remove-Item|ri|del|rd|erase)\s+["'']?Env:[\\/]?(?<name>\w+)["'']?|' +
+    '(?:Set-Item|si)\s+["'']?Env:[\\/]?(?<name>\w+)["'']?\s+(?<value>["''][^"''$`]*["'']|\$null|\w[\w./:-]*)|' +
+    '\[(?:System\.)?Environment\]::SetEnvironmentVariable\(\s*["''](?<name>\w+)["'']\s*,\s*(?<value>["''][^"''$`]*["'']|\$null)\s*(?:,[^,]*\bProcess["'']?\s*)?\))$'
 # Filter, hinter denen xargs noch dieselben Pfade bekommt. grep und awk waehlen aus und gehoeren nicht dazu.
 $script:PassThroughCommands = 'sort', 'uniq', 'head', 'tail', 'tac', 'cat', 'tee', 'shuf'
 # Lange Optionen von git push (es gibt sie auch mit no- davor) und die davon, deren Wert ein eigenes Wort ist
@@ -838,6 +844,62 @@ function Get-CommandElementWord {
     $current
 }
 
+function Test-KnownEnvironment {
+    <#
+    .SYNOPSIS
+        Prueft, ob nach Remove-Item Env:X, Set-Item Env:X ... der Wert an jeder Stelle eines Textes feststeht (#326).
+    .DESCRIPTION
+        Positivliste: Der Text ist eine flache Folge von Anweisungen auf oberster Ebene, getrennt durch ;, Zeilenumbruch oder &&.
+        Jede Anweisung ist eine erkannte Aenderung mit festem Wert (eine Aenderung nur am Anfang einer Kette), ein lesender Unterbefehl
+        von gh oder git (gh pr view/list/status/checks/diff/merge, issue und run view/list, git status/log/diff/show/rev-parse/fetch, ohne
+        Optionen davor) oder eine Ausgabe. Alle Werte sind feste Texte. Alles andere (Bloecke, ||, &, Skripte, ein anderer
+        Ordner, Variablen) kann den Wert oder den Ordner aendern: dann zaehlen diese Formen im ganzen Text nicht.
+    .PARAMETER Assignments
+        Die Aenderungen aus Read-PowerShellText.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][System.Management.Automation.Language.ScriptBlockAst]$Ast, [Parameter(Mandatory)][object[]]$Assignments)
+
+    if ($Ast.ParamBlock -or $Ast.BeginBlock -or $Ast.ProcessBlock -or $Ast.DynamicParamBlock -or $Ast.UsingStatements.Count -or
+        -not $Ast.EndBlock -or -not $Ast.EndBlock.Unnamed -or ($Ast.EndBlock.Traps -and $Ast.EndBlock.Traps.Count)) { return $false }
+    $changes = [System.Collections.Generic.HashSet[object]]::new()
+    foreach ($assignment in $Assignments) { if ($assignment.Value) { $null = $changes.Add($assignment.Node) } }
+    $isFixed = { param($Node) $Node -is [System.Management.Automation.Language.ConstantExpressionAst] -and $Node -isnot [System.Management.Automation.Language.ExpandableStringExpressionAst] }
+    foreach ($statement in $Ast.EndBlock.Statements) {
+        # a && b && c steht im Syntaxbaum als ((a && b) && c)
+        $parts = [System.Collections.Generic.List[object]]::new()
+        $node = $statement
+        while ($node -is [System.Management.Automation.Language.PipelineChainAst]) {
+            if ($node.Background -or $node.Operator -ne [System.Management.Automation.Language.TokenKind]::AndAnd) { return $false }
+            $parts.Insert(0, $node.RhsPipeline); $node = $node.LhsPipelineChain
+        }
+        $parts.Insert(0, $node)
+        for ($i = 0; $i -lt $parts.Count; $i++) {
+            $part = $parts[$i]
+            if ($changes.Contains($part)) { if ($i -gt 0 -or $part.Background) { return $false }; continue }
+            # $env:X = 'fest' fuer eine der Variablen aus $TrackedVariables
+            if ($part -is [System.Management.Automation.Language.AssignmentStatementAst]) {
+                if ($parts.Count -gt 1 -or $part.Left.Extent.Text -cnotmatch ('^\$\{?env:(?:' + ($script:TrackedVariables -join '|') + ')\}?$') -or $part.Operator -ne [System.Management.Automation.Language.TokenKind]::Equals -or
+                    $part.Right -isnot [System.Management.Automation.Language.CommandExpressionAst] -or -not (& $isFixed $part.Right.Expression)) { return $false }
+                continue
+            }
+            if ($part -isnot [System.Management.Automation.Language.PipelineAst] -or $part.Background -or $part.PipelineElements.Count -ne 1) { return $false }
+            $call = $part.PipelineElements[0] -as [System.Management.Automation.Language.CommandAst]
+            if (-not $call -or $call.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Unknown) { return $false }
+            foreach ($element in @($call.CommandElements | Select-Object -Skip 1)) {
+                if ($element -is [System.Management.Automation.Language.CommandParameterAst]) { if ($element.Argument -and -not (& $isFixed $element.Argument)) { return $false } }
+                elseif (-not (& $isFixed $element)) { return $false }
+            }
+            # Nur Unterbefehle, die weder Remotes noch Standard-Repo, Branch oder Aliase aendern. Keine Optionen davor (-R, -C, -c)
+            $words = (@($call.CommandElements | Select-Object -First 3 | ForEach-Object { $_.Extent.Text }) + '', '') -join ' '
+            if ($words -cnotmatch '^(?:gh (?:pr (?:view|list|status|checks|diff|merge)|issue (?:view|list)|run (?:list|view)) |git (?:status|log|diff|show|rev-parse|fetch) |' +
+                '(?:Write-(?:Output|Host|Information|Verbose|Warning)|echo) )') { return $false }
+        }
+    }
+    $true
+}
+
 function Read-PowerShellText {
     <#
     .SYNOPSIS
@@ -862,11 +924,15 @@ function Read-PowerShellText {
             $calls.Add($node)
         } elseif ($node -is [System.Management.Automation.Language.PipelineAst]) {
             for ($i = 1; $i -lt $node.PipelineElements.Count; $i++) { $previous[$node.PipelineElements[$i]] = [pscustomobject]@{ Stage = $node.PipelineElements[$i - 1]; IsFirst = $i -eq 1 } }
+            if ($State.IsTracked -and ($node.Extent.Text -replace $script:EnvironmentOptionPattern, '') -match $script:EnvironmentCommandPattern -and $Matches['name'] -cin $script:TrackedVariables) {
+                $assignments.Add([pscustomobject]@{ Name = $Matches['name']; Node = $node; Value = New-ExecutedWord -Value ("$($Matches['value'])" -replace '^\$null$|["'']') })
+            }
         } elseif ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) {
             # .NET-Methoden, die Text ausfuehren oder Dateien schreiben
             $member = if ($node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $node.Member.Value } else { 'Invoke' }
             if ($member -match '^(?:Create|NewScriptBlock|InvokeScript|Invoke|Start|AddScript|AddCommand|Run|Exec|ShellExecute)$') { $State.Incomplete = $true }
             if ($member -match '^(?:Write|Append)') { $State.Writes = $true; $State.WritesAny = $true }
+            if ($member -eq 'Create') { $calls.Add($node) }
         } elseif ($node -is [System.Management.Automation.Language.FileRedirectionAst]) {
             $target = $node.Location.Extent.Text.Trim('"', "'")
             if ($target -ne '$null') { $State.WritesAny = $true }
@@ -875,8 +941,12 @@ function Read-PowerShellText {
         } elseif ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) {
             if ($node.Left.Extent.Text -match '^\$\{?env:(?!PATH\b)' -and $node.Right.Extent.Text -match '[\s$]') { $State.Exports = $true }
             if ($node.Left.Extent.Text -match $script:CommandVariablePattern) { $State.Incomplete = $true }
-            if ($State.IsTracked -and $node.Left.Extent.Text -match '^\$\{?env:(?<name>\w+)\}?$' -and $Matches['name'] -in $script:TrackedVariables) { $assignments.Add([pscustomobject]@{ Name = $Matches['name']; Node = $node }) }
+            if ($State.IsTracked -and $node.Left.Extent.Text -match '^\$\{?env:(?<name>\w+)\}?$' -and $Matches['name'] -in $script:TrackedVariables) { $assignments.Add([pscustomobject]@{ Name = $Matches['name']; Node = $node; Value = $null }) }
         }
+    }
+    # Ohne sicheren Wert bleibt nur $env:X = ... wie bisher. Verschachtelter Text (iex, pwsh -c) zaehlt nie.
+    if (@($assignments | Where-Object { $_.Value }).Count -and -not ($Depth -eq 0 -and (Test-KnownEnvironment -Ast $ast -Assignments $assignments))) {
+        $assignments = @($assignments | Where-Object { -not $_.Value })
     }
     $environment = $State.Environment
     foreach ($call in $calls) {
@@ -887,11 +957,18 @@ function Read-PowerShellText {
             foreach ($assignment in $assignments) {
                 $node = $assignment.Node
                 if ($node.Extent.EndOffset -gt $start) { break }
+                if ($assignment.Value) { $State.Environment[$assignment.Name] = $assignment.Value; continue }
                 $value = if ($node.Right -is [System.Management.Automation.Language.CommandExpressionAst]) { $node.Right.Expression }
                 $isKnown = $value -and $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Equals -and $node.Parent.Extent.EndOffset -ge $start
                 $State.Environment[$assignment.Name] = if ($isKnown -and $value.Extent.Text -eq '$null') { New-ExecutedWord }
                 elseif ($isKnown) { ConvertFrom-CommandElement -Element $value } else { New-ExecutedWord -Value '$' -Dynamic $true }
             }
+        }
+        if ($call -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) {
+            # [scriptblock]::Create('...') wie iex '...' (#326)
+            $script = Get-ScriptBlockText -Ast $call
+            if ($script) { Read-NestedText -State $State -Text $script -PowerShell $true -Depth ($Depth + 1) }
+            continue
         }
         $words = [System.Collections.Generic.List[object]]::new()
         $verbatim = $false
@@ -939,7 +1016,7 @@ function Get-ExecutedCommand {
 
     .DESCRIPTION
         Erfasst auch Befehle in $( ), Backticks, Untershells, Schleifen, Bedingungen, Funktionen und Bloecken sowie den
-        Text von bash/sh -c, pwsh -Command/-EncodedCommand, cmd /c, eval, Invoke-Expression, find -exec und Text, der per
+        Text von bash/sh -c, pwsh -Command/-EncodedCommand, cmd /c, eval, Invoke-Expression, [scriptblock]::Create, find -exec und Text, der per
         Heredoc, Here-String oder fester Pipe in eine Shell geht. Vorangestellte Befehle (sudo, env, time, command, timeout,
         xargs ..., &) sind entfernt. fd -x (auch -0x) zaehlt wie find -exec. Text in Argumenten, Kommentaren, Heredocs und Suchmustern ist kein Befehl.
 
@@ -962,7 +1039,7 @@ function Get-ExecutedCommand {
         Der Text ist PowerShell, sonst Bash.
 
     .OUTPUTS
-        PSCustomObject mit Complete, Scripts (PowerShell-Texte aus pwsh -c, iex ...) und Commands. Je Befehl:
+        PSCustomObject mit Complete, Scripts (PowerShell-Texte aus pwsh -c, iex, [scriptblock]::Create ...) und Commands. Je Befehl:
           Name        Programmname ohne Pfad und .exe, Schreibweise wie im Text. '' wenn er erst bei der Ausfuehrung feststeht.
           Arguments   Woerter in Reihenfolge: Value (ohne Anfuehrungszeichen), Dynamic ($true = enthaelt eine Variable, $( )
                       o. ae., Value ist dann der Quelltext oder '$()'), Quoted, Block (PowerShell-Block { }), Computed
@@ -976,7 +1053,7 @@ function Get-ExecutedCommand {
           Text        Quelltext des Befehls samt Heredoc.
           Source      Woerter des Befehls, dessen Ausgabe xargs an diesen anhaengt, sonst $null.
           Environment Werte der Umgebungsvariablen aus $TrackedVariables, die der Text gesetzt hat (Name -> Wort, leer = entfernt):
-                      X=1 befehl, env -u X, export, $env:X = '...', auch fuer Befehle in bash -c. Fehlt ein Name, gilt die Umgebung.
+                      X=1 befehl, env -u X, export, $env:X = '...', Set-Item Env:X ..., auch fuer Befehle in bash -c. Fehlt ein Name, gilt die Umgebung.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]

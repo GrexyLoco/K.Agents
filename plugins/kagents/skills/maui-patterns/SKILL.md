@@ -1,6 +1,6 @@
 ---
 name: maui-patterns
-description: ".NET MAUI apps: MVVM (CommunityToolkit.Mvvm), Shell navigation, CollectionView, performance and startup, Hot Reload, accessibility (TalkBack, VoiceOver). Load when building, profiling or fixing MAUI apps. Blazor in MAUI: use maui-blazor-hybrid."
+description: ".NET-MAUI-Apps: MVVM (CommunityToolkit.Mvvm), Shell-Navigation, CollectionView, Performance und Start, Hot Reload, Barrierefreiheit (TalkBack, VoiceOver). Laden beim Bauen, Profilieren oder Reparieren von MAUI-Apps. Blazor in MAUI: maui-blazor-hybrid verwenden."
 ---
 
 # 1. .NET MAUI Patterns

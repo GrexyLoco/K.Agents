@@ -1181,6 +1181,11 @@ function Get-PowerShellScan {
         $calls[$call] = $kind
         $order.Add($call)
     }
+    # Text in [scriptblock]::Create('...') laeuft wie Text in iex (#326)
+    foreach ($call in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
+        $script = Get-ScriptBlockText -Ast $call
+        if ($script) { $name = Find-ExecutedRootDelete -Text $script -Depth 1; if ($name) { $result.Name = $name; return $result } }
+    }
     if (-not $hasExecutor) {
         foreach ($call in $order) {
             if ($calls[$call] -ne 'data') { continue }

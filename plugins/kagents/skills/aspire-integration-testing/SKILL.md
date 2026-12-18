@@ -1,6 +1,6 @@
 ---
 name: aspire-integration-testing
-description: "Integration tests for .NET Aspire apps with DistributedApplicationTestingBuilder and TUnit fixtures. Load when testing services started by an Aspire AppHost."
+description: "Integrationstests für .NET-Aspire-Apps mit DistributedApplicationTestingBuilder und TUnit-Fixtures. Laden beim Testen von Diensten, die ein Aspire AppHost startet."
 ---
 
 # 1. Aspire Integration Testing (TUnit-Adaption)
