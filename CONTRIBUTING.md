@@ -74,7 +74,7 @@ chore(plugin): plugin.json um neuen skill ergänzt
 
 ### 1.4.3 Qualitätskriterien für Skills
 - [ ] YAML-Frontmatter vollständig (`name`, `description`)
-- [ ] `description`: ein Satz, was der Skill kann, und einer, wann er zu laden ist; Abgrenzung (`use <skill>`) nur, wo zwei Skills wirklich verwechselt werden. Höchstens 400 Zeichen je Skill und 8.000 für alle zusammen (prüft `scripts/Test-PluginFrontmatter.ps1`)
+- [ ] `description`: ein Satz, was der Skill kann, und einer, wann er zu laden ist; Abgrenzung (`<skill> verwenden`) nur, wo zwei Skills wirklich verwechselt werden. Höchstens 400 Zeichen je Skill und 8.000 für alle zusammen (prüft `scripts/Test-PluginFrontmatter.ps1`)
 - [ ] Code-Beispiele kompilierbar (C#) / ausführbar (PowerShell)
 - [ ] Keine `Write-Host`-Aufrufe in Beispielen
 - [ ] xUnit/NUnit-Beispiele nach TUnit konvertiert (wenn Testing-Skill)
