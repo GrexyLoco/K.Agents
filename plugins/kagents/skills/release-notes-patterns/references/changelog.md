@@ -61,7 +61,7 @@ Regeln aus Keep a Changelog: neueste Version zuerst, Datum nach ISO 8601, `[Unre
 |--------|-----------|---------|
 | `feat` | Added | neue Funktion |
 | `fix` | Fixed | Bugfix |
-| `perf` | Changed | Keep a Changelog kennt kein „Improved" |
+| `perf` | Changed | nur, wenn für Nutzer sichtbar; Keep a Changelog kennt kein „Improved" |
 | `refactor` | Changed | nur, wenn für Nutzer sichtbar |
 | `!` oder `BREAKING CHANGE:` | Breaking Changes | mit Migration; darf zusätzlich unter Changed oder Removed stehen |
 | Abkündigung | Deprecated | aus dem PR-Text, kein eigener Commit-Typ |

@@ -14,7 +14,7 @@
 | `alpha-release.yml` | PR-close auf `dev/v*` (head=feature/* oder fix/*) + `workflow_dispatch` (Break-Glass) | Alpha-Tag + Pre-Release + `phase:in-alpha`-Label |
 | `beta-release.yml` | PR-close auf `release/v*` (head=fix/*) + `workflow_dispatch` (Break-Glass) | Beta-Tag + Pre-Release + `phase:in-beta`-Label |
 | `release.yml` | PR-close auf `main`, `master`, `release/v*` | Phase-Detection + Stable-Promo + Backflow |
-| `plan-release.yml` | `workflow_dispatch` mit `target_version` | Draft-Intent + Milestone + `dev/v*`-Branch atomar |
+| `plan-release.yml` | `workflow_dispatch` mit `target_version` | Draft-Intent, Milestone, `dev/v*`- und `release/v*`-Branch, Draft-Promotion-PR |
 | `auto-pr.yml` | Push auf `fix/**`, `feature/**` | Auto-PR gegen aktiven Train + Milestone-Binding |
 | `branch-prefix-guard.yml` | PR-Events auf `dev/v*`, `release/v*`, `master`, `main` | Policy-Enforcement (erlaubte Prefixes) |
 | `push-sentinel.yml` | Push auf `dev/v*`, `release/v*`, `master`, `main` | Detective-Control (unerwartete Pushes → Audit-Issue) |
