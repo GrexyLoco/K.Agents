@@ -18,8 +18,9 @@
     ausgecheckte (#315). Das Loeschen eines Branches ist kein Push. Einen Push auf master/main haelt dieser Hook nicht auf, das
     ist Sache der GitHub-Rulesets.
     'gh pr merge' fragt das Repo ab, das auch gh naehme: --repo vor GH_REPO vor dem Repo im Arbeitsordner (#315).
-    Bei festem Ziel (Nummer, URL, Branch) entscheidet der Head des PR, nicht der ausgecheckte Branch (#348). Ohne Ziel, bei einer
-    Variable als Ziel und bei nicht abfragbarem PR darf weiter nur ein ausgecheckter release/v* nach master/main mergen.
+    Bei festem Ziel (Nummer, URL, Branch) entscheidet der Head des PR, nicht der ausgecheckte Branch (#348): erlaubt ist nach
+    master/main nur release/vX.Y.Z aus demselben Repo (kein Fork). Ohne Ziel, bei einer Variable als Ziel, bei einem Ziel aus der
+    Textsuche und bei nicht abfragbarem PR darf weiter nur ein ausgecheckter release/v* nach master/main mergen.
     GH_REPO zaehlt, wie der Befehl es davor mit festem Wert setzt oder entfernt, auch mit Set-Item oder Remove-Item Env:GH_REPO (#326).
     Der Arbeitsordner darf ein Unterordner des Repos sein.
 
@@ -176,7 +177,8 @@ function Get-TextCall {
         $target = if (@($words -cmatch '^(?:-[a-z]*R|--repo)').Count -or $DefaultRepo -eq '$') { $script:UnknownTarget }
         elseif (-not @($words -notmatch '^-').Count) { '' }
         else { Get-MergeTarget -Text $words[0] }
-        [pscustomobject]@{ Kind = 'merge'; Base = ''; Target = $target; Repo = ''; EnvironmentRepo = $DefaultRepo; Path = $Cwd }
+        # FromText: so wird der Befehl nicht sicher ausgefuehrt, das Ziel zaehlt nicht als fest (#348)
+        [pscustomobject]@{ Kind = 'merge'; Base = ''; Target = $target; Repo = ''; EnvironmentRepo = $DefaultRepo; Path = $Cwd; FromText = $true }
     }
 }
 
@@ -590,14 +592,17 @@ Break-Glass (falls beabsichtigt):
     # =========================================================
     foreach ($call in @($calls | Where-Object { $_.Kind -eq 'merge' })) {
         $currentBranch = $branches[$call.Path]
-        # Festes Ziel (Nummer, URL, Branch): der Head des PR entscheidet, nicht der ausgecheckte Branch (#348)
-        $isFixedTarget = $call.Target -and $call.Target -ne $script:UnknownTarget
+        # Festes Ziel (Nummer, URL, Branch): der Head des PR entscheidet, nicht der ausgecheckte Branch (#348).
+        # Ein Ziel aus der Textsuche ist nicht fest: so wird der Befehl nicht sicher ausgefuehrt (eval, Invoke-Expression, npx)
+        $isFromText = $call.PSObject.Properties['FromText'] -and $call.FromText
+        $isFixedTarget = $call.Target -and $call.Target -ne $script:UnknownTarget -and -not $isFromText
         # Ohne festes Ziel: release/v* darf immer mergen
         if (-not $isFixedTarget -and $currentBranch -match $script:ReleasePattern) { continue }
 
         # Base-Branch des PR via gh abfragen. gh laeuft im Repo-Verzeichnis (cwd).
         $baseBranch = ''
         $headBranch = ''
+        $isSameRepo = $false
         $sessionRepo = $env:GH_REPO
         try {
             Push-Location $call.Path -ErrorAction Stop
@@ -609,14 +614,20 @@ Break-Glass (falls beabsichtigt):
             } elseif ($call.Target) {
                 $prTarget = $call.Target
                 $repoArguments = @(if ($call.Repo) { '--repo', $call.Repo })
-                # 2>$null: gh-Fehler (kein Auth, PR nicht gefunden) werden bewusst ignoriert. Base und Head in einer Abfrage (#348)
-                $ghResult = & gh pr view $prTarget @repoArguments --json 'baseRefName,headRefName' 2>$null
+                # 2>$null: gh-Fehler (kein Auth, PR nicht gefunden) werden bewusst ignoriert.
+                # Base, Head und Fork-Kennung in einer Abfrage (#348)
+                $ghResult = & gh pr view $prTarget @repoArguments --json 'baseRefName,headRefName,isCrossRepository' 2>$null
                 if ($LASTEXITCODE -eq 0) {
-                    # Kein auswertbares JSON oder fehlendes Feld wirft: dann gilt die Base als unbekannt (catch)
+                    # Kein auswertbares JSON oder fehlendes Feld: die Base gilt als unbekannt (catch), wie bei einem gh-Fehler
                     $pr = (@($ghResult) -join "`n") | ConvertFrom-Json
                     if ($pr -isnot [pscustomobject]) { throw 'Antwort von gh pr view ist kein einzelner PR' }
+                    foreach ($field in 'baseRefName', 'headRefName', 'isCrossRepository') {
+                        if (-not $pr.PSObject.Properties[$field]) { throw "Antwort von gh pr view ohne $field" }
+                    }
                     $baseBranch = "$($pr.baseRefName)".Trim()
                     $headBranch = "$($pr.headRefName)".Trim()
+                    # Nur ein PR aus demselben Repo: ein Fork kann auch einen Branch release/v* haben
+                    $isSameRepo = $pr.isCrossRepository -is [bool] -and -not $pr.isCrossRepository
                 }
             } else {
                 # Kein Ziel genannt → PR des aktuellen Branches ermitteln
@@ -624,10 +635,10 @@ Break-Glass (falls beabsichtigt):
                 $ghResult = & gh pr view --json baseRefName --jq '.baseRefName' 2>$null
                 if ($LASTEXITCODE -eq 0) { $baseBranch = $ghResult.Trim() }
             }
-        } catch { $baseBranch = ''; $headBranch = '' } finally { $env:GH_REPO = $sessionRepo; Pop-Location }
+        } catch { $baseBranch = ''; $headBranch = ''; $isSameRepo = $false } finally { $env:GH_REPO = $sessionRepo; Pop-Location }
 
-        # Erlaubt: Stable-PR release/v* → master/main mit festem Ziel, egal welcher Branch ausgecheckt ist (#348)
-        if ($isFixedTarget -and $baseBranch -match $script:MasterPattern -and $headBranch -match $script:ReleasePattern) { continue }
+        # Erlaubt: Stable-PR release/vX.Y.Z → master/main aus demselben Repo mit festem Ziel, egal welcher Branch ausgecheckt ist (#348)
+        if ($isFixedTarget -and $isSameRepo -and $baseBranch -match $script:MasterPattern -and $headBranch -cmatch '^release/v\d+\.\d+\.\d+$') { continue }
 
         # Nur blockieren, wenn Base-Branch master/main ist (oder nicht ermittelbar + kein release-Branch)
         $shouldBlock = $baseBranch -match $script:MasterPattern
@@ -639,7 +650,7 @@ Break-Glass (falls beabsichtigt):
 
         if ($shouldBlock) {
             # Bei festem Ziel stuetzt sich die Entscheidung auf den Head des PR (#348)
-            $headLine = if ($isFixedTarget) { "`nPR-Head:          $(if ($headBranch) { $headBranch } else { '(unbekannt)' })" } else { '' }
+            $headLine = if ($isFixedTarget) { "`nPR-Head:          $(if (-not $headBranch) { '(unbekannt)' } elseif ($isSameRepo) { $headBranch } else { "$headBranch (Fork)" })" } else { '' }
             Write-GuardrailBlock -HookData $HookData -Check 'Check 2: gh pr merge' -Reason @"
 ⛔ ReleaseFlow-Guardrail: gh pr merge auf $baseBranch blockiert
 

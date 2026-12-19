@@ -548,6 +548,11 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
                 '402' = @{ base = 'master'; head = 'fix/x' }
                 '403' = @{ base = 'master'; head = 'dev/v1.24.0' }
                 '404' = @{ base = 'dev/v1.24.0'; head = 'feature/x' }
+                # Fork mit Branch release/v*, falsche Schreibweise, kein Versionsmuster, Antwort ohne isCrossRepository
+                '405' = @{ base = 'master'; head = 'release/v1.24.0'; cross = $true }
+                '406' = @{ base = 'master'; head = 'Release/V1.24.0' }
+                '407' = @{ base = 'master'; head = 'release/vbogus' }
+                '408' = @{ base = 'master'; head = 'release/v1.24.0'; cross = $null }
             }
         }
         AfterAll { Set-Scenario 'Milestone ohne Draft' }
@@ -574,6 +579,9 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
                     @{ Tool = $tool; From = $from; Head = 'feature/x'; Cmd = 'gh pr merge "https://github.com/Owner/Repo/pull/401"' }
                     @{ Tool = $tool; From = $from; Head = 'feature/x'; Cmd = 'gh pr merge 401 --repo Owner/Other' }
                     @{ Tool = $tool; From = $from; Head = 'feature/x'; Cmd = 'gh -R Owner/Other pr merge 401' }
+                    @{ Tool = $tool; From = $from; Head = 'release/v1.24.0 (Fork)'; Cmd = 'gh pr merge 405 --merge' }
+                    @{ Tool = $tool; From = $from; Head = 'Release/V1.24.0'; Cmd = 'gh pr merge 406 --merge' }
+                    @{ Tool = $tool; From = $from; Head = 'release/vbogus'; Cmd = 'gh pr merge 407 --merge' }
                 }
             }
         ) {
@@ -589,6 +597,10 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
         It 'blockiert einen nicht abfragbaren PR wie bisher, ausser im Ordner release/v*' {
             Invoke-Guard 'gh pr merge 999' 'Bash' $script:Repo | Should -Match 'master/main \(unbekannt\) blockiert'
             Invoke-Guard 'gh pr merge 999' 'Bash' $script:Release124 | Should -BeNullOrEmpty
+            # Antwort ohne isCrossRepository zaehlt wie ein Fehler
+            Invoke-Guard 'gh pr merge 408' 'Bash' $script:Repo | Should -Match 'master/main \(unbekannt\) blockiert'
+            Invoke-Guard 'gh pr merge 408' 'PowerShell' $script:Repo | Should -Match 'master/main \(unbekannt\) blockiert'
+            Invoke-Guard 'gh pr merge 408' 'Bash' $script:Release124 | Should -BeNullOrEmpty
             # Antwort ohne auswertbares JSON zaehlt wie ein Fehler
             $data = Get-Content -LiteralPath $script:DataFile -Raw | ConvertFrom-Json -AsHashtable
             $data['malformed'] = 'prview'
@@ -611,7 +623,19 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
             Invoke-Guard 'gh pr merge 347 -R Owner/Other' 'Bash' $script:Release124 | Should -BeNullOrEmpty
             $views = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^pr view' })
             $views.Count | Should -Be 1
-            $views[0] | Should -Match '^pr view 347 --repo Owner/Other --json baseRefName,headRefName$'
+            $views[0] | Should -Match '^pr view 347 --repo Owner/Other --json baseRefName,headRefName,isCrossRepository$'
+        }
+        It '<Tool>: ein Ziel aus der Textsuche ist nicht fest, wie v1.23.0: <Cmd>' -TestCases @(
+            # So wird der Befehl nicht ausgefuehrt: der Text nennt 347 (release/v1.24.0), ausgefuehrt wuerde 401 (feature/x)
+            @{ Tool = 'Bash'; Cmd = 'x="gh pr merge 347"; eval "${x/347/401}"' }
+            @{ Tool = 'PowerShell'; Cmd = '$c = "gh pr merge 347"; Invoke-Expression ($c -replace "347","401")' }
+            @{ Tool = 'Bash'; Cmd = 'npx x "gh pr merge 347"' }
+            @{ Tool = 'PowerShell'; Cmd = 'npx x "gh pr merge 347"' }
+        ) {
+            Invoke-Guard $Cmd $Tool $script:Repo | Should -Match 'gh pr merge auf master blockiert'
+            # Im Ordner release/v* wie v1.23.0 erlaubt, auch fuer einen PR feature/x im Text
+            Invoke-Guard $Cmd $Tool $script:Release124 | Should -BeNullOrEmpty
+            Invoke-Guard $Cmd.Replace('347', '401') $Tool $script:Release124 | Should -BeNullOrEmpty
         }
     }
     It 'laesst git push bei laufendem Zug und auf master durch' {

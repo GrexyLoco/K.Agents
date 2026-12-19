@@ -13,7 +13,8 @@ Set-StrictMode -Version Latest
 #   branches   : vorhandene Branchnamen
 #   prBases    : Ziel-Branch je PR (Nummer, URL, Branch, 'current' ohne Angabe) fuer 'pr view'; sonst scheitert der Aufruf.
 #                In einem anderen Repo 'owner/repo#nummer'. Wie bei gh gilt --repo vor GH_REPO, 'repo' ist das eigene (Owner/Repo)
-#                Wert: Ziel-Branch oder @{ base = ...; head = ... }. Ohne head ist der Head 'feature/fake' (#348)
+#                Wert: Ziel-Branch oder @{ base = ...; head = ...; cross = ... }. Ohne head ist der Head 'feature/fake',
+#                ohne cross ist isCrossRepository false, cross = $null laesst das Feld weg (#348)
 #   fail       : Abfrage, die mit HTTP 500 scheitert (milestones|releases|permission|branches|tags)
 #   malformed  : Abfrage, die kein auswertbares JSON liefert (auch prview: pr view mit headRefName)
 #   calls      : Pfad der Aufrufprotokoll-Datei
@@ -66,7 +67,13 @@ if ($a.Count -ge 3 -and $a[0] -eq 'pr' -and $a[1] -eq 'view') {
     if ($jsonAt -ge 0 -and "$($a[$jsonAt + 1])" -match 'headRefName') {
         if ($malformed -eq 'prview') { Write-Output 'kein json'; exit 0 }
         $head = if ($isMap) { $entry['head'] } else { 'feature/fake' }
-        Write-Output (ConvertTo-Json -InputObject ([ordered]@{ baseRefName = $base; headRefName = $head }) -Compress)
+        $answer = [ordered]@{ baseRefName = $base; headRefName = $head }
+        # isCrossRepository: Standard false. cross = $null laesst das Feld weg
+        if ("$($a[$jsonAt + 1])" -match 'isCrossRepository') {
+            if (-not $isMap -or -not $entry.ContainsKey('cross')) { $answer['isCrossRepository'] = $false }
+            elseif ($null -ne $entry['cross']) { $answer['isCrossRepository'] = $entry['cross'] }
+        }
+        Write-Output (ConvertTo-Json -InputObject $answer -Compress)
     } else { Write-Output $base }
     exit 0
 }

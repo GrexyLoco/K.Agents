@@ -292,7 +292,7 @@ Branching-Prozess umgehen wuerden.
 |----------|----------|---------|
 | `gh pr create --base master` | Head-Branch muss `release/v*` sein | Nur Stable-PRs |
 | `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen (nur in Repos ohne `auto-pr.yml`, auf Befehl des Users) |
-| `gh pr merge` | Ziel des PR (Nummer, URL oder Branch, sonst der PR des aktuellen Branches) | Ziel nicht `master`/`main`, oder Head des PR `release/v*` (ohne festes Ziel: Aufruf von `release/v*`). Steht das Ziel in einer Variable oder ist es nicht abfragbar, blockiert der Aufruf |
+| `gh pr merge` | Ziel des PR (Nummer, URL oder Branch, sonst der PR des aktuellen Branches) | Ziel nicht `master`/`main`, oder Head des PR `release/vX.Y.Z` aus demselben Repo (ohne festes Ziel: Aufruf von `release/v*`). Steht das Ziel in einer Variable oder ist es nicht abfragbar, blockiert der Aufruf |
 | `git push` auf `feature/*` oder `fix/*` | Es muss ein aktiver Release-Train existieren | Nur mit aktivem Train; nach dem Freeze nur `fix/*` |
 
 > **Hinweis:** In ReleaseFlow-Repos legt `auto-pr.yml` den PR fuer `feature/*` und `fix/*` beim Push an
@@ -316,8 +316,9 @@ ist kein Push.
 gesetzt) vor dem Repo im Arbeitsordner. Kann der Guardrail den Wert nicht lesen (Variable, Zuweisung in einem `if`), blockiert
 der Merge; mit festem `--repo owner/name` passiert das nicht.
 Bei festem Ziel (Nummer, URL oder Branch) entscheidet der Head des PR, nicht der Branch im Arbeitsordner: Ein PR
-`release/vX.Y.Z` → `master` darf gemergt werden, ein PR von `feature/*`, `fix/*` oder `dev/v*` nach `master` bleibt blockiert,
-auch wenn `release/v*` ausgecheckt ist (#348). Ist der PR nicht abfragbar, gilt die Regel ohne festes Ziel.
+`release/vX.Y.Z` → `master` aus demselben Repo darf gemergt werden; ein PR von `feature/*`, `fix/*` oder `dev/v*` oder aus einem
+Fork nach `master` bleibt blockiert, auch wenn `release/v*` ausgecheckt ist (#348). Ist der PR nicht abfragbar, blockiert der Merge,
+außer im Arbeitsordner ist `release/v*` ausgecheckt.
 
 Text blockiert nicht: Suchmuster (`rg "gh pr create"`), Commit-Nachrichten, `--body` und `--title`, Heredocs, Kommentare.
 Zwei Ausnahmen, in denen wie früher der ganze Text zählt: Der Befehl ist nicht sicher lesbar (offene Anführungszeichen,
