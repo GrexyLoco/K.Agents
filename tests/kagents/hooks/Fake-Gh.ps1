@@ -13,8 +13,10 @@ Set-StrictMode -Version Latest
 #   branches   : vorhandene Branchnamen
 #   prBases    : Ziel-Branch je PR (Nummer, URL, Branch, 'current' ohne Angabe) fuer 'pr view'; sonst scheitert der Aufruf.
 #                In einem anderen Repo 'owner/repo#nummer'. Wie bei gh gilt --repo vor GH_REPO, 'repo' ist das eigene (Owner/Repo)
+#                Wert: Ziel-Branch oder @{ base = ...; head = ...; cross = ... }. Ohne head ist der Head 'feature/fake',
+#                ohne cross ist isCrossRepository false, cross = $null laesst das Feld weg (#348)
 #   fail       : Abfrage, die mit HTTP 500 scheitert (milestones|releases|permission|branches|tags)
-#   malformed  : Abfrage, die kein auswertbares JSON liefert
+#   malformed  : Abfrage, die kein auswertbares JSON liefert (auch prview: pr view mit headRefName)
 #   calls      : Pfad der Aufrufprotokoll-Datei
 $ErrorActionPreference = 'Stop'
 $data = Get-Content -LiteralPath $env:KAGENTS_FAKE_GH_DATA -Raw | ConvertFrom-Json -AsHashtable
@@ -56,8 +58,24 @@ if ($a.Count -ge 3 -and $a[0] -eq 'pr' -and $a[1] -eq 'view') {
     $at = [array]::IndexOf($a, '--repo')
     $repo = if ($at -ge 0) { $a[$at + 1] } elseif ($env:GH_REPO) { $env:GH_REPO } else { 'Owner/Repo' }
     if ($bases.ContainsKey("$repo#$key") -or $repo -ne 'Owner/Repo' -and @($bases.Keys -like '*#*').Count) { $key = "$repo#$key" }
-    if ($bases.ContainsKey($key)) { Write-Output $bases[$key]; exit 0 }
-    exit 1
+    if (-not $bases.ContainsKey($key)) { exit 1 }
+    $entry = $bases[$key]
+    $isMap = $entry -is [System.Collections.IDictionary]
+    $base = if ($isMap) { $entry['base'] } else { "$entry" }
+    # --json baseRefName,headRefName ohne --jq (#348): JSON mit beiden Feldern. Sonst nur das Ziel wie mit --jq '.baseRefName'
+    $jsonAt = [array]::IndexOf($a, '--json')
+    if ($jsonAt -ge 0 -and "$($a[$jsonAt + 1])" -match 'headRefName') {
+        if ($malformed -eq 'prview') { Write-Output 'kein json'; exit 0 }
+        $head = if ($isMap) { $entry['head'] } else { 'feature/fake' }
+        $answer = [ordered]@{ baseRefName = $base; headRefName = $head }
+        # isCrossRepository: Standard false. cross = $null laesst das Feld weg
+        if ("$($a[$jsonAt + 1])" -match 'isCrossRepository') {
+            if (-not $isMap -or -not $entry.ContainsKey('cross')) { $answer['isCrossRepository'] = $false }
+            elseif ($null -ne $entry['cross']) { $answer['isCrossRepository'] = $entry['cross'] }
+        }
+        Write-Output (ConvertTo-Json -InputObject $answer -Compress)
+    } else { Write-Output $base }
+    exit 0
 }
 
 if ($a.Count -ge 1 -and $a[0] -eq 'api') {
