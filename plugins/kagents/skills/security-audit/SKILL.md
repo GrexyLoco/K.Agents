@@ -55,7 +55,7 @@ CVSS als Startwert (9.0–10 Critical, 7.0–8.9 High, 4.0–6.9 Medium, 0.1–3
 - **Problem:** Beschreibung des Risikos
 - **Auswirkung:** Was kann passieren?
 - **Empfehlung:** Wie fixen?
-- **Referenz:** OWASP-Kategorie oder CVE-Link
+- **Referenz:** OWASP-Kategorie mit Ausgabe (z. B. A05:2025) oder CVE-Link
 ```
 
 ## 1.6 Regeln
@@ -69,6 +69,6 @@ CVSS als Startwert (9.0–10 Critical, 7.0–8.9 High, 4.0–6.9 Medium, 0.1–3
 ## 1.7 Referenzen
 
 - [references/dependency-scanning.md](references/dependency-scanning.md): Befehle, NuGetAudit, CI-Gate, CVE-Analyse, Behebung; lesen bei jedem Abhängigkeits-Audit
-- [references/owasp-top10.md](references/owasp-top10.md): Checkliste OWASP Top 10:2021 für .NET und PowerShell; lesen beim OWASP-Review
+- [references/owasp-top10.md](references/owasp-top10.md): Checkliste OWASP Top 10:2025 für .NET und PowerShell; lesen beim OWASP-Review
 - [references/code-patterns.md](references/code-patterns.md): Schlecht/Gut-Beispiele .NET und PowerShell; lesen beim Code-Review
 - [github-actions-patterns/references/security.md](../github-actions-patterns/references/security.md): Details zur Workflow-Härtung; lesen bei Workflow-Audits

@@ -310,6 +310,67 @@ Describe 'destructive-command-guard: Faelle aus der Datei (#305)' {
         $pairs = -join (1..300 | ForEach-Object { "git clean -n -fdx `"`$d/a$_`"; Remove-Item `"`$d/b$_`" -Recurse -Force; " })
         Get-DestructivePattern -Command "foreach (`$d in $values) { $pairs }" -PowerShell | Should -Match 'Grenze'
     }
+    It 'blockiert an der Grenze der Aufloesung auch in <Name> (#326)' -TestCases @(
+        @{ Name = 'iex'; Wrap = { "iex '$_'" }; Fill = 0 }
+        @{ Name = 'iex, ueber 20.000 Zeichen'; Wrap = { "iex '$_'" }; Fill = 25000 }
+        @{ Name = 'Text mit Pipe an iex, ueber 20.000 Zeichen'; Wrap = { "'$_' | iex" }; Fill = 25000 }
+        @{ Name = 'iex mit Klammer'; Wrap = { "iex ('$_')" }; Fill = 0 }
+        @{ Name = 'verschachteltem iex'; Wrap = { "iex 'iex ''$_'''" }; Fill = 0 }
+        @{ Name = '[scriptblock]::Create'; Wrap = { "& ([scriptblock]::Create('$_'))" }; Fill = 0 }
+    ) {
+        $loops = '$l = 1,2,3,4,5,6,7,8,9,0; foreach ($a in $l) { foreach ($b in $l) { foreach ($c in $l) { foreach ($d in $l) { Remove-Item "./t/$a$b$c$d" -Recurse -Force } } } }'
+        if ($Fill) { $loops += "; Write-Output `"$('x' * $Fill)`"" }
+        Get-DestructivePattern -Command ($loops | ForEach-Object $Wrap) -PowerShell | Should -Match 'Grenze'
+    }
+    It 'loest Werte auch in langem Text auf, den iex aus einer Variable ausfuehrt (#326)' {
+        $text = '$p = "~"; Remove-Item $p -Recurse -Force; Write-Output "' + 'x' * 2000 + '"'
+        Get-DestructivePattern -Command "`$t = '$text'; iex `$t" -PowerShell | Should -Match 'Wurzelpfad'
+        Get-DestructivePattern -Command "`$t = '$($text.Replace('~', './x'))'; iex `$t" -PowerShell | Should -BeNullOrEmpty
+    }
+    It 'prueft 400 Paare, die je Wert noch einmal in iex gepipt werden, in unter 15 Sekunden: <Name> (#326)' -TestCases @(
+        # Je Wert entsteht der ganze Text neu. v1.23.0 las so bis zu 110.000 Zeichen und brauchte 16 bis 43 s
+        @{ Name = 'rm, 23 KB'; Unit = { "rm ./x/a$_ -Recurse -Force; rm ./x/b$_ -Recurse -Force; " } }
+        @{ Name = 'rm -rf, 18 KB'; Unit = { "git clean -n -fdx ./x/a$_; rm -rf ./x/b$_; " } }
+    ) {
+        $values = (1..8 | ForEach-Object { "'./v/$_'" }) -join ','
+        $pairs = -join (1..400 | ForEach-Object $Unit)
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Get-DestructivePattern -Command "foreach (`$e in $values) { `"$pairs rm `$e -r`" | iex }" -PowerShell | Should -Match 'Grenze'
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 15
+    }
+    It 'zaehlt jeden aus Werten zusammengesetzten Text, den iex ausfuehrt, mit voller Laenge (#326)' {
+        $pairs = -join (1..400 | ForEach-Object { "rm ./x/a$_ -Recurse -Force; rm ./x/b$_ -Recurse -Force; " })
+        $values = (1..400 | ForEach-Object { "'$_'" }) -join ','
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Get-DestructivePattern -Command "`$t = '$pairs `$p = 1'; foreach (`$e in $values) { iex (`$e + `$t) }" -PowerShell | Should -Match 'Grenze'
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 15
+    }
+    It 'kennt den Standardwert auch hinter 70 gleichnamigen Parametern (#326)' {
+        $blocks = -join (1..70 | ForEach-Object { "& { param(`$p = './o$_') Remove-Item `$p -Recurse -Force }; " })
+        Get-DestructivePattern -Command "$blocks & { param(`$p = '~') Remove-Item `$p -Recurse -Force }" -PowerShell | Should -Match 'Wurzelpfad'
+        Get-DestructivePattern -Command "$blocks & { param(`$p = './x') Remove-Item `$p -Recurse -Force }" -PowerShell | Should -BeNullOrEmpty
+        # Viele Parameter verdecken nicht, dass der Wert der Variable laengst ersetzt ist
+        Get-DestructivePattern -Command "`$p = '~'; Get-ChildItem `$p; `$p = './bin'; $blocks Remove-Item `$p -Recurse -Force" -PowerShell | Should -BeNullOrEmpty
+    }
+    It 'laesst einen einzelnen langen harmlosen Text frei, den iex ausfuehrt: <Name> (#326)' -TestCases @(
+        @{ Name = 'direkt'; Wrap = { "iex '$_'" } }
+        @{ Name = 'aus einer Variable'; Wrap = { "`$t = '$_'; iex `$t" } }
+        @{ Name = 'aus einer Variable, zweimal'; Wrap = { "`$t = '$_'; iex `$t; iex `$t" } }
+    ) {
+        $text = "`$p = `"./x`"; Remove-Item `$p -Recurse -Force; Write-Output `"$('x' * 60000)`""
+        Get-DestructivePattern -Command ($text | ForEach-Object $Wrap) -PowerShell | Should -BeNullOrEmpty
+    }
+    It 'zaehlt einen ausgefuehrten Text nur einmal: <Count> Werte mal <Size> Zeichen in <Call> bleiben frei (#326)' -TestCases @(
+        @{ Count = 8; Size = 2000; Call = 'pwsh -c' }
+        @{ Count = 5; Size = 5000; Call = 'pwsh -c' }
+        @{ Count = 10; Size = 3000; Call = 'pwsh -c' }
+        @{ Count = 10; Size = 3000; Call = 'iex' }
+    ) {
+        $values = (1..$Count | ForEach-Object { "'proj$_'" }) -join ','
+        $fill = 'dotnet build ./src; ' * ($Size / 20)
+        $text = "`"```$o = './`$e/bin'; $fill if (Test-Path ```$o) { Remove-Item ```$o -Recurse -Force }`""
+        Get-DestructivePattern -Command "foreach (`$e in $values) { $Call $text }" -PowerShell | Should -BeNullOrEmpty
+    }
     It 'prueft tief verschachtelten Text mit Variablen nur begrenzt oft (#315)' {
         $text = '$p = "./x"; Remove-Item $p -Recurse -Force'
         foreach ($i in 1..4) { $text = "`$p = './x'; Remove-Item `$p -Recurse -Force; iex '$($text.Replace("'", "''"))'" }

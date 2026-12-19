@@ -347,14 +347,21 @@ function Hide-WrittenText {
 
 # Grenzen gegen lange Laufzeit: Nach dem Zeitlimit aus hooks.json (180 s) blockiert Claude Code ab 2.1.295 den Aufruf,
 # aeltere Versionen und Copilot lassen ihn ungeprueft durch (#317). Work zaehlt jeden ausgewerteten
-# Ausdruck, jeden erzeugten Wert und je zwei Zeichen des Textes, den die Regeln danach lesen. Bleibt ein Wert deshalb offen, gilt sein Befehl als gefaehrlich.
+# Ausdruck, jeden erzeugten Wert und je zwei Zeichen des Textes, den die Regeln danach lesen. Text, der ausgefuehrt wird, lesen sie
+# mehrfach: dort zaehlt jedes Zeichen (#326). Das gilt auch fuer Texte aus Variablen und Summen, sobald sie zusammen laenger sind als
+# der Befehl selbst. Fester Text, der schon im Befehl steht, zaehlt nicht zur Grenze; seine Pruefzeit waechst mit der Laenge
+# des Befehls. Denselben Text liest danach auch der Befehl mit
+# eingesetzten Werten (iex "...$e..."): je Pipeline zaehlt nur das Groessere von beiden. Bleibt ein Wert deshalb offen, gilt sein
+# Befehl als gefaehrlich.
 $script:ConstantLimit = @{ Work = 50000; Values = 2500; Depth = 100; Definitions = 50; Variants = 8; ItemLength = 1000; TextLength = 10000 }
+# Pipelines mit diesen Woertern fuehren Text aus. Bestimmt nur, wie viel ihr Text zaehlt, nicht ob er geprueft wird.
+$script:ExecutedTextPattern = '\biex\b|invoke-expression|pwsh|powershell|scriptblock\s*\]\s*::'
 $script:ConstantLimitName = 'feste Werte nicht aufloesbar, Grenze erreicht'
 # Variablen mit bekannter Bedeutung bleiben als Text stehen, Get-RootDeleteTarget kennt sie
 $script:KnownVariablePattern = '^(?:HOME|PWD|env:.+|true|false|null|PSScriptRoot)$'
 # Nur Variablen in diesen Befehlen zaehlen: gepruefte Befehle, Befehle aus einer Variable und Text, der ausgefuehrt wird
 $script:ConstantTargetPattern = '\b(?:remove-item|rm|ri|del|rd|rmdir|erase|chmod|find|format-volume|iex|invoke-expression|icm|invoke-command|pwsh|powershell|cmd|bash|sh|zsh|ssh|wsl)\b|' +
-    'scriptblock\]::create|directory\]::\s*["'']?delete|\bgit\b(?!(?:\.exe)?\s+(?:-C\s+\S+\s+)?commit\b)|(?:^|\|)\s*[&.]\s*"?[$(]'
+    'scriptblock\s*\]\s*::\s*create|directory\]::\s*["'']?delete|\bgit\b(?!(?:\.exe)?\s+(?:-C\s+\S+\s+)?commit\b)|(?:^|\|)\s*[&.]\s*"?[$(]'
 
 function New-ConstantValue {
     <#
@@ -550,6 +557,22 @@ function Get-VariableConstant {
         return
     }
     $definitions = $State.Definitions[$name]
+    $default = $null
+    if ($State.Parameters.Count -gt 0) {
+        # Standardwert des innersten Blocks, der einen Parameter dieses Namens hat (#326). Er kommt an seiner Stelle in die Liste
+        for ($node = $Variable.Parent; $node; $node = $node.Parent) {
+            $parameters = if ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $node.Parameters } elseif ($node -is [System.Management.Automation.Language.ScriptBlockAst] -and $node.ParamBlock) { $node.ParamBlock.Parameters }
+            if (@($parameters | Where-Object { $_ -and $_.Name.VariablePath.UserPath -eq $name }).Count) { $default = $State.Parameters["$($node.Extent.StartOffset) $name"]; break }
+        }
+        # param($q = $p, $p = 'x'): ein Standardwert sieht nur die Parameter davor
+        if ($default -and $default.Start -gt $start) { $default = $null }
+        if ($default) {
+            $definitions = [System.Collections.Generic.List[object]]::new([object[]]@(if ($definitions) { $definitions }))
+            $at = 0
+            while ($at -lt $definitions.Count -and $definitions[$at].Start -lt $default.Start) { $at++ }
+            $definitions.Insert($at, $default)
+        }
+    }
     if (-not $definitions) { return }
 
     # Letzte Zuweisung vor der Stelle (binaere Suche, die Liste ist nach Position geordnet)
@@ -565,7 +588,7 @@ function Get-VariableConstant {
     $first = [math]::Max(0, $last - $script:ConstantLimit.Definitions)
     for ($i = $last; $i -ge $first; $i--) { if (-not $definitions[$i].IsAppend -and (& $isSure $definitions[$i])) { $from = $i; break } }
     $isAll = $from -lt 0 -and $first -gt 0
-    if ($isAll -and $State.All.ContainsKey($name)) { return $State.All[$name] }
+    if ($isAll -and -not $default -and $State.All.ContainsKey($name)) { return $State.All[$name] }
     $killStart = if ($from -ge 0) { $definitions[$from].ScopeStart } else { -1 }
     $from = [math]::Max($from, 0)
     # Aeusserster Bereich um die Stelle, der mehrfach oder spaeter laeuft und die gueltige Zuweisung nicht enthaelt
@@ -605,7 +628,7 @@ function Get-VariableConstant {
     }
     $seen = [System.Collections.Generic.HashSet[string]]::new()
     $result = @(foreach ($value in $values) { if ($seen.Add("$($value.Items -join "`n")`t$($value.Table)")) { New-ConstantValue -Items $value.Items.ToArray() -IsList $value.IsList -Table $value.Table } })
-    if ($isAll) { $State.All[$name] = $result }
+    if ($isAll -and -not $default) { $State.All[$name] = $result }
     $result
 }
 
@@ -653,6 +676,19 @@ function Read-ConstantSource {
             else { & $define $node.Left $node.Right $node $node.Parent $isDirect $isAppend $false }
         } elseif ($node -is [System.Management.Automation.Language.ForEachStatementAst]) {
             & $define $node.Variable $node.Condition $node $node.Body $true $false $true
+        } elseif ($node -is [System.Management.Automation.Language.ParameterAst] -and $node.DefaultValue -and $node.Parent -is [System.Management.Automation.Language.ParamBlockAst]) {
+            # & { param($p = 'x') ... } (#326): der Standardwert gilt nur sicher, wenn der Block ohne Argumente und ohne Pipeline davor
+            # laeuft. Bei einer Funktion oder & $s kann ihn jeder Aufruf ersetzen, er bleibt unbekannt.
+            $block = $node.Parent.Parent
+            $call = if ($block.Parent) { $block.Parent.Parent -as [System.Management.Automation.Language.CommandAst] }
+            if ($call -and $call.CommandElements.Count -eq 1 -and $call.Parent.PipelineElements[0] -eq $call) {
+                & $define $node.Name $node.DefaultValue $node $block $false $false $false
+                # Er gilt nur in diesem Block und steht deshalb nicht bei den Zuweisungen
+                $name = Get-ConstantName -Variable $node.Name
+                $all = $State.Definitions[$name]
+                $State.Parameters["$($block.Extent.StartOffset) $name"] = $all[$all.Count - 1]
+                $all.RemoveAt($all.Count - 1)
+            }
         } elseif ($node -is [System.Management.Automation.Language.VariableExpressionAst] -or $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -or
             $node -is [System.Management.Automation.Language.UsingExpressionAst] -or $node -is [System.Management.Automation.Language.IndexExpressionAst]) { $node }
         # Von a + b + c nur die ganze Summe
@@ -672,6 +708,7 @@ function Expand-PowerShellConstant {
         die Pruefung des urspruenglichen Befehls schon bewertet, hier waere er nur ein Fehlalarm. Ausnahme: Text, den iex oder
         eine Shell ausfuehrt.
         An der Grenze der Aufloesung setzt die Funktion State.IsCapped und hoert auf.
+        Text, den der Befehl ausfuehrt, steht danach in State.Scripts, auch aus einer Variable, wenn darin Werte aufzuloesen sind.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -683,7 +720,18 @@ function Expand-PowerShellConstant {
         if ($bracket -in '(', '{', '[') { $nesting++; if ($nesting -gt 150) { throw [System.FormatException]::new('Zu tief verschachtelt') } } elseif ($nesting -gt 0) { $nesting-- }
     }
     $tokens = $null; $parseErrors = $null
-    Read-ConstantSource -State $State -Ast ([System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors))
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Command, [ref]$tokens, [ref]$parseErrors)
+    foreach ($text in (Get-ExecutedPowerShellText -Ast $ast)) { if (Test-ConstantHint -Command $text) { $null = $State.Scripts.Add($text) } }
+    $scriptLength = 0
+    # Je Pipeline die Zeichen, die als ausgefuehrter Text schon gezaehlt sind
+    $paid = [System.Collections.Generic.Dictionary[object, int]]::new()
+    $addWork = {
+        param($Pipeline, [int]$Length)
+        $covered = [math]::Min($paid[$Pipeline], $Length)
+        $paid[$Pipeline] -= $covered
+        $State.Work += $Length - $covered
+    }
+    Read-ConstantSource -State $State -Ast $ast
 
     # Je Befehl (aeusserste Pipeline im selben Block) die Stellen mit festen Werten
     $targets = [System.Collections.Generic.Dictionary[object, object]]::new()
@@ -703,12 +751,13 @@ function Expand-PowerShellConstant {
         if (-not $pipeline) { continue }
         if (-not $targets.ContainsKey($pipeline)) {
             $targets[$pipeline] = $null
-            if ($pipeline.Extent.Text -match $script:ConstantTargetPattern) { $targets[$pipeline] = [System.Collections.Generic.List[object]]::new() }
+            $paid[$pipeline] = 0
+            if ($pipeline.Extent.Text -match $script:ConstantTargetPattern -or (Remove-QuoteCharacter -Text $pipeline.Extent.Text) -match $script:ConstantTargetPattern) { $targets[$pipeline] = [System.Collections.Generic.List[object]]::new() }
         }
         if ($null -eq $targets[$pipeline]) { continue }
 
         # Text, der ausgefuehrt wird: iex $b, ssh host $b, $b | iex, [scriptblock]::Create($b)
-        $isScript = $pipeline.Extent.Text -match 'scriptblock\]::create'
+        $isScript = (Remove-QuoteCharacter -Text $pipeline.Extent.Text) -match 'scriptblock\s*\]\s*::\s*create'
         $isCode = $isScript -or ($call -and (Test-ExecutesTextName -Name "$($call.GetCommandName())")) -or
             (-not $call -and @($pipeline.PipelineElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandAst] -and (Test-ExecutesTextName -Name "$($_.GetCommandName())") }).Count -gt 0)
         $separator = if ($isSplat) { ' ' } else { ',' }
@@ -716,12 +765,21 @@ function Expand-PowerShellConstant {
         foreach ($value in (Get-ConstantValue -State $State -Ast $read)) {
             if ($value.Table) { if ($isSplat) { $null = $texts.Add($value.Table) }; continue }
             $State.Work += $value.Items.Count
+            if ($isCode) {
+                foreach ($item in $value.Items) {
+                    if (-not (Test-ConstantHint -Command $item) -or -not $State.Scripts.Add($item)) { continue }
+                    $scriptLength += $item.Length
+                    if ($scriptLength -gt $Command.Length) { $State.Work += $item.Length; $paid[$pipeline] += $item.Length }
+                    if ($State.Work -gt $script:ConstantLimit.Work) { $State.IsCapped = $true; break }
+                }
+                if ($State.IsCapped) { break }
+            }
             $items = [string[]]@(foreach ($item in $value.Items) {
                     if ($item.Length -le $script:ConstantLimit.ItemLength -and ($isCode -or $item -notmatch '\s' -or (Test-RootPathText -Path $item))) { $item }
                 })
             if ($items.Count -gt 0) { $null = $texts.Add((ConvertTo-ConstantText -Items $items -Separator $separator)) }
-            # Die Regeln lesen den Text in Create('...') nicht als Befehl: er kommt zusaetzlich fuer sich
-            if ($isScript) { foreach ($item in $items) { if ($commands.Add($item)) { $State.Work += $item.Length / 2 } } }
+            # Create('a','b') fuehrt nur den ersten Text aus, die Regeln lesen auch nur ihn: jeder Wert kommt zusaetzlich fuer sich
+            if ($isScript) { foreach ($item in $items) { if ($commands.Add($item)) { & $addWork $pipeline $item.Length } } }
         }
         if ($State.IsCapped) { break }
         # $d[1] ohne bekannten Eintrag: nicht die ganze Liste einsetzen
@@ -735,7 +793,11 @@ function Expand-PowerShellConstant {
         $sites = $targets[$pipeline]
         if (-not $sites -or $sites.Count -eq 0) { continue }
         $count = [math]::Min($script:ConstantLimit.Variants, ($sites | ForEach-Object { $_.Texts.Count } | Measure-Object -Maximum).Maximum)
-        for ($variant = if ($count -eq 1) { 0 } else { -1 }; $variant -lt $count; $variant++) {
+        # Alle Werte als Liste, dann einzeln. Nur ein Unterbefehl von git zaehlt auch hinter der Grenze einzeln (#326): git $s --hard
+        $variants = @(if ($count -gt 1) { -1 }; 0..($count - 1)
+            foreach ($site in $sites) { foreach ($word in "'push'", "'reset'", "'clean'") { $at = [array]::IndexOf($site.Texts, $word); if ($at -ge $count) { $at } } }) | Select-Object -Unique
+        $share = if ((Remove-QuoteCharacter -Text $pipeline.Extent.Text) -match $script:ExecutedTextPattern) { 1 } else { 2 }
+        foreach ($variant in $variants) {
             $result = [System.Text.StringBuilder]::new()
             $position = $pipeline.Extent.StartOffset
             foreach ($site in $sites) {
@@ -743,7 +805,7 @@ function Expand-PowerShellConstant {
                 $position = $site.End
             }
             $text = $result.Append($Command.Substring($position, $pipeline.Extent.EndOffset - $position)).ToString()
-            if ($commands.Add($text)) { $State.Work += $text.Length / 2 }
+            if ($commands.Add($text)) { & $addWork $pipeline ($text.Length / $share) }
             if ($State.Work -gt $script:ConstantLimit.Work) { $State.IsCapped = $true; break }
         }
         if ($State.IsCapped) { break }
@@ -761,22 +823,41 @@ function Find-ConstantCommand {
     <#
     .SYNOPSIS
         Prueft einen PowerShell-Befehl mit eingesetzten festen Werten. Liefert den Musternamen oder ''.
+    .DESCRIPTION
+        Text, den der Befehl ausfuehrt (iex, pwsh -c, [scriptblock]::Create), kommt danach genauso dran, in jeder Laenge (#326). An
+        der Grenze der Aufloesung steht die Blockade fest, die bis dahin erzeugten Texte prueft dann niemand mehr.
     .PARAMETER State
-        Zaehler Work, gemeinsam fuer alle Texte eines Befehls.
+        Gemeinsam fuer alle Texte eines Befehls: Zaehler Work und die schon geprueften Texte (Seen).
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [hashtable]$State = @{ Work = 0 })
 
+    if (-not $State.ContainsKey('Seen')) { $State.Seen = [System.Collections.Generic.HashSet[string]]::new() }
+    if (-not $State.Seen.Add($Command)) { return '' }
     $State.IsCapped = $false
+    $State.Scripts = [System.Collections.Generic.HashSet[string]]::new()
     $State.All = @{}
+    $State.Parameters = @{}
     $State.Definitions = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($text in (Expand-PowerShellConstant -Command $Command -State $State)) {
+    $texts = @(Expand-PowerShellConstant -Command $Command -State $State)
+    if ($State.IsCapped) { return $script:ConstantLimitName }
+    foreach ($text in $texts) {
         $name = Get-DestructivePattern -Command $text -PowerShell -Expanded
         if ($name) { return $name }
     }
-    if ($State.IsCapped) { return $script:ConstantLimitName }
-    ''
+    foreach ($text in $State.Scripts) {
+        $name = Find-ConstantCommand -Command $text -State $State
+        if ($name) { return $name }
+    }
+    # $env:X = '...' und danach $env:X (#326): derselbe Text noch einmal mit X als gewoehnlicher Variable. Das fuegt nur Blockaden
+    # hinzu, $env:USERPROFILE und andere bekannte Namen behalten oben ihre Bedeutung. Alle diese Durchlaeufe zusammen haben einen
+    # eigenen Zaehler: sonst stiesse ein harmloser Befehl frueher an die Grenze.
+    $names = @([regex]::Matches($Command, '(?i)\$\{?env:(?!PATH\b)(\w+)\}?\s*=') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique |
+            Where-Object { $Command -match "\`$\{?env:$_\b(?!\}?\s*=)" })
+    if ($names.Count -eq 0) { return '' }
+    if (-not $State.ContainsKey('Second')) { $State.Second = @{ Work = 0 }; $State.Second.Second = $State.Second }
+    Find-ConstantCommand -Command ($Command -replace "\`$(\{?)env:(?=(?:$($names -join '|'))\b)", '$$$1env_') -State $State.Second
 }
 
 # --- Einstieg --------------------------------------------------------------------------
@@ -789,10 +870,12 @@ function Find-DestructiveCommand {
         Test-PowerShellRootDelete hat den Befehl schon erkannt. Nur nachweislich geschriebener Text hebt das auf.
     .PARAMETER Expanded
         Feste Werte sind schon eingesetzt (Find-ConstantCommand): nicht noch einmal, auch nicht in Text fuer pwsh -c.
+    .PARAMETER Constants
+        State fuer Find-ConstantCommand, gemeinsam mit dem Aufrufer.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell, [switch]$RootDelete, [switch]$Expanded)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Command, [switch]$PowerShell, [switch]$RootDelete, [switch]$Expanded, [hashtable]$Constants = @{ Work = 0 })
 
     $text = $Command.Replace("`r`n", "`n")
     $result = if ($text.Length -le $script:MaximumParseLength) { Get-ExecutedCommand -Command $text -PowerShell:$PowerShell }
@@ -803,8 +886,12 @@ function Find-DestructiveCommand {
     if ($name) { return $name }
 
     if ($result) {
+        # rm neben oder in [scriptblock]::Create, auch verschachtelt (iex in Create, Create in pwsh -c): Get-PowerShellScan sieht nur
+        # die oberste Ebene (#326). Ohne das Wort spart sich der Waechter die zweite Pruefung jedes rm.
+        $hasScriptBlock = $text -match 'scriptblock' -or @($result.Scripts -match 'scriptblock').Count -gt 0
         foreach ($call in $result.Commands) {
             $name = Find-DestructiveCall -Name $call.Name -Arguments ([string[]]@(foreach ($word in $call.Arguments) { $word.Value }))
+            if (-not $name -and $hasScriptBlock -and $call.Name -eq 'rm') { $name = Find-RootDelete -Words ([string[]]@('rm'; foreach ($word in $call.Arguments) { $word.Value })) }
             if (-not $name -and $call.Source) { $name = Find-DestructiveFeed -Call $call }
             if (-not $name -and $call.Opaque) { $name = Find-DestructiveWord -Text $call.Text }
             if ($name) { return $name }
@@ -815,10 +902,9 @@ function Find-DestructiveCommand {
             foreach ($script in $scripts) { if (Test-PowerShellRootDelete -Command $script) { return $script:RootDeleteName } }
         }
         # Text in pwsh -c, iex oder einem Heredoc: auch dort stehen Ziele in Variablen (#315)
-        $constants = @{ Work = 0 }
         foreach ($script in $result.Scripts) {
             if (Test-PowerShellRootDelete -Command $script) { return $script:RootDeleteName }
-            if (-not $Expanded -and (Test-ConstantHint -Command $script)) { $name = Find-ConstantCommand -Command $script -State $constants; if ($name) { return $name } }
+            if (-not $Expanded -and (Test-ConstantHint -Command $script)) { $name = Find-ConstantCommand -Command $script -State $Constants; if ($name) { return $name } }
         }
         if ($result.Complete) { return '' }
     }

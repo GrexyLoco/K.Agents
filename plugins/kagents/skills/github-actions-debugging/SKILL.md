@@ -1,6 +1,6 @@
 ---
 name: github-actions-debugging
-description: "Diagnose failed GitHub Actions runs: logs, exit codes, permissions, rate limits, timeouts, gh run. Load when a workflow run failed or is slow. New workflows: use github-actions-patterns."
+description: "Fehlgeschlagene GitHub-Actions-Läufe diagnostizieren: Logs, Exitcodes, Berechtigungen, Rate Limits, Timeouts, gh run. Laden, wenn ein Workflow-Lauf fehlgeschlagen oder langsam ist. Neue Workflows: github-actions-patterns verwenden."
 ---
 
 # 1. GitHub Actions Debugging

@@ -1,6 +1,6 @@
 ---
 name: github-actions-patterns
-description: "GitHub Actions workflows and CI/CD: reusable workflows, composite actions, matrix, caching, permissions, OIDC, SHA pinning, secrets, GitHub Packages. Load when writing, structuring or securing workflows. Failed runs: use github-actions-debugging."
+description: "GitHub-Actions-Workflows und CI/CD: wiederverwendbare Workflows, Composite Actions, Matrix, Caching, Berechtigungen, OIDC, SHA-Pinning, Secrets, GitHub Packages. Laden beim Schreiben, Strukturieren oder Absichern von Workflows. Fehlgeschlagene Läufe: github-actions-debugging verwenden."
 ---
 
 # 1. GitHub Actions Patterns

@@ -1,6 +1,6 @@
 ---
 name: csharp-patterns
-description: "Modern C# 14 / .NET 10 style: primary constructors, collection expressions, records, pattern matching, required members, nullable, naming. Load when writing or modernizing C# code. Async and concurrency: use csharp-concurrency-patterns."
+description: "Moderner C#-14-/.NET-10-Stil: Primary Constructors, Collection Expressions, Records, Pattern Matching, Required Members, Nullable, Namensgebung. Laden beim Schreiben oder Modernisieren von C#-Code. Async und Nebenläufigkeit: csharp-concurrency-patterns verwenden."
 ---
 
 # 1. C# 14 / .NET 10 Patterns

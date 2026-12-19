@@ -168,11 +168,11 @@ Describe 'releaseflow-guardrail: Branch aus dem Push-Befehl (#315)' {
         @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "feature/*"' }
         @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin :' }
         # Muster mit Quelle und Ziel: es zaehlt der feste Anfang, auch ohne passenden lokalen Branch
-        @{ From = 'feature/x'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/feature/*:refs/heads/release/*"' }
-        @{ From = 'fix/z'; Block = 'feature/'; Cmd = 'git push origin "+refs/heads/feature/*:refs/heads/release/*"' }
-        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
-        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/feature/*"' }
-        @{ From = 'fix/z'; Block = 'feature/'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/release/*"' }
+        @{ From = 'feature/x'; Block = 'feature/*'; Cmd = 'git push origin "refs/heads/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/z'; Block = 'feature/*'; Cmd = 'git push origin "+refs/heads/feature/*:refs/heads/release/*"' }
+        @{ From = 'fix/y'; Block = 'feature/*'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
+        @{ From = 'fix/y'; Block = 'feature/*'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/feature/*"' }
+        @{ From = 'fix/z'; Block = 'feature/*'; Cmd = 'git push origin "refs/remotes/origin/feature/*:refs/heads/release/*"' }
         @{ From = 'fix/y'; Block = 'feature/alt'; Cmd = 'git push origin "refs/heads/*:refs/heads/release/*"' }
         @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "refs/heads/*:refs/heads/release/*"' }
         @{ From = 'fix/z'; Block = ''; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/fix/*"' }
@@ -212,7 +212,7 @@ Describe 'releaseflow-guardrail: Branch aus dem Push-Befehl (#315)' {
         Mock Get-TrainState { [pscustomobject]@{ State = 'Active'; Phase = 'Freeze'; Version = '1.22.0'; ReleaseBranch = 'release/v1.22.0' } }
         foreach ($tool in 'Bash', 'PowerShell') {
             $reason = Invoke-Guard $Cmd $tool (Get-Cwd $From)
-            if ($Block) { $reason | Should -Match "Feature-Freeze[\s\S]*Branch '$Block'" -Because $tool } else { $reason | Should -BeNullOrEmpty -Because $tool }
+            if ($Block) { $reason | Should -Match "Feature-Freeze[\s\S]*Branch '$([regex]::Escape($Block))'" -Because $tool } else { $reason | Should -BeNullOrEmpty -Because $tool }
         }
     }
     It 'ohne Zug von <From> aus, blockiert=<Block>: <Cmd>' -TestCases @(
@@ -221,15 +221,18 @@ Describe 'releaseflow-guardrail: Branch aus dem Push-Befehl (#315)' {
         @{ From = 'master'; Block = ''; Cmd = 'git push origin --delete feature/x' }
         @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin :feature/alt' }
         @{ From = 'fix/y'; Block = 'feature/x'; Cmd = 'git push origin fix/y feature/x' }
-        @{ From = 'fix/y'; Block = 'feature/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
-        @{ From = 'fix/y'; Block = 'fix/'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/release/*"' }
+        @{ From = 'fix/y'; Block = 'feature/*'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/feature/*"' }
+        @{ From = 'fix/y'; Block = 'fix/*'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/release/*"' }
+        # Die Meldung nennt das ganze Muster, die Entscheidung braucht keinen passenden lokalen Branch (#326)
+        @{ From = 'master'; Block = 'fix/*'; Cmd = 'git push origin "refs/heads/fix/*:refs/heads/fix/*"' }
+        @{ From = 'master'; Block = 'fix/3*-x'; Cmd = 'git push origin "+refs/heads/fix/3*-x:refs/heads/fix/3*-x"' }
         @{ From = 'feature/x'; Block = 'fix/y'; Cmd = 'git push origin fix/y' }
         @{ From = 'feature/x'; Block = ''; Cmd = 'git push origin main' }
         @{ From = 'master'; Block = ''; Cmd = 'git push' }
     ) {
         Mock Get-TrainState { [pscustomobject]@{ State = 'None'; Reason = 'Test' } }
         $reason = Invoke-Guard $Cmd 'Bash' (Get-Cwd $From)
-        if ($Block) { $reason | Should -Match "Kein aktiver Train[\s\S]*Branch '$Block'" } else { $reason | Should -BeNullOrEmpty }
+        if ($Block) { $reason | Should -Match "Kein aktiver Train[\s\S]*Branch '$([regex]::Escape($Block))'" } else { $reason | Should -BeNullOrEmpty }
     }
     It 'nimmt bei git -C das genannte Repo und den genannten Branch' {
         Mock Get-TrainState { [pscustomobject]@{ State = 'Active'; Phase = 'Freeze'; Version = '1.22.0'; ReleaseBranch = 'release/v1.22.0' } }
@@ -446,6 +449,78 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
             @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = $x; gh pr merge 12'; Block = $true }
             @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/$x"; gh pr merge 12'; Block = $true }
             @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Repo"; gh pr merge 12; $env:GH_REPO = "Owner/Other"; gh pr merge 12'; Block = $true }
+            # Ohne $env:X = ... entfernt (#326): danach gilt das Repo im Arbeitsordner, dort blockiert 13 statt 12
+            foreach ($text in 'Remove-Item Env:GH_REPO;', 'Remove-Item -Path Env:\GH_REPO -ErrorAction SilentlyContinue;', 'ri "env:GH_REPO" -Force 2>$null;', 'Remove-Item Env:GH_REPO &&',
+                'Set-Item Env:GH_REPO $null;', '[Environment]::SetEnvironmentVariable("GH_REPO", $null);', '[System.Environment]::SetEnvironmentVariable(''GH_REPO'', '''', ''Process'');') {
+                @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 12"; Block = $false }
+                @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 13"; Block = $true }
+            }
+            # Ebenso gesetzt: es gilt das genannte Repo
+            foreach ($text in 'Set-Item Env:GH_REPO Owner/Other;', 'Set-Item -Path Env:GH_REPO -Value "Owner/Other";', 'si ''Env:GH_REPO'' ''Owner/Other'' -Force;',
+                '[Environment]::SetEnvironmentVariable("GH_REPO", "Owner/Other");', '[Environment]::SetEnvironmentVariable("GH_REPO", "Owner/Other", [EnvironmentVariableTarget]::Process);') {
+                @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 12"; Block = $true }
+                @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 13"; Block = $false }
+            }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = '$env:GH_REPO = "Owner/Other"; gh pr merge 13; Remove-Item Env:GH_REPO; gh pr merge 12'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = 'Remove-Item Env:GH_REPO; $env:GH_REPO = "Owner/Other"; gh pr merge 12'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = 'gh pr merge 12; Set-Item Env:GH_REPO Owner/Other'; Block = $false }
+            # Text in pwsh -c zaehlt nicht: wie v1.23.0 das Repo aus der Umgebung
+            @{ Tool = 'Bash'; Repo = 'Owner/Other'; Cmd = 'pwsh -c "Remove-Item Env:GH_REPO; gh pr merge 13"'; Block = $false }
+            # Wirkt nicht auf gh oder steht nicht fest: das bisherige Repo zaehlt weiter
+            foreach ($text in '[Environment]::SetEnvironmentVariable("GH_REPO", "Owner/Other", "User");', 'Set-Item Env:GH_REPO Owner/Other -WhatIf;', 'Set-Item Env:GH_REPO $x;',
+                'Set-Item Env:GH_REPO "Owner/$x";', '[Environment]::SetEnvironmentVariable("GH_REPO", $x);', 'if ($x) { Set-Item Env:GH_REPO Owner/Other };',
+                'Start-Job { Set-Item Env:GH_REPO Owner/Other };', 'Set-Item Env:GH_HOST Owner/Other; <# GH_REPO #>', 'Write-Output "Set-Item Env:GH_REPO Owner/Other";') {
+                @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 12"; Block = $false }
+                @{ Tool = 'PowerShell'; Repo = ''; Cmd = "$text gh pr merge 13"; Block = $true }
+            }
+            # Nennt eine Stelle GH_REPO auf andere Art, steht das Repo nicht fest: alles wie ohne diese Formen (#326)
+            foreach ($text in '$old = $env:GH_REPO; Remove-Item Env:GH_REPO; gh pr list; Set-Item Env:GH_REPO $old;', 'Remove-Item Env:GH_REPO; Set-Item Env:GH_REPO $x;',
+                'Remove-Item Env:GH_REPO; [Environment]::SetEnvironmentVariable("GH_REPO", $x);', 'Remove-Item Env:GH_REPO; if ($x) { Set-Item Env:GH_REPO Owner/Other };',
+                'Remove-Item Env:GH_REPO; & { Set-Item Env:GH_REPO Owner/Other };', 'Remove-Item Env:GH_REPO; try { Set-Item Env:GH_REPO Owner/Other } catch { };',
+                'Remove-Item Env:GH_REPO; git status && Set-Item Env:GH_REPO Owner/Other;', 'Remove-Item Env:GH_REPO; Set-Item Env:GH_REPO Owner/Other -PassThru;',
+                'Remove-Item Env:GH_REPO; Set-Item -Value Owner/Other -Path Env:GH_REPO;', 'Remove-Item Env:GH_REPO; Set-Item Env:GH_REPO Owner/Other | Out-Null;',
+                'Remove-Item Env:GH_REPO; New-Item Env:GH_REPO -Value Owner/Other;', 'Remove-Item Env:GH_REPO; Set-Content Env:GH_REPO Owner/Other;',
+                'Remove-Item Env:GH_REPO &', 'Set-Item Env:GH_REPO Owner/Repo &', 'Remove-Item Env:GH_REPO && Get-Date &',
+                'Remove-Item Env:GH_REPO; iex "Set-Item Env:GH_REPO Owner/Other";', 'iex "Remove-Item Env:GH_REPO; gh pr list";', 'iex ''if ($x) { Remove-Item Env:GH_REPO; gh pr list }'';',
+                'Remove-Item Env:GH_REPO; $null = [ref]$env:GH_REPO;', 'Remove-Item Env:GH_REPO; [string]$env:GH_REPO = "Owner/Other";', 'Remove-Item Env:GH_REPO; $env:GH_REPO, $b = "Owner/Other", 1;',
+                'Set-Alias ri Get-Item; ri Env:GH_REPO;', 'function Remove-Item { }; Remove-Item Env:GH_REPO;', '$WhatIfPreference = $true; Remove-Item Env:GH_REPO;',
+                'Remove-Item Env:GH_REPO; [Environment]::SetEnvironmentVariable("GH_$x", "Owner/Other");', 'Remove-Item Env:GH_REPO; Set-Item "Env:$n" Owner/Other;',
+                'Remove-Item Env:GH_REPO; . ./umgebung.ps1;', 'Remove-Item Env:GH_REPO; Push-Location ../other;', 'Remove-Item Env:GH_REPO; cd ..;', 'Set-Item Env:GH_REPO Owner/Repo; Get-ChildItem Env: | Remove-Item -Exclude PATH;',
+                # Re-Review 2: Skripte im selben Prozess, || und ein Ordnerwechsel ueber .NET
+                'Remove-Item Env:GH_REPO; ./tools/set-repo.ps1;', 'Remove-Item Env:GH_REPO; & ./tools/set-repo.ps1;', 'Remove-Item Env:GH_REPO; Import-Module ./tools/repo.psm1;',
+                'Remove-Item Env:GH_REPO; Invoke-Command -FilePath ./x.ps1;', 'Set-Item Env:GH_REPO Owner/Repo ||', 'Remove-Item Env:GH_REPO; $ExecutionContext.SessionState.Path.SetLocation("../other");',
+                # Nur gh, git, Ausgabe und feste Aenderungen: alles andere faellt auf v1.23.0 zurueck
+                '$old = $env:GH_REPO; Remove-Item Env:GH_REPO;', 'Remove-Item Env:GH_REPO; Write-Output "war $env:GH_REPO";', 'Remove-Item Env:GH_REPO; git -C ../other status;',
+                'Remove-Item Env:GH_REPO; dotnet build;', 'Remove-Item Env:GH_REPO; gh pr list | Out-Null;', 'Remove-Item Env:GH_REPO; gh pr list $x;', 'Remove-Item Env:GH_REPO; $env:GH_HOST = "example.org";',
+                # Re-Review 3: Unterbefehle, die das Repo fuer gh umstellen, nur eine kurze Liste von gh und git zaehlt
+                'Remove-Item Env:GH_REPO; gh repo set-default Owner/Other;', 'Remove-Item Env:GH_REPO; git remote set-url origin https://github.com/Owner/Other.git;',
+                'Remove-Item Env:GH_REPO; git remote add upstream https://github.com/Owner/Other.git;', 'Remove-Item Env:GH_REPO; git config remote.origin.url https://github.com/Owner/Other.git;',
+                'Remove-Item Env:GH_REPO; git config remote.origin.gh-resolved base;', 'Remove-Item Env:GH_REPO; git -c alias.x="!git remote set-url origin x" x;', 'Remove-Item Env:GH_REPO; git x;',
+                'Remove-Item Env:GH_REPO; gh alias set m "pr merge";', 'Remove-Item Env:GH_REPO; gh pr checkout 7;', 'Remove-Item Env:GH_REPO; git switch other;', 'Remove-Item Env:GH_REPO; gh api user;',
+                'Remove-Item Env:GH_REPO; git --git-dir=../other/.git status;', 'Remove-Item Env:GH_REPO; gh -R Owner/Other pr list;') {
+                @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 12"; Block = $true }
+                @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = "$text gh pr merge 13"; Block = $false }
+            }
+            # Ein Block mit gh kann erst nach der spaeteren Aenderung laufen
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; function f { gh pr merge 12 }; Set-Item Env:GH_REPO Owner/Other; f'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; function f { gh pr merge 12 }; $env:GH_REPO = "Owner/Other"; f'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; $s = { gh pr merge 12 }; $env:GH_REPO = "Owner/Other"; & $s'; Block = $true }
+            @{ Tool = 'Bash'; Repo = 'Owner/Other'; Cmd = 'pwsh -c "Remove-Item Env:GH_REPO; $X; gh pr merge 12"'; Block = $true }
+            # pwsh mit anderem Arbeitsordner: wie v1.23.0
+            foreach ($tool in 'PowerShell', 'Bash') {
+                foreach ($option in '-WorkingDirectory', '-wd') {
+                    @{ Tool = $tool; Repo = 'Owner/Other'; Cmd = "pwsh $option ../other -c 'Remove-Item Env:GH_REPO; gh pr merge 12'"; Block = $true }
+                    @{ Tool = $tool; Repo = 'Owner/Other'; Cmd = "pwsh $option ../other -c 'Remove-Item Env:GH_REPO; gh pr merge 13'"; Block = $false }
+                }
+            }
+            # Flache Folge aus festen Aenderungen, gh, git und Ausgabe: das Repo steht fest
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; Write-Output "los"; git status; gh pr list --state open; gh pr merge 12 --squash'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO<NL>git fetch origin && gh pr merge 13'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; git log -1; git diff --stat; gh pr checks 12; gh pr view 12; gh run list; gh pr merge 12'; Block = $false }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Remove-Item Env:GH_REPO; if ($x) { gh pr merge 12 }; & { gh pr merge 12 }'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'git status && Remove-Item Env:GH_REPO; gh pr merge 12'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = 'Owner/Other'; Cmd = 'Set-Item Env:GH_REPO Owner/Other; Remove-Item Env:GH_REPO; gh pr merge 13'; Block = $true }
+            @{ Tool = 'PowerShell'; Repo = ''; Cmd = 'Remove-Item Env:GH_REPO; Set-Item Env:GH_REPO Owner/Other; gh pr merge 13'; Block = $false }
         ) {
             $env:GH_REPO = $Repo
             $reason = Invoke-Guard $Cmd $Tool
@@ -456,6 +531,112 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
     It 'laesst auf release/v* den Stable-PR und den Merge durch' {
         Invoke-Guard 'gh pr create -B master' 'Bash' $script:Release | Should -BeNullOrEmpty
         Invoke-Guard 'gh -R o/r pr merge 3' 'PowerShell' $script:Release | Should -BeNullOrEmpty
+    }
+    Context 'gh pr merge: bei festem Ziel entscheidet der Head des PR (#348)' {
+        BeforeAll {
+            $script:Release124 = New-Repo 'rel124' 'release/v1.24.0'
+            function script:Get-MergeCwd([string]$Branch) { @{ 'feature/x' = $script:Repo; 'release/v1.24.0' = $script:Release124 }[$Branch] }
+        }
+        BeforeEach {
+            $url = 'https://github.com/Owner/Repo/pull/'
+            $stable = @{ base = 'master'; head = 'release/v1.24.0' }
+            Set-Scenario 'Milestone ohne Draft' @{
+                current = 'master'
+                '347' = $stable; "${url}347" = $stable; 'release/v1.24.0' = $stable; 'Owner/Other#347' = $stable
+                '401' = @{ base = 'master'; head = 'feature/x' }; "${url}401" = @{ base = 'master'; head = 'feature/x' }
+                'Owner/Other#401' = @{ base = 'master'; head = 'feature/x' }
+                '402' = @{ base = 'master'; head = 'fix/x' }
+                '403' = @{ base = 'master'; head = 'dev/v1.24.0' }
+                '404' = @{ base = 'dev/v1.24.0'; head = 'feature/x' }
+                # Fork mit Branch release/v*, falsche Schreibweise, kein Versionsmuster, Antwort ohne isCrossRepository
+                '405' = @{ base = 'master'; head = 'release/v1.24.0'; cross = $true }
+                '406' = @{ base = 'master'; head = 'Release/V1.24.0' }
+                '407' = @{ base = 'master'; head = 'release/vbogus' }
+                '408' = @{ base = 'master'; head = 'release/v1.24.0'; cross = $null }
+            }
+        }
+        AfterAll { Set-Scenario 'Milestone ohne Draft' }
+        It '<Tool>, Ordner <From>: laesst den PR release/v1.24.0 nach master durch: <Cmd>' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') {
+                foreach ($from in 'feature/x', 'release/v1.24.0') {
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 347 --merge' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 347 -R Owner/Repo --merge --match-head-commit 0123abc' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge "https://github.com/Owner/Repo/pull/347" --merge' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 347 --repo Owner/Other --merge' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh -R Owner/Other pr merge 347' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge release/v1.24.0 --merge' }
+                }
+            }
+        ) {
+            Invoke-Guard $Cmd $Tool (Get-MergeCwd $From) | Should -BeNullOrEmpty
+        }
+        It '<Tool>, Ordner <From>: blockiert den PR <Head> nach master: <Cmd>' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') {
+                foreach ($from in 'release/v1.24.0', 'feature/x') {
+                    @{ Tool = $tool; From = $from; Head = 'feature/x'; Cmd = 'gh pr merge 401 --squash' }
+                    @{ Tool = $tool; From = $from; Head = 'fix/x'; Cmd = 'gh pr merge 402 --squash' }
+                    @{ Tool = $tool; From = $from; Head = 'dev/v1.24.0'; Cmd = 'gh pr merge 403 --merge' }
+                    @{ Tool = $tool; From = $from; Head = 'feature/x'; Cmd = 'gh pr merge "https://github.com/Owner/Repo/pull/401"' }
+                    @{ Tool = $tool; From = $from; Head = 'feature/x'; Cmd = 'gh pr merge 401 --repo Owner/Other' }
+                    @{ Tool = $tool; From = $from; Head = 'feature/x'; Cmd = 'gh -R Owner/Other pr merge 401' }
+                    @{ Tool = $tool; From = $from; Head = 'release/v1.24.0 (Fork)'; Cmd = 'gh pr merge 405 --merge' }
+                    @{ Tool = $tool; From = $from; Head = 'Release/V1.24.0'; Cmd = 'gh pr merge 406 --merge' }
+                    @{ Tool = $tool; From = $from; Head = 'release/vbogus'; Cmd = 'gh pr merge 407 --merge' }
+                }
+            }
+        ) {
+            $reason = Invoke-Guard $Cmd $Tool (Get-MergeCwd $From)
+            $reason | Should -Match 'gh pr merge auf master blockiert'
+            $reason | Should -Match "PR-Head:\s+$([regex]::Escape($Head))"
+        }
+        It '<Tool>, Ordner <From>: laesst den PR feature/x nach dev/v1.24.0 durch' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') { foreach ($from in 'feature/x', 'release/v1.24.0') { @{ Tool = $tool; From = $from } } }
+        ) {
+            Invoke-Guard 'gh pr merge 404 --squash' $Tool (Get-MergeCwd $From) | Should -BeNullOrEmpty
+        }
+        It 'blockiert einen nicht abfragbaren PR wie bisher, ausser im Ordner release/v*' {
+            Invoke-Guard 'gh pr merge 999' 'Bash' $script:Repo | Should -Match 'master/main \(unbekannt\) blockiert'
+            Invoke-Guard 'gh pr merge 999' 'Bash' $script:Release124 | Should -BeNullOrEmpty
+            # Antwort ohne isCrossRepository zaehlt wie ein Fehler
+            Invoke-Guard 'gh pr merge 408' 'Bash' $script:Repo | Should -Match 'master/main \(unbekannt\) blockiert'
+            Invoke-Guard 'gh pr merge 408' 'PowerShell' $script:Repo | Should -Match 'master/main \(unbekannt\) blockiert'
+            Invoke-Guard 'gh pr merge 408' 'Bash' $script:Release124 | Should -BeNullOrEmpty
+            # Antwort ohne auswertbares JSON zaehlt wie ein Fehler
+            $data = Get-Content -LiteralPath $script:DataFile -Raw | ConvertFrom-Json -AsHashtable
+            $data['malformed'] = 'prview'
+            $data | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:DataFile -Encoding utf8
+            Invoke-Guard 'gh pr merge 347' 'Bash' $script:Repo | Should -Match 'master/main \(unbekannt\) blockiert'
+            Invoke-Guard 'gh pr merge 401' 'PowerShell' $script:Repo | Should -Match 'master/main \(unbekannt\) blockiert'
+        }
+        It 'bleibt ohne Ziel und bei einer Variable als Ziel wie bisher' {
+            Invoke-Guard 'gh pr merge --squash' 'Bash' $script:Release124 | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr merge $PR --squash' 'Bash' $script:Release124 | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr merge $pr' 'PowerShell' $script:Release124 | Should -BeNullOrEmpty
+            $reason = Invoke-Guard 'gh pr merge --squash' 'Bash' $script:Repo
+            $reason | Should -Match 'gh pr merge auf master blockiert'
+            $reason | Should -Not -Match 'PR-Head'
+            Invoke-Guard 'gh pr merge $PR --squash' 'Bash' $script:Repo | Should -Match 'master/main \(unbekannt\) blockiert'
+        }
+        It 'fragt bei festem Ziel Base und Head mit einer Abfrage ab' {
+            $log = Join-Path $script:TempRoot 'calls.log'
+            Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+            Invoke-Guard 'gh pr merge 347 -R Owner/Other' 'Bash' $script:Release124 | Should -BeNullOrEmpty
+            $views = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^pr view' })
+            $views.Count | Should -Be 1
+            $views[0] | Should -Match '^pr view 347 --repo Owner/Other --json baseRefName,headRefName,isCrossRepository$'
+        }
+        It '<Tool>: ein Ziel aus der Textsuche ist nicht fest, wie v1.23.0: <Cmd>' -TestCases @(
+            # So wird der Befehl nicht ausgefuehrt: der Text nennt 347 (release/v1.24.0), ausgefuehrt wuerde 401 (feature/x)
+            @{ Tool = 'Bash'; Cmd = 'x="gh pr merge 347"; eval "${x/347/401}"' }
+            @{ Tool = 'PowerShell'; Cmd = '$c = "gh pr merge 347"; Invoke-Expression ($c -replace "347","401")' }
+            @{ Tool = 'Bash'; Cmd = 'npx x "gh pr merge 347"' }
+            @{ Tool = 'PowerShell'; Cmd = 'npx x "gh pr merge 347"' }
+        ) {
+            Invoke-Guard $Cmd $Tool $script:Repo | Should -Match 'gh pr merge auf master blockiert'
+            # Im Ordner release/v* wie v1.23.0 erlaubt, auch fuer einen PR feature/x im Text
+            Invoke-Guard $Cmd $Tool $script:Release124 | Should -BeNullOrEmpty
+            Invoke-Guard $Cmd.Replace('347', '401') $Tool $script:Release124 | Should -BeNullOrEmpty
+        }
     }
     It 'laesst git push bei laufendem Zug und auf master durch' {
         Invoke-Guard 'git push' 'Bash' $script:Master | Should -BeNullOrEmpty

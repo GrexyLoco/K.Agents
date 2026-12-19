@@ -1,6 +1,6 @@
 ---
 name: api-design-patterns
-description: "REST API design for ASP.NET Core / .NET 10: Minimal APIs vs. controllers, MapGroup, TypedResults, DTOs, validation, versioning, OpenAPI. Load when designing or building HTTP API endpoints."
+description: "REST-API-Design für ASP.NET Core / .NET 10: Minimal APIs vs. Controller, MapGroup, TypedResults, DTOs, Validierung, Versionierung, OpenAPI. Laden beim Entwerfen oder Bauen von HTTP-API-Endpunkten."
 ---
 
 # 1. API-Design-Muster

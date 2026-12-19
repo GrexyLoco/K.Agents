@@ -1,6 +1,6 @@
 ---
 name: csharp-concurrency-patterns
-description: "C# async and concurrency: async/await, Channel<T>, SemaphoreSlim, CancellationToken, Task.WhenAll, producer/consumer. Load when writing async or parallel code or fixing deadlocks."
+description: "C# Async und Nebenläufigkeit: async/await, Channel<T>, SemaphoreSlim, CancellationToken, Task.WhenAll, Producer/Consumer. Laden beim Schreiben von asynchronem oder parallelem Code oder beim Beheben von Deadlocks."
 ---
 
 # 1. C# Concurrency Patterns
