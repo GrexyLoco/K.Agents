@@ -58,25 +58,100 @@ jobs:
           }
           Write-Output "Pester: $($result.PassedCount) Tests bestanden, $($result.FailedCount) fehlgeschlagen."
 
+  # Eigener Job statt Teil von 'unit-tests': Läuft parallel zu Pester und kostet nur Sekunden
+  # (Actions-Minuten, sobald das Repo privat ist). Geprüft werden nur die neuen Commits des
+  # PRs bzw. Pushes. Bereichswahl, Exitcodes und Zusammenfassung: scripts/Invoke-GitleaksScan.ps1.
+  secret-scan:
+    name: GitLeaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # Feste Version, Prüfsumme gegen die Prüfsummendatei des Releases (kein Eintrag oder
+      # Abweichung = Abbruch). Der Download steht hier und nicht im Skript, damit das Skript
+      # lokal und in Tests ohne Netz läuft.
+      - name: gitleaks laden und Prüfsumme prüfen
+        shell: pwsh
+        env:
+          GITLEAKS_VERSION: '8.30.0'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:GITLEAKS_VERSION
+          $archive = "gitleaks_${version}_linux_x64.tar.gz"
+          $baseUrl = "https://github.com/gitleaks/gitleaks/releases/download/v${version}"
+          $downloadDir = Join-Path $env:RUNNER_TEMP 'gitleaks-download'
+          $binDir = Join-Path $env:RUNNER_TEMP 'gitleaks-bin'
+          New-Item -ItemType Directory -Force -Path $downloadDir, $binDir | Out-Null
+
+          Invoke-WebRequest -Uri "$baseUrl/$archive" -OutFile (Join-Path $downloadDir $archive)
+          Invoke-WebRequest -Uri "$baseUrl/gitleaks_${version}_checksums.txt" -OutFile (Join-Path $downloadDir 'checksums.txt')
+
+          $entry = @(Get-Content -LiteralPath (Join-Path $downloadDir 'checksums.txt') |
+            Where-Object { $_ -match "^[0-9a-fA-F]{64}\s+\*?$([regex]::Escape($archive))$" })
+          if ($entry.Count -ne 1) {
+            Write-Output "::error::Kein eindeutiger Prüfsummen-Eintrag für $archive."
+            exit 1
+          }
+          $expected = ($entry[0] -split '\s+')[0]
+          $actual = (Get-FileHash -LiteralPath (Join-Path $downloadDir $archive) -Algorithm SHA256).Hash
+          if ($actual -ne $expected.ToUpperInvariant()) {
+            Write-Output "::error::Prüfsumme von $archive weicht ab (erwartet $expected, erhalten $actual)."
+            exit 1
+          }
+
+          tar -xzf (Join-Path $downloadDir $archive) -C $binDir gitleaks
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $binDir
+          Write-Output "gitleaks $version geladen, Prüfsumme stimmt."
+
+      - name: GitLeaks-Prüfung
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/Invoke-GitleaksScan.ps1 `
+            -EventName $env:EVENT_NAME `
+            -BaseSha $env:PR_BASE_SHA `
+            -HeadSha $env:PR_HEAD_SHA `
+            -Before $env:PUSH_BEFORE `
+            -Sha $env:PUSH_SHA `
+            -ConfigPath .gitleaks.toml `
+            -ReportPath (Join-Path $env:RUNNER_TEMP 'gitleaks-report.json')
+          exit $LASTEXITCODE
+
   quality-gate:
     name: quality-gate
-    # 'quality-gate' ist der Pflicht-Check, 'unit-tests' nicht. Ohne 'needs' liefe
-    # der Pflicht-Check auch bei roten Unit-Tests gruen. 'if: always()' sorgt dafuer,
-    # dass der Job bei fehlgeschlagenem oder abgebrochenem 'unit-tests' nicht
-    # uebersprungen wird (ein uebersprungener Pflicht-Check gilt als bestanden).
-    needs: unit-tests
+    # 'quality-gate' ist der Pflicht-Check, 'unit-tests' und 'secret-scan' nicht. Ohne 'needs'
+    # liefe der Pflicht-Check auch bei roten Unit-Tests oder einem GitLeaks-Fund gruen.
+    # 'if: always()' sorgt dafuer, dass der Job bei fehlgeschlagenem oder abgebrochenem
+    # Vorgaenger nicht uebersprungen wird (ein uebersprungener Pflicht-Check gilt als bestanden).
+    needs: [unit-tests, secret-scan]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Unit-Tests muessen gruen sein
+      - name: Unit-Tests und GitLeaks muessen gruen sein
         shell: bash
         env:
           UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
+          SECRET_SCAN_RESULT: ${{ needs.secret-scan.result }}
         run: |
+          failed=0
           if [ "$UNIT_TESTS_RESULT" != "success" ]; then
             echo "::error::Job 'unit-tests' war nicht erfolgreich (Ergebnis: $UNIT_TESTS_RESULT)."
-            exit 1
+            failed=1
           fi
+          if [ "$SECRET_SCAN_RESULT" != "success" ]; then
+            echo "::error::Job 'secret-scan' (GitLeaks) war nicht erfolgreich (Ergebnis: $SECRET_SCAN_RESULT)."
+            failed=1
+          fi
+          exit $failed
 
       - uses: actions/checkout@v6
 
@@ -196,4 +271,5 @@ jobs:
             echo "| Skill- und Agent-Frontmatter | ${{ job.status }} |"
             echo "| Plugin-Version (nur Release-PR gegen master/main) | ${{ job.status }} |"
             echo "| Pester Unit-Tests (tests/kagents, scripts/tests) | ${{ needs.unit-tests.result }} |"
+            echo "| GitLeaks (Job secret-scan, Fundstellen dort in der Zusammenfassung) | ${{ needs.secret-scan.result }} |"
           } >> "$GITHUB_STEP_SUMMARY"
