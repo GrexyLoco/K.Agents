@@ -638,6 +638,146 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
             Invoke-Guard $Cmd.Replace('347', '401') $Tool $script:Release124 | Should -BeNullOrEmpty
         }
     }
+    Context 'PR von feature/* nach release/v* (#341)' {
+        BeforeAll {
+            $script:Fix341 = New-Repo 'fix341' 'fix/x'
+            $script:Dev341 = New-Repo 'dev341' 'dev/v1.2.0'
+            function script:Get-Cwd341([string]$Branch) { @{ 'feature/x' = $script:Repo; 'fix/x' = $script:Fix341; 'dev/v1.2.0' = $script:Dev341 }[$Branch] }
+        }
+        BeforeEach {
+            Set-Scenario 'Milestone ohne Draft' @{
+                current = 'release/v1.2.0'
+                '501' = @{ base = 'release/v1.2.0'; head = 'feature/x' }
+                '502' = @{ base = 'release/v1.2.0'; head = 'fix/x' }
+                '503' = @{ base = 'release/v1.2.0'; head = 'dev/v1.2.0' }
+                '504' = @{ base = 'release/v1.2.0'; head = 'feature/x'; cross = $true }
+                'feature/x' = @{ base = 'release/v1.2.0'; head = 'feature/x' }
+                'https://github.com/Owner/Repo/pull/501' = @{ base = 'release/v1.2.0'; head = 'feature/x' }
+            }
+        }
+        AfterAll { Set-Scenario 'Milestone ohne Draft' }
+        It '<Tool>: blockiert gh pr create von feature/* nach release/v* mit Hinweis auf dev/v1.2.0: <Cmd>' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') {
+                @{ Tool = $tool; Cmd = 'gh pr create --base release/v1.2.0 --title x' }
+                @{ Tool = $tool; Cmd = 'gh pr create -B release/v1.2.0' }
+                @{ Tool = $tool; Cmd = 'gh pr create --base=release/v1.2.0 -t x' }
+                @{ Tool = $tool; Cmd = 'gh -R Owner/Repo pr create -B release/v1.2.0' }
+                @{ Tool = $tool; Cmd = 'gh pr create --base dev/v1.2.0 --base release/v1.2.0' }
+                @{ Tool = $tool; Cmd = 'gh pr create --base release/v1.2.0 && git status' }
+                # Nicht sicher lesbar: Textsuche
+                @{ Tool = $tool; Cmd = 'gh pr create --base release/v1.2.0; $X; echo "a' }
+            }
+        ) {
+            $reason = Invoke-Guard $Cmd $Tool $script:Repo
+            $reason | Should -Match 'ReleaseFlow-Guardrail'
+            $reason | Should -Match 'dev/v1\.2\.0'
+        }
+        It 'nennt allgemein dev/vX.Y.Z, wenn die Base keine saubere Version ist' {
+            Invoke-Guard 'gh pr create --base release/v1.2' 'Bash' $script:Repo | Should -Match 'dev/vX\.Y\.Z'
+        }
+        It 'nimmt bei gh pr create ein festes --head als Head des PR, bei einer Variable den ausgecheckten Branch' {
+            Invoke-Guard 'gh pr create --head feature/x --base release/v1.2.0' 'Bash' $script:Fix341 | Should -Match 'dev/v1\.2\.0'
+            Invoke-Guard 'gh pr create -H Owner:feature/x -B release/v1.2.0' 'PowerShell' $script:Fix341 | Should -Match 'dev/v1\.2\.0'
+            Invoke-Guard 'gh pr create --head "$HEAD" --base release/v1.2.0' 'Bash' $script:Fix341 | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr create --head "$HEAD" --base release/v1.2.0' 'Bash' $script:Repo | Should -Match 'dev/v1\.2\.0'
+        }
+        It '<_>: laesst gh pr create --head fix/x nach release/v* auch auf feature/* durch (Beta-Fix)' -ForEach 'Bash', 'PowerShell' {
+            Invoke-Guard 'gh pr create --head fix/x --base release/v1.2.0' $_ $script:Repo | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr create -H Owner:fix/x -B release/v1.2.0' $_ $script:Repo | Should -BeNullOrEmpty
+        }
+        It '<Tool>: laesst gh pr create von <From> nach release/v* durch' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') { foreach ($from in 'fix/x', 'dev/v1.2.0') { @{ Tool = $tool; From = $from } } }
+        ) {
+            Invoke-Guard 'gh pr create --base release/v1.2.0 --title x' $Tool (Get-Cwd341 $From) | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr create -B "release/v1.2.0"' $Tool (Get-Cwd341 $From) | Should -BeNullOrEmpty
+        }
+        It '<Tool>: nimmt bei gh pr create nach master/main ein festes --head als Head des PR: <Cmd>' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') {
+                @{ Tool = $tool; Cmd = 'gh pr create --head feature/x --base master'; Block = $true }
+                @{ Tool = $tool; Cmd = 'gh pr create -H Owner:fix/x -B main'; Block = $true }
+                @{ Tool = $tool; Cmd = 'gh pr create --head release/v1.0.0 --base master'; Block = $false }
+                @{ Tool = $tool; Cmd = 'gh pr create --head "$HEAD" --base master'; Block = $false }
+            }
+        ) {
+            $reason = Invoke-Guard $Cmd $Tool $script:Release
+            if ($Block) { $reason | Should -Match 'Direkter (master|main)-Merge blockiert' } else { $reason | Should -BeNullOrEmpty }
+            # Auf feature/* bleibt es beim Block, auch mit --head release/v*
+            Invoke-Guard $Cmd $Tool $script:Repo | Should -Match 'Direkter (master|main)-Merge blockiert'
+        }
+        It '<Tool>, Ordner <From>: blockiert gh pr merge eines PR feature/x nach release/v1.2.0: <Cmd>' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') {
+                foreach ($from in 'feature/x', 'fix/x', 'dev/v1.2.0') {
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 501 --squash' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 504 --squash' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge feature/x' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge "https://github.com/Owner/Repo/pull/501"' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 501 -R Owner/Repo' }
+                    @{ Tool = $tool; From = $from; Cmd = $(if ($tool -eq 'Bash') { 'GH_REPO=Owner/Repo gh pr merge 501' } else { '$env:GH_REPO = ''Owner/Repo''; gh pr merge 501' }) }
+                }
+                # Ohne Ziel: PR des ausgecheckten Branches feature/x
+                @{ Tool = $tool; From = 'feature/x'; Cmd = 'gh pr merge --squash' }
+            }
+        ) {
+            $reason = Invoke-Guard $Cmd $Tool (Get-Cwd341 $From)
+            $reason | Should -Match 'ReleaseFlow-Guardrail'
+            $reason | Should -Match 'dev/v1\.2\.0'
+        }
+        It '<Tool>, Ordner <From>: laesst gh pr merge von fix/* und dev/v* nach release/v* durch: <Cmd>' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') {
+                foreach ($from in 'feature/x', 'fix/x', 'dev/v1.2.0') {
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 502 --squash' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 503 --merge' }
+                }
+                @{ Tool = $tool; From = 'fix/x'; Cmd = 'gh pr merge --squash' }
+                @{ Tool = $tool; From = 'dev/v1.2.0'; Cmd = 'gh pr merge --merge' }
+            }
+        ) {
+            Invoke-Guard $Cmd $Tool (Get-Cwd341 $From) | Should -BeNullOrEmpty
+        }
+    }
+    Context 'Meldung bei Befehlstext in Argumenten (#350)' {
+        BeforeAll {
+            # Fester Teil des Hinweises: Textsuche, umformulieren, aus einer Datei lesen. Er steht vor Break-Glass
+            $script:HintPattern = 'nur als Argument oder in nicht sicher lesbarer Form[\s\S]*Wächter[\s\S]*umformulieren[\s\S]*Datei[\s\S]*Break-Glass'
+        }
+        BeforeEach { Set-Scenario 'Milestone ohne Draft' @{ current = 'master'; '12' = @{ base = 'master'; head = 'feature/x' }; '501' = @{ base = 'release/v1.2.0'; head = 'feature/x' } } }
+        AfterAll { Set-Scenario 'Milestone ohne Draft' }
+        It '<Tool>: blockiert weiter und nennt die Textsuche: <Cmd>' -TestCases @(
+            # Der Fall aus dem Vorgang: Titel einer Skriptdatei nennt gh pr merge
+            @{ Tool = 'PowerShell'; Expect = 'gh pr merge auf'; Cmd = "& 'C:\tools\Set-GhText.ps1' -Repository owner/name -Neu -Titel 'fix(ps): guardrail prüft bei gh pr merge den Head des PR' -Text 'body.md'" }
+            @{ Tool = 'Bash'; Expect = 'gh pr merge auf'; Cmd = 'npx x "gh pr merge 1"' }
+            @{ Tool = 'PowerShell'; Expect = 'gh pr merge auf'; Cmd = 'npx x "gh pr merge 1"' }
+            # eval und Invoke-Expression mit veraenderlichem Text: nicht sicher lesbar
+            @{ Tool = 'Bash'; Expect = 'gh pr merge auf'; Cmd = 'x="gh pr merge 1"; eval "${x/1/2}"' }
+            @{ Tool = 'PowerShell'; Expect = 'gh pr merge auf'; Cmd = '$c = "gh pr merge 1"; Invoke-Expression ($c -replace "1","2")' }
+            # #341: PR feature/x nach release/v1.2.0
+            @{ Tool = 'Bash'; Expect = 'dev/v1\.2\.0'; Cmd = 'npx x "gh pr merge 501"' }
+            @{ Tool = 'Bash'; Expect = 'Direkter master-Merge'; Cmd = 'npx x "gh pr create --base master"' }
+            @{ Tool = 'PowerShell'; Expect = 'Kein aktiver Train'; Cmd = 'npx x "git push"' }
+        ) {
+            $reason = Invoke-Guard $Cmd $Tool $script:Repo
+            $reason | Should -Match $Expect
+            $reason | Should -Match $script:HintPattern
+            # Nur einmal, nichts hinter Break-Glass
+            ([regex]::Matches($reason, 'Hinweis:')).Count | Should -Be 1
+            $reason | Should -Not -Match 'Break-Glass[\s\S]*Hinweis:'
+        }
+        It '<Tool>: ein echter Befehl bekommt die bisherige Meldung ohne Hinweis: <Cmd>' -TestCases @(
+            @{ Tool = 'Bash'; Expect = 'gh pr merge auf master'; Cmd = 'gh pr merge 12' }
+            # eval und Invoke-Expression mit festem Text fuehren gh pr merge aus: echter Befehl, blockiert weiter
+            @{ Tool = 'Bash'; Expect = 'gh pr merge auf'; Cmd = 'eval "gh pr merge 1"' }
+            @{ Tool = 'PowerShell'; Expect = 'gh pr merge auf'; Cmd = "Invoke-Expression 'gh pr merge 1'" }
+            @{ Tool = 'PowerShell'; Expect = 'dev/v1\.2\.0'; Cmd = 'gh pr merge 501' }
+            @{ Tool = 'Bash'; Expect = 'Direkter master-Merge'; Cmd = 'gh pr create --base master' }
+            @{ Tool = 'PowerShell'; Expect = 'Kein aktiver Train'; Cmd = 'git push' }
+            # Echter Push neben dem Text: der echte Befehl zaehlt
+            @{ Tool = 'Bash'; Expect = 'Kein aktiver Train'; Cmd = 'git push; npx x "git push"' }
+        ) {
+            $reason = Invoke-Guard $Cmd $Tool $script:Repo
+            $reason | Should -Match $Expect
+            $reason | Should -Not -Match 'nur als Argument'
+        }
+    }
     It 'laesst git push bei laufendem Zug und auf master durch' {
         Invoke-Guard 'git push' 'Bash' $script:Master | Should -BeNullOrEmpty
         Set-Scenario 'Alpha'

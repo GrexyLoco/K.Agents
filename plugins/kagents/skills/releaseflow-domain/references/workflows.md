@@ -64,3 +64,7 @@ Allowlist konfigurierbar in `.github/releaseflow.json`:
   }
 }
 ```
+
+## Texte und Labels schreiben
+
+Issue-, PR- und Kommentartexte sowie Blocker und Labels schreibt man mit den Werkzeugen des Skills `github-text` (`tools/github/`). Sie prüfen vorab die Referenzregel (ein Schlüsselwort je Nummer; `beta-release.yml` labelt bei einer Aufzählung nur die erste Nummer) und sperren die Phasen-Labels, die nur ReleaseFlow setzt.

@@ -31,7 +31,7 @@ BeforeAll {
 Describe 'Plugin-Pfade in Skills und Agents (#276)' {
 
     It 'findet Skills und Agents zum Pruefen' {
-        # 31 Skills seit #318, je eine SKILL.md; Dateien unter references/ zaehlen zusaetzlich
+        # mindestens 31 Skills (zuletzt 32), je eine SKILL.md; Dateien unter references/ zaehlen zusaetzlich
         @(Get-CheckedPluginFile -Plugin $script:PluginDir -Dir 'skills').Count | Should -BeGreaterOrEqual 31
         @(Get-CheckedPluginFile -Plugin $script:PluginDir -Dir 'agents').Count | Should -BeGreaterOrEqual 15
     }
