@@ -10,6 +10,7 @@ Set-StrictMode -Version Latest
 #   issues, comments : Speicher für Texte (POST legt an, PATCH ändert, GET liest); milestones: Antwort auf GET milestones
 #   mangle   : GET liefert den Text mit angehängtem "X" (Rücklesen weicht ab)
 #   lf       : gespeicherter Text bekommt LF statt CRLF (wie GitHub)
+#   dropLabels : $true → POST übernimmt labels nicht (wie GitHub ohne Push-Recht)
 #   fail     : Methode (POST|PATCH|...), die mit HTTP 500 scheitert
 #   calls    : Aufrufprotokoll { method, endpoint, payload, payloadB64 }; payloadB64 sind die rohen Bytes der --input-Datei
 $ErrorActionPreference = 'Stop'
@@ -48,6 +49,7 @@ function Merge-Field($Target) {
     foreach ($k in $p.Keys) {
         $v = $p[$k]
         if ($v -is [string] -and $state['lf']) { $v = $v -replace "`r`n", "`n" }
+        if ($k -eq 'labels') { if ($state['dropLabels']) { continue }; $v = @($v | ForEach-Object { @{ name = $_ } }) }
         $Target[$k] = $v
     }
 }

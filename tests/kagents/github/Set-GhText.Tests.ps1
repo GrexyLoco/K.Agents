@@ -20,9 +20,10 @@ BeforeAll {
     # Gefälschtes GitHub: speichert Titel/Text/Milestone, antwortet auf GET mit dem Gespeicherten.
     # Mangle ändert den zurückgelesenen Text, Fail lässt Schreibaufrufe scheitern.
     function script:New-FakeGitHub {
-        param([string]$Body = "Kopf`nAnker`nSchluss", [string]$Title = 'T', [switch]$Mangle, [switch]$Fail, [switch]$FailRead, $Milestones = @())
+        param([string]$Body = "Kopf`nAnker`nSchluss", [string]$Title = 'T', [switch]$Mangle, [switch]$Fail, [switch]$FailRead, [switch]$DropLabels, $Milestones = @())
         $script:Calls = [System.Collections.Generic.List[object]]::new()
-        $script:Store = @{ title = $Title; body = $Body; milestone = $null }
+        $script:Store = @{ title = $Title; body = $Body; milestone = $null; labels = @() }
+        $script:DropLabels = [bool]$DropLabels
         $script:Mangle = [bool]$Mangle; $script:FailWrites = [bool]$Fail; $script:FailReads = [bool]$FailRead; $script:Milestones = $Milestones
         {
             param($Method, $Endpoint, $Payload)
@@ -34,13 +35,15 @@ BeforeAll {
                 if ($script:FailWrites) { return $bad }
                 $p = $Payload | ConvertFrom-Json
                 foreach ($k in 'title', 'body') { if ($p.PSObject.Properties[$k]) { $script:Store[$k] = $p.$k } }
+                if ($p.PSObject.Properties['labels'] -and -not $script:DropLabels) { $script:Store.labels = @($p.labels) }
                 if ($p.PSObject.Properties['milestone']) { $script:Store.milestone = $p.milestone }
                 return & $ok ([pscustomobject]@{ number = 7; id = 99; html_url = 'https://example.test/x' })
             }
             if ($script:FailReads) { return $bad }
             $body = if ($script:Mangle) { $script:Store.body + 'X' } else { $script:Store.body }
             $ms = if ($script:Store.milestone) { [pscustomobject]@{ number = $script:Store.milestone } }
-            return & $ok ([pscustomobject]@{ title = $script:Store.title; body = $body; milestone = $ms; html_url = 'https://example.test/x' })
+            $labels = @($script:Store.labels | ForEach-Object { [pscustomobject]@{ name = $_ } })
+            return & $ok ([pscustomobject]@{ title = $script:Store.title; body = $body; milestone = $ms; labels = $labels; html_url = 'https://example.test/x' })
         }
     }
     function script:Get-Write { @($script:Calls | Where-Object Method -ne 'GET') }
@@ -56,17 +59,25 @@ Describe 'Parameter' {
         (Get-Command $script:Tool).Parameters[$Name].Aliases | Should -Contain $Alias
     }
 
+    It 'sperrt standardmäßig phase:in-alpha und phase:in-beta (-ProtectedLabels)' {
+        $params = (Get-Command $script:Tool).ScriptBlock.Ast.ParamBlock.Parameters
+        ($params | Where-Object { $_.Name.VariablePath.UserPath -eq 'ProtectedLabels' }).DefaultValue.Extent.Text | Should -Match 'phase:in-alpha.*phase:in-beta'
+    }
+
     It 'hat keinen Standardwert für -Repository (gh entscheidet)' {
         (Get-Command $script:Tool).ScriptBlock.Ast.ParamBlock.Parameters |
             Where-Object { $_.Name.VariablePath.UserPath -eq 'Repository' } | ForEach-Object { $_.DefaultValue } | Should -BeNullOrEmpty
     }
 }
 
-Describe 'Test-GhReferenceKeyword (ReleaseFlow: alpha-release.yml labelt nur Nummern mit eigenem Schlüsselwort)' {
+Describe 'Test-GhReferenceKeyword (ReleaseFlow: beta-release.yml labelt bei einer Aufzählung nur die erste Nummer)' {
     It '"<Text>" → <Naked>' -ForEach @(
         @{ Text = 'Refs #1, #2'; Naked = '2' }
         @{ Text = 'Closes #1, #2, #3'; Naked = '2 3' }
         @{ Text = 'refs: #4,#5'; Naked = '5' }
+        @{ Text = 'Closes #1, and #2'; Naked = '2' }
+        @{ Text = 'Closes #1, #2, and #3'; Naked = '2 3' }
+        @{ Text = 'Closes #1, and Closes #2'; Naked = '' }
         @{ Text = 'Refs #1, Refs #2'; Naked = '' }
         @{ Text = 'Refs #1, Closes #2'; Naked = '' }
         @{ Text = 'Refs #1'; Naked = '' }
@@ -81,11 +92,14 @@ Describe 'Test-GhReferenceKeyword (ReleaseFlow: alpha-release.yml labelt nur Num
         $r.Status | Should -Be $(if ($Naked) { 'Finding' } else { 'Ok' })
     }
 
-    It 'nennt ReleaseFlow, alpha-release.yml und dass nichts geschrieben wurde' {
+    It 'nennt ReleaseFlow, beide Workflows, die richtige Begründung und dass nichts geschrieben wurde' {
         $m = (Test-GhReferenceKeyword -Text 'Refs #1, #2').Message
         $m | Should -Match '#2'
         $m | Should -Match 'ReleaseFlow'
         $m | Should -Match 'alpha-release\.yml'
+        $m | Should -Match 'beta-release\.yml'
+        $m | Should -Match 'nur die erste Nummer'
+        $m | Should -Not -Match 'alpha-release\.yml (von ReleaseFlow )?labelt'
         $m | Should -Match 'nichts geschrieben'
     }
 }
@@ -187,6 +201,29 @@ Describe 'New-GhIssue (-New)' {
         $p.title | Should -BeExactly 'Größe 🚀'
         $p.labels | Should -Be @('a', 'b')
         $script:Calls[-1].Endpoint | Should -Be 'repos/o/r/issues/7'
+    }
+
+    It 'bricht ab, ohne gh-Aufruf, wenn -Labels ein geschütztes Phasen-Label enthält (<Label>)' -ForEach @(
+        @{ Label = 'phase:in-alpha' }, @{ Label = ' Phase:In-Beta ' }
+    ) {
+        $inv = New-FakeGitHub
+        $r = New-GhIssue -Repository 'o/r' -Title 'T' -TextFile (New-TextFile 'b.md' 'Text') -Labels 'bug', $Label -Invoker $inv
+        $r.Status | Should -Be 'Aborted'
+        $r.Message | Should -Match 'ReleaseFlow'
+        $r.Message | Should -Match 'nichts geschrieben'
+        $script:Calls | Should -HaveCount 0
+    }
+
+    It 'hebt die Sperre mit leerer -ProtectedLabels-Liste auf' {
+        $inv = New-FakeGitHub
+        (New-GhIssue -Repository 'o/r' -Title 'T' -TextFile (New-TextFile 'b.md' 'Text') -Labels 'phase:in-alpha' -ProtectedLabels @() -Invoker $inv).Status | Should -Be 'Ok'
+    }
+
+    It 'meldet Mismatch, wenn GitHub ein Label verwirft (kein Push-Recht, unbekannter Name)' {
+        $inv = New-FakeGitHub -DropLabels
+        $r = New-GhIssue -Repository 'o/r' -Title 'T' -TextFile (New-TextFile 'b.md' 'Text') -Labels 'bug' -Invoker $inv
+        $r.Status | Should -Be 'Mismatch'
+        $r.Message | Should -Match 'bug'
     }
 
     It 'meldet Mismatch, wenn GitHub den Text anders zurückgibt' {

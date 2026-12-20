@@ -65,6 +65,17 @@ Describe 'Set-GhText (Prozess, gefälschtes gh)' {
         $run.Calls[-1]['endpoint'] | Should -Be 'repos/fake/repo/issues/1'
     }
 
+    It '-New -Labels phase:in-alpha: Exitcode 2, kein einziger Schreibaufruf (Sperre gilt auch hier)' {
+        $run = Invoke-Tool $script:Text @('-New', '-Title', 'T', '-TextFile', (New-TextFile 'p.md' 'Text'), '-Labels', 'phase:in-alpha', '-Repository', 'fake/repo')
+        $run.Exit | Should -Be 2
+        Get-Write $run | Should -HaveCount 0
+    }
+
+    It '-New -Labels: Exitcode 1, wenn GitHub das Label verwirft' {
+        $run = Invoke-Tool $script:Text @('-New', '-Title', 'T', '-TextFile', (New-TextFile 'p.md' 'Text'), '-Labels', 'bug', '-Repository', 'fake/repo') @{ dropLabels = $true }
+        $run.Exit | Should -Be 1
+    }
+
     It 'schickt die Nutzlast als UTF-8 ohne BOM, Umlaute und Emoji kommen unverfälscht an' {
         $text = "Größe äöüß – ›Zitat‹ $([char]::ConvertFromUtf32(0x1F680)) $([char]::ConvertFromUtf32(0x1F468))$([char]0x200D)$([char]::ConvertFromUtf32(0x1F469))`r`nZeile 2 mit CRLF"
         $run = Invoke-Tool $script:Text @('-New', '-Title', 'Übergrößenträger 🚀', '-TextFile', (New-TextFile 'u.md' $text), '-Repository', 'fake/repo') @{ lf = $true }

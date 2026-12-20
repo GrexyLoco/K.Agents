@@ -110,7 +110,7 @@ Ausführbare PowerShell-Scripts für KI-Agenten: deterministische ReleaseFlow-St
 |------|-------------|
 | `releaseflow/Get-ReleaseTrain` | Train-Status, Phase, erlaubte Branches, Milestone, blockierende Issues; enthält die eine Zug-Regel (Milestone + Draft + dev/release-Branch), die auch der Push-Guardrail nutzt |
 | `releaseflow/Invoke-ReleaseConflictFix` | ReleaseFlow-spezifischer Merge-Konflikt-Workflow |
-| `github/Set-GhText` | Issue-, PR- und Kommentartext aus einer UTF-8-Datei schreiben, zurücklesen und vergleichen (neu, Kommentar, ersetzen, Zeilen einfügen); prüft Referenzlisten nach der ReleaseFlow-Regel |
+| `github/Set-GhText` | Issue-, PR- und Kommentartext aus einer UTF-8-Datei schreiben, zurücklesen und vergleichen (neu, Kommentar, ersetzen, Zeilen einfügen); prüft Referenzlisten nach der ReleaseFlow-Regel; Phasen-Labels bei `-New -Labels` sind gesperrt (`-ProtectedLabels`) und werden zurückgelesen |
 | `github/Set-GhRelation` | Blocker-Relationen und Labels setzen oder entfernen, idempotent und zurückgelesen; Phasen-Labels sind gesperrt (`-ProtectedLabels`) |
 | `github/GhCommon` | gemeinsamer Code beider Werkzeuge (kein eigener Aufruf) |
 
@@ -331,7 +331,7 @@ Befehl aus einer Variable), oder ein unbekanntes Programm bzw. eine Skriptdatei 
 (`npx x "git push"`).
 Beispiel (#350): Ein Skript bekommt einen Titel, der `gh pr merge` nennt (`./Set-GhText.ps1 -Titel '… bei gh pr merge …'`). Der
 Wächter blockiert vorsichtshalber, und die Meldung sagt dann, dass der Text nur als Argument steht: Text umformulieren oder aus
-einer Datei lesen lassen (z. B. `-Text <datei>`).
+einer Datei lesen lassen (beim Titel: `-Titel <datei>`).
 
 ### 1.10.2 ReleaseFlow-Branching-Modell
 
