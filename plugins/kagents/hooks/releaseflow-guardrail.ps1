@@ -73,8 +73,8 @@ $script:RepoPattern    = '^\w[\w./:-]*$'
 # Ziel von gh pr merge, das sich nicht bestimmen laesst (Variable). Kein gueltiger Branchname
 $script:UnknownTarget  = '?'
 # Zusatz zur Meldung, wenn das blockierende Ziel aus der Textsuche stammt (#350). An der Entscheidung aendert er nichts
-$script:TextHint = 'Hinweis: Der Befehlstext steht hier nur als Argument (an ein Programm oder eine Skriptdatei) oder in nicht sicher lesbarer Form.' +
-    ' Das Programm koennte ihn ausfuehren, deshalb blockiert der Waechter vorsichtshalber. Ist das kein Aufruf: den Text umformulieren oder aus einer Datei lesen lassen (z. B. -Text <datei>).'
+$script:TextHint = 'Hinweis: Der Befehlstext steht hier nur als Argument oder in nicht sicher lesbarer Form. Ein Programm oder eine Skriptdatei könnte' +
+    ' ihn ausführen, deshalb blockiert der Wächter vorsichtshalber. Ist das kein Aufruf: den Text umformulieren oder aus einer Datei lesen lassen (z. B. -Text <datei>).'
 
 # --- ReleaseFlow-Repo-Detection ---
 function Test-IsReleaseFlowRepo {
@@ -419,7 +419,8 @@ function Write-GuardrailBlock {
     [OutputType([string])]
     param([hashtable]$HookData, [string]$Reason, [string]$Check, [switch]$FromText)
 
-    if ($FromText) { "$Reason`n`n$script:TextHint" } else { $Reason }
+    # Der Hinweis steht vor Break-Glass: zuerst der harmlose Ausweg
+    if ($FromText) { $Reason -replace '(?=\r?\n\r?\nBreak-Glass)', "`n`n$script:TextHint" } else { $Reason }
     Write-GuardEvent -EventName 'releaseflow_guardrail_block' -HookData $HookData -PatternName $Check
 }
 

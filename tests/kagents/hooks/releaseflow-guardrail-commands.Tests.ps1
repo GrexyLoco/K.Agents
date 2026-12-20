@@ -737,8 +737,8 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
     }
     Context 'Meldung bei Befehlstext in Argumenten (#350)' {
         BeforeAll {
-            # Fester Teil des Hinweises: Textsuche, umformulieren, aus einer Datei lesen
-            $script:HintPattern = 'nur als Argument[\s\S]*umformulieren[\s\S]*Datei'
+            # Fester Teil des Hinweises: Textsuche, umformulieren, aus einer Datei lesen. Er steht vor Break-Glass
+            $script:HintPattern = 'nur als Argument oder in nicht sicher lesbarer Form[\s\S]*Wächter[\s\S]*umformulieren[\s\S]*Datei[\s\S]*Break-Glass'
         }
         BeforeEach { Set-Scenario 'Milestone ohne Draft' @{ current = 'master'; '12' = @{ base = 'master'; head = 'feature/x' }; '501' = @{ base = 'release/v1.2.0'; head = 'feature/x' } } }
         AfterAll { Set-Scenario 'Milestone ohne Draft' }
@@ -758,6 +758,9 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
             $reason = Invoke-Guard $Cmd $Tool $script:Repo
             $reason | Should -Match $Expect
             $reason | Should -Match $script:HintPattern
+            # Nur einmal, nichts hinter Break-Glass
+            ([regex]::Matches($reason, 'Hinweis:')).Count | Should -Be 1
+            $reason | Should -Not -Match 'Break-Glass[\s\S]*Hinweis:'
         }
         It '<Tool>: ein echter Befehl bekommt die bisherige Meldung ohne Hinweis: <Cmd>' -TestCases @(
             @{ Tool = 'Bash'; Expect = 'gh pr merge auf master'; Cmd = 'gh pr merge 12' }
