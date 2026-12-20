@@ -325,6 +325,9 @@ Text blockiert nicht: Suchmuster (`rg "gh pr create"`), Commit-Nachrichten, `--b
 Zwei Ausnahmen, in denen wie früher der ganze Text zählt: Der Befehl ist nicht sicher lesbar (offene Anführungszeichen,
 Befehl aus einer Variable), oder ein unbekanntes Programm bzw. eine Skriptdatei könnte den Text ausführen
 (`npx x "git push"`).
+Beispiel (#350): Ein Skript bekommt einen Titel, der `gh pr merge` nennt (`./Set-GhText.ps1 -Titel '… bei gh pr merge …'`). Der
+Wächter blockiert vorsichtshalber, und die Meldung sagt dann, dass der Text nur als Argument steht: Text umformulieren oder aus
+einer Datei lesen lassen (z. B. `-Text <datei>`).
 
 ### 1.10.2 ReleaseFlow-Branching-Modell
 

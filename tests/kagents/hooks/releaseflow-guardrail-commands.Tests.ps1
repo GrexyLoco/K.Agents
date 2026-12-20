@@ -735,6 +735,46 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
             Invoke-Guard $Cmd $Tool (Get-Cwd341 $From) | Should -BeNullOrEmpty
         }
     }
+    Context 'Meldung bei Befehlstext in Argumenten (#350)' {
+        BeforeAll {
+            # Fester Teil des Hinweises: Textsuche, umformulieren, aus einer Datei lesen
+            $script:HintPattern = 'nur als Argument[\s\S]*umformulieren[\s\S]*Datei'
+        }
+        BeforeEach { Set-Scenario 'Milestone ohne Draft' @{ current = 'master'; '12' = @{ base = 'master'; head = 'feature/x' }; '501' = @{ base = 'release/v1.2.0'; head = 'feature/x' } } }
+        AfterAll { Set-Scenario 'Milestone ohne Draft' }
+        It '<Tool>: blockiert weiter und nennt die Textsuche: <Cmd>' -TestCases @(
+            # Der Fall aus dem Vorgang: Titel einer Skriptdatei nennt gh pr merge
+            @{ Tool = 'PowerShell'; Expect = 'gh pr merge auf'; Cmd = "& 'C:\tools\Set-GhText.ps1' -Repository owner/name -Neu -Titel 'fix(ps): guardrail prüft bei gh pr merge den Head des PR' -Text 'body.md'" }
+            @{ Tool = 'Bash'; Expect = 'gh pr merge auf'; Cmd = 'npx x "gh pr merge 1"' }
+            @{ Tool = 'PowerShell'; Expect = 'gh pr merge auf'; Cmd = 'npx x "gh pr merge 1"' }
+            # eval und Invoke-Expression mit veraenderlichem Text: nicht sicher lesbar
+            @{ Tool = 'Bash'; Expect = 'gh pr merge auf'; Cmd = 'x="gh pr merge 1"; eval "${x/1/2}"' }
+            @{ Tool = 'PowerShell'; Expect = 'gh pr merge auf'; Cmd = '$c = "gh pr merge 1"; Invoke-Expression ($c -replace "1","2")' }
+            # #341: PR feature/x nach release/v1.2.0
+            @{ Tool = 'Bash'; Expect = 'dev/v1\.2\.0'; Cmd = 'npx x "gh pr merge 501"' }
+            @{ Tool = 'Bash'; Expect = 'Direkter master-Merge'; Cmd = 'npx x "gh pr create --base master"' }
+            @{ Tool = 'PowerShell'; Expect = 'Kein aktiver Train'; Cmd = 'npx x "git push"' }
+        ) {
+            $reason = Invoke-Guard $Cmd $Tool $script:Repo
+            $reason | Should -Match $Expect
+            $reason | Should -Match $script:HintPattern
+        }
+        It '<Tool>: ein echter Befehl bekommt die bisherige Meldung ohne Hinweis: <Cmd>' -TestCases @(
+            @{ Tool = 'Bash'; Expect = 'gh pr merge auf master'; Cmd = 'gh pr merge 12' }
+            # eval und Invoke-Expression mit festem Text fuehren gh pr merge aus: echter Befehl, blockiert weiter
+            @{ Tool = 'Bash'; Expect = 'gh pr merge auf'; Cmd = 'eval "gh pr merge 1"' }
+            @{ Tool = 'PowerShell'; Expect = 'gh pr merge auf'; Cmd = "Invoke-Expression 'gh pr merge 1'" }
+            @{ Tool = 'PowerShell'; Expect = 'dev/v1\.2\.0'; Cmd = 'gh pr merge 501' }
+            @{ Tool = 'Bash'; Expect = 'Direkter master-Merge'; Cmd = 'gh pr create --base master' }
+            @{ Tool = 'PowerShell'; Expect = 'Kein aktiver Train'; Cmd = 'git push' }
+            # Echter Push neben dem Text: der echte Befehl zaehlt
+            @{ Tool = 'Bash'; Expect = 'Kein aktiver Train'; Cmd = 'git push; npx x "git push"' }
+        ) {
+            $reason = Invoke-Guard $Cmd $Tool $script:Repo
+            $reason | Should -Match $Expect
+            $reason | Should -Not -Match 'nur als Argument'
+        }
+    }
     It 'laesst git push bei laufendem Zug und auf master durch' {
         Invoke-Guard 'git push' 'Bash' $script:Master | Should -BeNullOrEmpty
         Set-Scenario 'Alpha'
