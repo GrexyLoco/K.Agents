@@ -14,7 +14,7 @@ description = "Platzhalter sk-1234567890 im Beispiel in security-audit/reference
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''plugins/kagents/skills/security-audit/references/code-patterns\.md''']
-regexes = ['''sk-1234567890''']
+regexes = ['''^sk-1234567890$''']
 
 # Test-Header mit Platzhalter in den Switchboard-Tests.
 [[allowlists]]
@@ -22,13 +22,13 @@ description = "Platzhalter sk-prod-key-12345 im Test-Header in k.switchboard/tes
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''k\.switchboard/tests/test_passthrough\.py''']
-regexes = ['''sk-prod-key-12345''']
+regexes = ['''^sk-prod-key-12345$''']
 
-# Gelöschter Skill code-security-review: dasselbe Beispiel steht nur noch in zwei alten Commits.
+# Gelöschter Skill code-security-review: dasselbe Beispiel steht nur noch in drei alten Commits (zwei Commits und ein Merge).
 [[allowlists]]
-description = "Platzhalter sk-1234567890 im gelöschten Skill code-security-review (Commits 8f9413c und 6190593)"
+description = "Platzhalter sk-1234567890 im gelöschten Skill code-security-review (Commits 8f9413c, 6190593 und Merge 7dc0115)"
 condition = "AND"
 targetRules = ["generic-api-key"]
-commits = ["8f9413c270bf8b09a011352a33cdd57255125442", "6190593aaa2e346ad51b82a27a03540222f7b7b7"]
+commits = ["8f9413c270bf8b09a011352a33cdd57255125442", "6190593aaa2e346ad51b82a27a03540222f7b7b7", "7dc01155c09dbef46befd89f9434f6dfe47b3519"]
 paths = ['''plugins/kagents/skills/code-security-review/SKILL\.md''']
-regexes = ['''sk-1234567890''']
+regexes = ['''^sk-1234567890$''']

@@ -40,7 +40,7 @@ function Add-Summary {
 
 function Stop-Scan {
     param([string]$Message)
-    Write-Output "::error::$Message"
+    Write-Output "::error::$(($Message -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'))"
     Add-Summary '## GitLeaks', '', "**Fehler:** $Message"
     exit 2
 }
@@ -48,7 +48,23 @@ function Stop-Scan {
 # Ein Zeilenumbruch im Wert würde die Workflow-Befehle und die Tabelle zerreißen.
 function ConvertTo-SafeCell { param([string]$Text) ($Text -replace '[\r\n|]', ' ').Trim() }
 
+# Werte in Eigenschaften von Workflow-Befehlen ('::error file=...,line=...::'): % \r \n : ,
+function ConvertTo-WorkflowProperty {
+    param([string]$Text)
+    ($Text -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A' -replace ':', '%3A' -replace ',', '%2C')
+}
+# Nachrichtentext eines Workflow-Befehls: % \r \n
+function ConvertTo-WorkflowMessage {
+    param([string]$Text)
+    ($Text -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A')
+}
+
 if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { Stop-Scan "Konfiguration '$ConfigPath' fehlt." }
+# gitleaks liest .gitleaksignore immer aus dem Quellordner, auch mit --gitleaks-ignore-path (gemessen,
+# 8.30.0). Ausnahmen gehören nur in .gitleaks.toml; eine .gitleaksignore würde Funde still unterdrücken.
+$ignoreFile = Get-ChildItem -LiteralPath $RepoPath -Recurse -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } | Select-Object -First 1
+if ($ignoreFile) { Stop-Scan "Eine .gitleaksignore ist nicht erlaubt ($($ignoreFile.Name)): Ausnahmen gehören nur in .gitleaks.toml." }
 
 $mode = $null
 $range = $null
@@ -74,15 +90,21 @@ if ($mode -eq 'git') {
 
 if (Test-Path -LiteralPath $ReportPath) { Remove-Item -LiteralPath $ReportPath -Force }
 $gitleaksArgs = @($mode)
-if ($mode -eq 'git') { $gitleaksArgs += @('--log-opts', $range) }
-$gitleaksArgs += @('--config', $ConfigPath, '--redact', '--no-banner', '--exit-code', '0',
+# Ohne --diff-merges zeigt 'git log -p' für Merge-Commits keinen Diff: Ein Geheimnis aus einer
+# Konfliktauflösung oder einem "evil merge" bliebe ungeprüft.
+if ($mode -eq 'git') { $gitleaksArgs += @('--log-opts', "--diff-merges=first-parent $range") }
+# --ignore-gitleaks-allow: Ein Commit darf seinen Fund nicht per Kommentar 'gitleaks:allow' stummschalten.
+$gitleaksArgs += @('--config', $ConfigPath, '--redact', '--ignore-gitleaks-allow', '--no-banner', '--exit-code', '0',
     '--report-format', 'json', '--report-path', $ReportPath, $RepoPath)
 
 & $GitleaksPath @gitleaksArgs
 if ($LASTEXITCODE -ne 0) { Stop-Scan "gitleaks ist fehlgeschlagen (Exitcode $LASTEXITCODE), die Prüfung ist nicht aussagekräftig." }
 if (-not (Test-Path -LiteralPath $ReportPath)) { Stop-Scan 'gitleaks hat keinen Bericht geschrieben, die Prüfung ist nicht aussagekräftig.' }
+$rawReport = Get-Content -LiteralPath $ReportPath -Raw -Encoding utf8
+# Ein leerer Bericht ist kein "keine Funde" (gitleaks schreibt bei sauberem Lauf '[]').
+if ([string]::IsNullOrWhiteSpace($rawReport)) { Stop-Scan 'Bericht von gitleaks ist leer, die Prüfung ist nicht aussagekräftig.' }
 try {
-    $findings = @(Get-Content -LiteralPath $ReportPath -Raw -Encoding utf8 | ConvertFrom-Json)
+    $findings = @($rawReport | ConvertFrom-Json)
 } catch {
     Stop-Scan "Bericht von gitleaks nicht lesbar: $($_.Exception.Message)"
 }
@@ -106,7 +128,7 @@ foreach ($f in $findings) {
     $commit = if ($f.Commit) { "$($f.Commit)".Substring(0, [Math]::Min(7, "$($f.Commit)".Length)) } else { '-' }
     $summary += "| $(ConvertTo-SafeCell $file) | $($f.StartLine) | $(ConvertTo-SafeCell "$($f.RuleID)") | $commit |"
     # Nur Fundstelle, nie Match oder Secret.
-    Write-Output "::error file=$(ConvertTo-SafeCell $file),line=$($f.StartLine)::GitLeaks: Regel $(ConvertTo-SafeCell "$($f.RuleID)") (Commit $commit)"
+    Write-Output "::error file=$(ConvertTo-WorkflowProperty $file),line=$(ConvertTo-WorkflowProperty "$($f.StartLine)")::GitLeaks: Regel $(ConvertTo-WorkflowMessage "$($f.RuleID)") (Commit $commit)"
 }
 Add-Summary $summary
 Write-Output "::error::GitLeaks: $($findings.Count) Fund(e), Quality Gate fehlgeschlagen."

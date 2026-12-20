@@ -88,13 +88,13 @@ jobs:
           Invoke-WebRequest -Uri "$baseUrl/$archive" -OutFile (Join-Path $downloadDir $archive)
           Invoke-WebRequest -Uri "$baseUrl/gitleaks_${version}_checksums.txt" -OutFile (Join-Path $downloadDir 'checksums.txt')
 
-          $entry = Get-Content -LiteralPath (Join-Path $downloadDir 'checksums.txt') |
-            Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($archive))$" }
-          if (@($entry).Count -ne 1) {
+          $entry = @(Get-Content -LiteralPath (Join-Path $downloadDir 'checksums.txt') |
+            Where-Object { $_ -match "^[0-9a-fA-F]{64}\s+\*?$([regex]::Escape($archive))$" })
+          if ($entry.Count -ne 1) {
             Write-Output "::error::Kein eindeutiger Prüfsummen-Eintrag für $archive."
             exit 1
           }
-          $expected = $Matches[1]
+          $expected = ($entry[0] -split '\s+')[0]
           $actual = (Get-FileHash -LiteralPath (Join-Path $downloadDir $archive) -Algorithm SHA256).Hash
           if ($actual -ne $expected.ToUpperInvariant()) {
             Write-Output "::error::Prüfsumme von $archive weicht ab (erwartet $expected, erhalten $actual)."
