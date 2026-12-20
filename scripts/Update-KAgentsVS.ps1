@@ -15,6 +15,10 @@
     2. Kopiert die aktuelle Version aus dem lokalen Repo
     3. Aktualisiert die Copilot Instructions (global)
 
+    Die Werkzeuge (plugins/kagents/tools) werden als ganzer Ordner ersetzt, entfallene Dateien
+    verschwinden. In den kopierten Skills und Agents ersetzt das Skript ${CLAUDE_PLUGIN_ROOT}
+    durch den Elternordner von ToolsPath (Visual Studio ersetzt den Platzhalter nicht).
+
     Andere Custom Agents/Skills im selben Verzeichnis bleiben erhalten.
 
 .PARAMETER AgentsPath
@@ -22,6 +26,9 @@
 
 .PARAMETER SkillsPath
     Pfad der User-Level Skills. Standard: $env:USERPROFILE\.github\skills
+
+.PARAMETER ToolsPath
+    Pfad der Werkzeuge. Der Ordner muss 'tools' heissen. Standard: $env:USERPROFILE\.github\kagents\tools
 
 .PARAMETER SkipInstructions
     Ueberspringt die Aktualisierung der Copilot Instructions.
@@ -40,6 +47,7 @@
 param(
     [string]$AgentsPath = (Join-Path $env:USERPROFILE '.github' 'agents'),
     [string]$SkillsPath = (Join-Path $env:USERPROFILE '.github' 'skills'),
+    [string]$ToolsPath = (Join-Path $env:USERPROFILE '.github' 'kagents' 'tools'),
     [switch]$SkipInstructions
 )
 
@@ -51,9 +59,14 @@ $pluginRoot = Join-Path $scriptRoot 'plugins' 'kagents'
 
 $agentsSource = Join-Path $pluginRoot 'agents'
 $skillsSource = Join-Path $pluginRoot 'skills'
+$toolsSource = Join-Path $pluginRoot 'tools'
 
 # Tool-Bereinigung laden (ConvertTo-VS2026AgentContent)
 . (Join-Path $PSScriptRoot 'ConvertTo-VS2026AgentContent.ps1')
+
+# Ordner, der 'tools' enthaelt: ersetzt ${CLAUDE_PLUGIN_ROOT} in Skills und Agents (#363)
+$ToolsPath = Resolve-VS2026ToolsPath -ToolsPath $ToolsPath -SourcePath $toolsSource
+$toolsPluginRoot = Get-VS2026PluginRoot -ToolsPath $ToolsPath
 
 # Quellverzeichnisse pruefen
 if (-not (Test-Path $agentsSource)) {
@@ -61,6 +74,9 @@ if (-not (Test-Path $agentsSource)) {
 }
 if (-not (Test-Path $skillsSource)) {
     Write-Error "Skills-Quelle nicht gefunden: $skillsSource. Bitte aus dem K.Agents-Repo ausfuehren."
+}
+if (-not (Test-Path $toolsSource)) {
+    Write-Error "Werkzeug-Quelle nicht gefunden: $toolsSource. Bitte aus dem K.Agents-Repo ausfuehren."
 }
 
 # Zielverzeichnisse erstellen falls noetig
@@ -137,7 +153,7 @@ if ($copilotPluginInstalled) {
                 New-Item -ItemType Directory -Path $AgentsPath -Force | Out-Null
             }
             $content = Get-Content -Path $file.FullName -Raw
-            $transformed = ConvertTo-VS2026AgentContent -Content $content
+            $transformed = ConvertTo-VS2026AgentContent -Content $content -PluginRoot $toolsPluginRoot
             Set-Content -Path $dest -Value $transformed -NoNewline
             $copiedAgents++
         }
@@ -148,8 +164,14 @@ $skillDirs = Get-ChildItem -Path $skillsSource -Directory
 foreach ($dir in $skillDirs) {
     $dest = Join-Path $SkillsPath $dir.Name
     if ($PSCmdlet.ShouldProcess($dest, 'Skill kopieren')) {
-        Copy-Item -Path $dir.FullName -Destination $dest -Recurse -Force
+        Copy-VS2026Skill -Source $dir.FullName -Destination $dest -PluginRoot $toolsPluginRoot
     }
+}
+
+# Werkzeuge: Ordner vollstaendig ersetzen, damit entfallene Dateien verschwinden (#363)
+$toolsExisted = Test-Path -LiteralPath $ToolsPath
+if ($PSCmdlet.ShouldProcess($ToolsPath, 'Werkzeuge ersetzen')) {
+    Copy-VS2026ToolFolder -Source $toolsSource -Destination $ToolsPath
 }
 
 # --- Phase 3: Copilot Instructions aktualisieren (global) ---
@@ -172,6 +194,7 @@ if ($copilotPluginInstalled) {
     Write-Output "  $copiedAgents Agents ($removedAgents ersetzt, $($copiedAgents - $removedAgents) neu)"
 }
 Write-Output "  $($skillDirs.Count) Skills ($removedSkills ersetzt, $($skillDirs.Count - $removedSkills) neu)"
+Write-Output "  Werkzeuge: $ToolsPath ($(if ($toolsExisted) { 'ersetzt' } else { 'neu' }))"
 if ($removedRetired -gt 0) {
     Write-Output "  $removedRetired zusammengelegte Skill-Ordner entfernt"
 }
