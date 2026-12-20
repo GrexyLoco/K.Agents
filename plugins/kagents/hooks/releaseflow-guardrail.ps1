@@ -12,6 +12,7 @@
         feature/* → dev/vX.Y.Z → release/vX.Y.Z → master
 
     Nur Promotion-PRs (dev/* → release/*) und Stable-PRs (release/* → master) sind erlaubt.
+    Ein PR von feature/* nach release/v* blockiert bei create und merge, fix/* (Beta-Fix) bleibt erlaubt (#341).
 
     'git push' auf feature/* und fix/* braucht einen laufenden Zug. Nach dem Freeze nimmt er nur noch fix/* an (#308).
     Es zaehlen die Branches, die der Befehl nennt (git push origin feature/x), ohne Angabe oder mit einer Variable der
@@ -167,7 +168,7 @@ function Get-TextCall {
                 $found = @([regex]::Matches($rest, $valuePattern) | ForEach-Object { $_.Groups[1].Value })
                 if ($pattern -eq $script:CallRestPattern) { $found } else { $found -match $script:MasterPattern }
             })
-        $base = @($bases -match $script:MasterPattern) + $bases | Select-Object -First 1
+        $base = @($bases -match $script:MasterPattern) + @($bases -match $script:ReleasePattern) + $bases | Select-Object -First 1
         [pscustomobject]@{ Kind = 'create'; Base = "$base"; Target = ''; Repo = ''; Path = $Cwd }
     }
     foreach ($match in [regex]::Matches($Text, "(?i)\bgh\s+pr\s+merge\b(?<rest>$script:CallRestPattern)")) {
@@ -285,7 +286,8 @@ function Get-GhPrCall {
         Liefert den Aufruf, wenn die Argumente von gh ein pr create oder pr merge sind, sonst nichts.
     .DESCRIPTION
         Optionen duerfen ueberall stehen, auch als --base=x, -B x, -Bx und gebuendelt (-dB x). Gross- und Kleinschreibung
-        zaehlt: -B ist das Ziel, -b der Text. Nennt der Befehl mehrere Ziele, gewinnt master/main.
+        zaehlt: -B ist das Ziel, -b der Text. Nennt der Befehl mehrere Ziele, gewinnt master/main, dann release/v*.
+        Head ist ein festes --head/-H (ohne owner:), bei einer Variable bleibt er leer (#341).
     .PARAMETER DefaultRepo
         Wert von GH_REPO fuer diesen Aufruf. Wie bei gh gilt er nur ohne -R/--repo.
     #>
@@ -297,6 +299,7 @@ function Get-GhPrCall {
     $bases = [System.Collections.Generic.List[string]]::new()
     $repo = ''
     $target = ''
+    $head = ''
     $isRepoUnknown = $false
     # Optionen mit Wert: --head x. -F, -t, -b, -R gibt es in create und merge, der Rest nur in einem davon
     $longValue = '--base', '--repo', '--title', '--body', '--body-file', '--head', '--assignee', '--label', '--milestone', '--project', '--reviewer',
@@ -331,6 +334,7 @@ function Get-GhPrCall {
             $given = if ($i -lt $Arguments.Count) { $Arguments[$i].Value } else { '' }
         }
         if ($option -cin '--base', '-B' -and $given) { $bases.Add($given) }
+        if ($option -cin '--head', '-H') { $head = if ($i -lt $Arguments.Count -and $Arguments[$i].Dynamic) { '' } else { $given -replace '^[^:]*:', '' } }
         if ($option -cin '--repo', '-R') {
             $repo = $given
             if ($given -notmatch $script:RepoPattern -or ($i -lt $Arguments.Count -and $Arguments[$i].Dynamic)) { $isRepoUnknown = $true }
@@ -341,8 +345,8 @@ function Get-GhPrCall {
     if ($environmentRepo -and $environmentRepo -notmatch $script:RepoPattern) { $isRepoUnknown = $true }
     # Ein Repo aus einer Variable: dieselbe Nummer im eigenen Repo waere ein anderer PR (#308)
     if ($isRepoUnknown) { $target = $script:UnknownTarget }
-    $base = @(@($bases) -match $script:MasterPattern) + @($bases) | Select-Object -First 1
-    [pscustomobject]@{ Kind = $words[1].ToLowerInvariant(); Base = "$base"; Target = $target; Repo = $repo; EnvironmentRepo = $environmentRepo; Path = $Cwd }
+    $base = @(@($bases) -match $script:MasterPattern) + @(@($bases) -match $script:ReleasePattern) + @($bases) | Select-Object -First 1
+    [pscustomobject]@{ Kind = $words[1].ToLowerInvariant(); Base = "$base"; Target = $target; Repo = $repo; EnvironmentRepo = $environmentRepo; Path = $Cwd; Head = $head }
 }
 
 function Get-GuardedCall {
@@ -414,6 +418,21 @@ function Write-GuardrailBlock {
 
     $Reason
     Write-GuardEvent -EventName 'releaseflow_guardrail_block' -HookData $HookData -PatternName $Check
+}
+
+function Write-FeatureToReleaseBlock {
+    # Blockade fuer einen PR von feature/* nach release/v* (#341), mit dev/vX.Y.Z der Version aus der Base
+    param([hashtable]$HookData, [string]$Check, [string]$Head, [string]$Base)
+
+    $devBranch = if ($Base -cmatch '^release/(v\d+\.\d+\.\d+)$') { "dev/$($Matches[1])" } else { 'dev/vX.Y.Z' }
+    Write-GuardrailBlock -HookData $HookData -Check $Check -Reason @"
+⛔ ReleaseFlow-Guardrail: PR von $Head nach $Base blockiert
+
+feature/* geht nach $devBranch, nicht direkt nach release/v* (feature/* → dev/vX.Y.Z → release/vX.Y.Z → master).
+
+Break-Glass (falls beabsichtigt):
+  Setze `$env:RELEASEFLOW_BYPASS = '1'` und starte den Agenten erneut.
+"@
 }
 
 # --- Einstieg ---
@@ -534,15 +553,17 @@ Break-Glass (falls beabsichtigt):
     foreach ($call in @($calls | Where-Object { $_.Kind -eq 'create' })) {
         $currentBranch = $branches[$call.Path]
         $baseBranch = $call.Base
+        # Head des PR (#341): ein festes --head, sonst der ausgecheckte Branch
+        $headBranch = if ($call.PSObject.Properties['Head'] -and $call.Head) { $call.Head } else { $currentBranch }
 
         if ($baseBranch -match $script:MasterPattern) {
-            # Erlaubt: release/v* → master (Stable-PR)
-            if ($currentBranch -match $script:ReleasePattern) { continue }
+            # Erlaubt: release/v* → master (Stable-PR). Ein festes --head muss ebenfalls release/v* sein
+            if ($currentBranch -match $script:ReleasePattern -and $headBranch -match $script:ReleasePattern) { continue }
 
             Write-GuardrailBlock -HookData $HookData -Check 'Check 1: gh pr create nach master' -Reason @"
 ⛔ ReleaseFlow-Guardrail: Direkter $baseBranch-Merge blockiert
 
-Der Branch '$currentBranch' darf nicht direkt auf '$baseBranch' mergen.
+Der Branch '$headBranch' darf nicht direkt auf '$baseBranch' mergen.
 
 ReleaseFlow-Branching-Modell:
   feature/* oder fix/*  →  dev/vX.Y.Z  →  release/vX.Y.Z  →  master
@@ -583,6 +604,12 @@ Aktueller Branch: $currentBranch
 Break-Glass (falls beabsichtigt):
   Setze `$env:RELEASEFLOW_BYPASS = '1'` und starte den Agenten erneut.
 "@
+            return
+        }
+
+        # feature/* nach release/v* (#341)
+        if ($baseBranch -match $script:ReleasePattern -and $headBranch -match '^feature/') {
+            Write-FeatureToReleaseBlock -HookData $HookData -Check 'Check 1: gh pr create feature nach release' -Head $headBranch -Base $baseBranch
             return
         }
     }
@@ -639,6 +666,13 @@ Break-Glass (falls beabsichtigt):
 
         # Erlaubt: Stable-PR release/vX.Y.Z → master/main aus demselben Repo mit festem Ziel, egal welcher Branch ausgecheckt ist (#348)
         if ($isFixedTarget -and $isSameRepo -and $baseBranch -match $script:MasterPattern -and $headBranch -cmatch '^release/v\d+\.\d+\.\d+$') { continue }
+
+        # feature/* nach release/v* (#341): bei festem Ziel der Head des PR, sonst der ausgecheckte Branch (und der Head aus der Textsuche)
+        $featureHead = @(if ($isFixedTarget) { $headBranch } else { $currentBranch; $headBranch }) -match '^feature/' | Select-Object -First 1
+        if ($baseBranch -match $script:ReleasePattern -and $featureHead) {
+            Write-FeatureToReleaseBlock -HookData $HookData -Check 'Check 2: gh pr merge feature nach release' -Head $featureHead -Base $baseBranch
+            return
+        }
 
         # Nur blockieren, wenn Base-Branch master/main ist (oder nicht ermittelbar + kein release-Branch)
         $shouldBlock = $baseBranch -match $script:MasterPattern
