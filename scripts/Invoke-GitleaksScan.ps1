@@ -64,7 +64,7 @@ if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { Stop-Scan "Konfi
 # 8.30.0). Ausnahmen gehören nur in .gitleaks.toml; eine .gitleaksignore würde Funde still unterdrücken.
 $ignoreFile = Get-ChildItem -LiteralPath $RepoPath -Recurse -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } | Select-Object -First 1
-if ($ignoreFile) { Stop-Scan "Eine .gitleaksignore ist nicht erlaubt ($($ignoreFile.Name)): Ausnahmen gehören nur in .gitleaks.toml." }
+if ($ignoreFile) { Stop-Scan "Eine .gitleaksignore ist nicht erlaubt ($([IO.Path]::GetRelativePath($RepoPath, $ignoreFile.FullName))): Ausnahmen gehören nur in .gitleaks.toml." }
 
 $mode = $null
 $range = $null
@@ -104,10 +104,13 @@ $rawReport = Get-Content -LiteralPath $ReportPath -Raw -Encoding utf8
 # Ein leerer Bericht ist kein "keine Funde" (gitleaks schreibt bei sauberem Lauf '[]').
 if ([string]::IsNullOrWhiteSpace($rawReport)) { Stop-Scan 'Bericht von gitleaks ist leer, die Prüfung ist nicht aussagekräftig.' }
 try {
-    $findings = @($rawReport | ConvertFrom-Json)
+    $parsed = $rawReport | ConvertFrom-Json -NoEnumerate
 } catch {
     Stop-Scan "Bericht von gitleaks nicht lesbar: $($_.Exception.Message)"
 }
+# gitleaks schreibt immer ein JSON-Array; '{}', 'null' oder eine Zahl sind kein sauberer Lauf.
+if ($parsed -isnot [array]) { Stop-Scan 'Bericht von gitleaks ist kein JSON-Array, die Prüfung ist nicht aussagekräftig.' }
+$findings = @($parsed)
 
 $scope = if ($mode -eq 'git') { "Commits ``$range``" } else { 'Arbeitsbaum (neuer Branch, `gitleaks dir`)' }
 $summary = @('## GitLeaks', '', "- Geprüft: $scope")

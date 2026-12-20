@@ -205,5 +205,13 @@ Describe 'Invoke-GitleaksScan (#364)' {
             $r.ExitCode | Should -Be 2
             $r.Output | Should -Match '::error::.*nicht lesbar'
         }
+
+        It 'gültiges JSON, das kein Array ist (<Raw>): Exitcode 2 mit klarer Meldung' -ForEach @(
+            @{ Raw = '{}' }, @{ Raw = 'null' }, @{ Raw = '42' }
+        ) {
+            $r = Invoke-Scan -Fake @{ reportRaw = $Raw } -Arguments @{ EventName = 'push'; Before = $script:Shas[0]; Sha = $script:Shas[1] }
+            $r.ExitCode | Should -Be 2
+            $r.Output | Should -Match '::error::.*kein JSON-Array'
+        }
     }
 }
