@@ -675,10 +675,15 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
         It 'nennt allgemein dev/vX.Y.Z, wenn die Base keine saubere Version ist' {
             Invoke-Guard 'gh pr create --base release/v1.2' 'Bash' $script:Repo | Should -Match 'dev/vX\.Y\.Z'
         }
-        It 'zaehlt bei gh pr create ein festes --head feature/*, auch auf einem anderen Branch' {
+        It 'nimmt bei gh pr create ein festes --head als Head des PR, bei einer Variable den ausgecheckten Branch' {
             Invoke-Guard 'gh pr create --head feature/x --base release/v1.2.0' 'Bash' $script:Fix341 | Should -Match 'dev/v1\.2\.0'
             Invoke-Guard 'gh pr create -H Owner:feature/x -B release/v1.2.0' 'PowerShell' $script:Fix341 | Should -Match 'dev/v1\.2\.0'
             Invoke-Guard 'gh pr create --head "$HEAD" --base release/v1.2.0' 'Bash' $script:Fix341 | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr create --head "$HEAD" --base release/v1.2.0' 'Bash' $script:Repo | Should -Match 'dev/v1\.2\.0'
+        }
+        It '<_>: laesst gh pr create --head fix/x nach release/v* auch auf feature/* durch (Beta-Fix)' -ForEach 'Bash', 'PowerShell' {
+            Invoke-Guard 'gh pr create --head fix/x --base release/v1.2.0' $_ $script:Repo | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr create -H Owner:fix/x -B release/v1.2.0' $_ $script:Repo | Should -BeNullOrEmpty
         }
         It '<Tool>: laesst gh pr create von <From> nach release/v* durch' -TestCases @(
             foreach ($tool in 'Bash', 'PowerShell') { foreach ($from in 'fix/x', 'dev/v1.2.0') { @{ Tool = $tool; From = $from } } }

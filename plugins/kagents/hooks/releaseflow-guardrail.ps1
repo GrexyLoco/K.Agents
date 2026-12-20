@@ -616,8 +616,8 @@ Break-Glass (falls beabsichtigt):
             return
         }
 
-        # feature/* nach release/v* (#341): der ausgecheckte Branch oder ein festes --head
-        $featureHead = @($currentBranch, $(if ($call.PSObject.Properties['Head']) { $call.Head })) -match '^feature/' | Select-Object -First 1
+        # feature/* nach release/v* (#341): ein festes --head ist der Head des PR, sonst der ausgecheckte Branch
+        $featureHead = @(if ($call.PSObject.Properties['Head'] -and $call.Head) { $call.Head } else { $currentBranch }) -match '^feature/' | Select-Object -First 1
         if ($baseBranch -match $script:ReleasePattern -and $featureHead) {
             Write-FeatureToReleaseBlock -HookData $HookData -Check 'Check 1: gh pr create feature nach release' -Head $featureHead -Base $baseBranch
             return
