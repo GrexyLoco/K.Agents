@@ -77,11 +77,14 @@ Describe 'ConvertTo-VS2026PluginRootContent und Get-VS2026PluginRoot (#363)' {
     }
 
     It 'Get-VS2026PluginRoot liefert den Elternordner mit Schraegstrichen' {
-        Get-VS2026PluginRoot -ToolsPath (Join-Path 'C:' 'a' 'kagents' 'tools') | Should -Be 'C:/a/kagents'
-        Get-VS2026PluginRoot -ToolsPath ((Join-Path 'C:' 'a' 'kagents' 'tools') + [System.IO.Path]::DirectorySeparatorChar) | Should -Be 'C:/a/kagents'
+        # Pfade unter dem Temp-Ordner: kein Laufwerksbuchstabe, laeuft auf Windows und Linux
+        $base = Join-Path ([System.IO.Path]::GetTempPath()) 'a'
+        $expected = (Join-Path $base 'kagents') -replace '\\', '/'
+        Get-VS2026PluginRoot -ToolsPath (Join-Path $base 'kagents' 'tools') | Should -Be $expected
+        Get-VS2026PluginRoot -ToolsPath ((Join-Path $base 'kagents' 'tools') + [System.IO.Path]::DirectorySeparatorChar) | Should -Be $expected
     }
 
     It 'Get-VS2026PluginRoot weist Pfade ohne Ordnernamen tools ab' {
-        { Get-VS2026PluginRoot -ToolsPath (Join-Path 'C:' 'a' 'werkzeuge') } | Should -Throw
+        { Get-VS2026PluginRoot -ToolsPath (Join-Path ([System.IO.Path]::GetTempPath()) 'a' 'werkzeuge') } | Should -Throw
     }
 }

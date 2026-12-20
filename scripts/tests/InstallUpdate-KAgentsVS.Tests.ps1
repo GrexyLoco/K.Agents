@@ -209,7 +209,7 @@ Describe 'Uninstall-KAgentsVS.ps1 und die Liste zusammengelegter Skills (#318)' 
             New-Item -ItemType Directory -Path (Join-Path $script:USkills $name) -Force | Out-Null
         }
 
-        & $script:UninstallScript -AgentsPath $script:UAgents -SkillsPath $script:USkills *>&1 | Out-Null
+        & $script:UninstallScript -AgentsPath $script:UAgents -SkillsPath $script:USkills -ToolsPath (Join-Path $script:UninstallRoot 'kagents' 'tools') *>&1 | Out-Null
 
         Test-Path (Join-Path $script:USkills 'maui-patterns') | Should -BeFalse
         Test-Path (Join-Path $script:USkills 'database-performance') | Should -BeFalse
