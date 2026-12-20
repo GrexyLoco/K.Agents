@@ -1,6 +1,6 @@
 {
   "name": "kagents",
-  "description": "16 spezialisierte AI-Agents und 31 Skills für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, Azure und GitHub Actions",
+  "description": "16 spezialisierte AI-Agents und 32 Skills für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, Azure und GitHub Actions",
   "version": "1.25.0",
   "author": {
     "name": "GrexyLoco",

@@ -3,9 +3,9 @@
 [![Release](https://img.shields.io/github/v/release/GrexyLoco/K.Agents?include_prereleases&label=version)](https://github.com/GrexyLoco/K.Agents/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Agents](https://img.shields.io/badge/Agents-16-blue)](.github/agents/)
-[![Skills](https://img.shields.io/badge/Skills-31-green)](.github/skills/)
+[![Skills](https://img.shields.io/badge/Skills-32-green)](.github/skills/)
 
-Kuratierte Sammlung von **16 Custom Agents** (15 spezialisierte + 1 Orchestrator), **31 Skills** und **1 MCP-Server** für VS Code Copilot, Visual Studio 2026 und Claude Code.
+Kuratierte Sammlung von **16 Custom Agents** (15 spezialisierte + 1 Orchestrator), **32 Skills** und **1 MCP-Server** für VS Code Copilot, Visual Studio 2026 und Claude Code.
 Optimiert für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
 
 ## 1.1 Inhaltsverzeichnis
@@ -131,7 +131,7 @@ Werkzeuge und Modelle stehen im Kopf jeder Agent-Datei, für Copilot und Claude 
 
 ## 1.5 Skills
 
-Alle 31 Skills und die Namen, die mit v1.23.0 weggefallen sind: [Skills → plugins/kagents/README.md](plugins/kagents/README.md#13-skills-31). Die beiden Tabellen hier zeigen eine Auswahl.
+Alle 32 Skills und die Namen, die mit v1.23.0 weggefallen sind: [Skills → plugins/kagents/README.md](plugins/kagents/README.md#13-skills-32). Die beiden Tabellen hier zeigen eine Auswahl.
 
 ### 1.5.1 Eigene Skills (Auswahl)
 | Kategorie | Skills |

@@ -283,6 +283,8 @@ Die Erstellung läuft über die GitHub CLI (`gh`) in der Shell (Bash bzw. PowerS
 gh issue create --title "<Titel>" --body-file "<Pfad zur Datei>" --milestone "vX.Y.Z" --label epic
 ```
 
+Alternativ schreibt `${CLAUDE_PLUGIN_ROOT}/tools/github/Set-GhText.ps1 -New` den Text und liest ihn zurück (Skill `github-text`; dort auch die Blocker aus Schritt 5).
+
 Schreibe die Datei so, dass die Shell den Inhalt nicht verändert (einfach quotierter Here-String bzw. quotiertes Heredoc, kein `-Encoding utf8` mit BOM):
 
 ```powershell

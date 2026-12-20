@@ -1,6 +1,6 @@
 # 1. K.Agents
 
-**16 AI-Agents (15 spezialisierte + 1 Orchestrator) und 31 Skills** für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
+**16 AI-Agents (15 spezialisierte + 1 Orchestrator) und 32 Skills** für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
 
 ## 1.1 Überblick
 
@@ -55,7 +55,7 @@ Dieselben Agent-Dateien gelten für Copilot und Claude Code. Das Feld `tools` ne
 
 In Claude Code heißen die Agents `kagents:<Name>`, z. B. `kagents:.NET Developer`.
 
-## 1.3 Skills (31)
+## 1.3 Skills (32)
 
 | Kategorie | Skills |
 |-----------|--------|
@@ -73,6 +73,7 @@ In Claude Code heißen die Agents `kagents:<Name>`, z. B. `kagents:.NET Develope
 | Build | `dotnet-build-diagnosis`, `dotnet-aot-compat` |
 | Architektur | `app-architecture` |
 | VCS/Git | `git-forensics` |
+| GitHub | `github-text` |
 | Dokumentation | `documentation-patterns` |
 | Setup | `init-project`, `setup-identity` |
 
@@ -103,12 +104,15 @@ Seit v1.23.0 (#318) sind 49 Skills auf 31 zusammengelegt. Die Inhalte der alten 
 
 ## 1.4 Tools
 
-Ausführbare PowerShell-Scripts für KI-Agenten zur deterministischen ReleaseFlow-Steuerung.
+Ausführbare PowerShell-Scripts für KI-Agenten: deterministische ReleaseFlow-Steuerung und sicheres Schreiben nach GitHub (Skill `github-text`).
 
 | Tool | Beschreibung |
 |------|-------------|
 | `releaseflow/Get-ReleaseTrain` | Train-Status, Phase, erlaubte Branches, Milestone, blockierende Issues; enthält die eine Zug-Regel (Milestone + Draft + dev/release-Branch), die auch der Push-Guardrail nutzt |
 | `releaseflow/Invoke-ReleaseConflictFix` | ReleaseFlow-spezifischer Merge-Konflikt-Workflow |
+| `github/Set-GhText` | Issue-, PR- und Kommentartext aus einer UTF-8-Datei schreiben, zurücklesen und vergleichen (neu, Kommentar, ersetzen, Zeilen einfügen); prüft Referenzlisten nach der ReleaseFlow-Regel |
+| `github/Set-GhRelation` | Blocker-Relationen und Labels setzen oder entfernen, idempotent und zurückgelesen; Phasen-Labels sind gesperrt (`-ProtectedLabels`) |
+| `github/GhCommon` | gemeinsamer Code beider Werkzeuge (kein eigener Aufruf) |
 
 ## 1.5 Skill-Mechanismus
 

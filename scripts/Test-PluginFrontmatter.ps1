@@ -80,7 +80,7 @@ $script:McpConnectorNames = @{ microsoftdocs = 'Microsoft Learn' }
 # Grenzen fuer 'description' der Skills (#319). Gezaehlt wird der Text nach dem YAML-Parser (String.Length).
 # Je Skill: ein Satz, was er kann, einer, wann er laedt, und hoechstens eine Abgrenzung passen in 400 Zeichen.
 # Summe: Claude Code zeigt alle Skills aller Plugins in einer Liste mit begrenztem Budget und kuerzt dann jede
-# Beschreibung. 8000 Zeichen lassen bei 31 Skills im Schnitt rund 250 je Skill.
+# Beschreibung. 8000 Zeichen lassen bei 32 Skills im Schnitt rund 250 je Skill.
 $script:SkillDescriptionMax = 400
 $script:SkillDescriptionTotalMax = 8000
 

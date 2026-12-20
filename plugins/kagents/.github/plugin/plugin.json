@@ -1,6 +1,6 @@
 {
   "name": "kagents",
-  "description": "16 spezialisierte AI-Agents und 31 Skills fuer .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.",
+  "description": "16 spezialisierte AI-Agents und 32 Skills fuer .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.",
   "version": "1.25.0",
   "author": {
     "name": "GrexyLoco",
@@ -68,6 +68,7 @@
     "../skills/releaseflow-conflict-fix",
     "../skills/releaseflow-push",
     "../skills/api-design-patterns",
-    "../skills/release-notes-patterns"
+    "../skills/release-notes-patterns",
+    "../skills/github-text"
   ]
 }
