@@ -44,7 +44,7 @@ Dieses Projekt nutzt K.Actions.ReleaseFlow für automatisierte Release-Orchestri
 - **Phasen:** Alpha → Freeze → Beta → Stable (mit Backflow PRs)
 - **Guardrails G1-G5** verhindern Prozessverletzungen
 - **GitHub App Token** statt PATs für CI/CD
-- **Quality Gate:** GitLeaks → PSScriptAnalyzer → Pester → Evaluation
+- **Quality Gate:** ReleaseFlow selbst: GitLeaks → PSScriptAnalyzer → Pester → Evaluation; dieses Repo (`quality-gate.yml`): Pester → PSScriptAnalyzer → Manifest-/Frontmatter-Validierung → Versionsprüfung
 - Siehe Skills `releaseflow-domain` und `releaseflow-coding-patterns` für Details
 - Skills: `releaseflow-train-status`, `releaseflow-push`, `releaseflow-conflict-fix` — KI-Interface für ReleaseFlow-Aktionen
 

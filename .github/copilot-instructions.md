@@ -49,7 +49,7 @@
 - Branching: `feature/*` → `dev/vX.Y.Z` → `release/vX.Y.Z` → `main`
 - Phasen: Alpha → Freeze → Beta → Stable
 - GitHub App Token statt PATs
-- Quality Gate: GitLeaks → PSScriptAnalyzer → Pester → Evaluation
+- Quality Gate: ReleaseFlow selbst: GitLeaks → PSScriptAnalyzer → Pester → Evaluation; dieses Repo (`quality-gate.yml`): Pester → PSScriptAnalyzer → Manifest-/Frontmatter-Validierung → Versionsprüfung
 - CI-Scripts in `.github/scripts/` auslagern (nicht inline YAML)
 
 ### 1.1.8 ReleaseFlow-Bedienung
