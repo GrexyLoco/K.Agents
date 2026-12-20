@@ -11,6 +11,8 @@ gh pr create --base=main
 gh pr create -B main
 gh pr create -Bmaster
 gh pr create -dB main
+## feature/* nach release/v* (#341)
+gh pr create -B "release/v1.0.0"
 gh pr create --title x --draft --base "master"
 gh pr create --title "--base dev/v1.0.0"
 gh pr create -b "dev/v1.0.0" -t x
@@ -209,7 +211,6 @@ gh pr list
 gh pr view 3
 gh pr create --base dev/v1.0.0 --title x
 gh pr create --title x --base=dev/v1.0.0
-gh pr create -B "release/v1.0.0"
 git stash push
 git log --grep "gh pr merge"
 git log --grep 'git push' --oneline

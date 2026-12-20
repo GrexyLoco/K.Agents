@@ -283,16 +283,17 @@ Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14
 ## 1.10 ReleaseFlow-Guardrail
 
 K.Agents schuetzt den [K.Actions.ReleaseFlow](https://github.com/GrexyLoco/K.Actions.ReleaseFlow)-Prozess
-automatisch via PreToolUse-Hook. Der Guardrail blockiert direkte `master`/`main`-Merges, die den
-Branching-Prozess umgehen wuerden.
+automatisch via PreToolUse-Hook. Der Guardrail blockiert direkte `master`/`main`-Merges und PRs von `feature/*`
+nach `release/v*`, die den Branching-Prozess umgehen wuerden.
 
 ### 1.10.1 Geschuetzte Kommandos
 
 | Kommando | Geprueft | Erlaubt |
 |----------|----------|---------|
 | `gh pr create --base master` | Head-Branch muss `release/v*` sein | Nur Stable-PRs |
+| `gh pr create --base release/vX.Y.Z` | Head-Branch (ausgecheckt oder festes `--head`) darf nicht `feature/*` sein (#341) | `fix/*` (Beta-Fix), `dev/v*` (Freeze-Promotion); `feature/*` geht nach `dev/vX.Y.Z` |
 | `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen (nur in Repos ohne `auto-pr.yml`, auf Befehl des Users) |
-| `gh pr merge` | Ziel des PR (Nummer, URL oder Branch, sonst der PR des aktuellen Branches) | Ziel nicht `master`/`main`, oder Head des PR `release/vX.Y.Z` aus demselben Repo (ohne festes Ziel: Aufruf von `release/v*`). Steht das Ziel in einer Variable oder ist es nicht abfragbar, blockiert der Aufruf |
+| `gh pr merge` | Ziel des PR (Nummer, URL oder Branch, sonst der PR des aktuellen Branches) | Ziel nicht `master`/`main`, oder Head des PR `release/vX.Y.Z` aus demselben Repo (ohne festes Ziel: Aufruf von `release/v*`). Steht das Ziel in einer Variable oder ist es nicht abfragbar, blockiert der Aufruf. Ein PR von `feature/*` nach `release/v*` blockiert (#341): bei festem Ziel zählt der Head des PR, sonst der ausgecheckte Branch |
 | `git push` auf `feature/*` oder `fix/*` | Es muss ein aktiver Release-Train existieren | Nur mit aktivem Train; nach dem Freeze nur `fix/*` |
 
 > **Hinweis:** In ReleaseFlow-Repos legt `auto-pr.yml` den PR fuer `feature/*` und `fix/*` beim Push an
