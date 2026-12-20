@@ -421,25 +421,14 @@ function Write-GuardrailBlock {
 }
 
 function Write-FeatureToReleaseBlock {
-    <#
-    .SYNOPSIS
-        Blockade fuer einen PR von feature/* nach release/v* (#341). Verweist auf dev/vX.Y.Z der Version aus der Base.
-    #>
-    [CmdletBinding()]
-    [OutputType([string])]
+    # Blockade fuer einen PR von feature/* nach release/v* (#341), mit dev/vX.Y.Z der Version aus der Base
     param([hashtable]$HookData, [string]$Check, [string]$Head, [string]$Base)
 
     $devBranch = if ($Base -cmatch '^release/(v\d+\.\d+\.\d+)$') { "dev/$($Matches[1])" } else { 'dev/vX.Y.Z' }
     Write-GuardrailBlock -HookData $HookData -Check $Check -Reason @"
 ⛔ ReleaseFlow-Guardrail: PR von $Head nach $Base blockiert
 
-feature/* geht nicht direkt nach release/v*: Der Code käme ohne Tag und ohne Guardrail-Prüfung in den Release-Branch.
-Ziel des PR ist $devBranch, nach release/v* kommt er mit der Freeze-Promotion.
-
-ReleaseFlow-Branching-Modell:
-  feature/* oder fix/*  →  dev/vX.Y.Z  →  release/vX.Y.Z  →  master
-
-Erlaubt nach release/v*: fix/* (Beta-Fix) und dev/v* (Freeze-Promotion)
+feature/* geht nach $devBranch, nicht direkt nach release/v* (feature/* → dev/vX.Y.Z → release/vX.Y.Z → master).
 
 Break-Glass (falls beabsichtigt):
   Setze `$env:RELEASEFLOW_BYPASS = '1'` und starte den Agenten erneut.
@@ -564,15 +553,17 @@ Break-Glass (falls beabsichtigt):
     foreach ($call in @($calls | Where-Object { $_.Kind -eq 'create' })) {
         $currentBranch = $branches[$call.Path]
         $baseBranch = $call.Base
+        # Head des PR (#341): ein festes --head, sonst der ausgecheckte Branch
+        $headBranch = if ($call.PSObject.Properties['Head'] -and $call.Head) { $call.Head } else { $currentBranch }
 
         if ($baseBranch -match $script:MasterPattern) {
-            # Erlaubt: release/v* → master (Stable-PR)
-            if ($currentBranch -match $script:ReleasePattern) { continue }
+            # Erlaubt: release/v* → master (Stable-PR). Ein festes --head muss ebenfalls release/v* sein
+            if ($currentBranch -match $script:ReleasePattern -and $headBranch -match $script:ReleasePattern) { continue }
 
             Write-GuardrailBlock -HookData $HookData -Check 'Check 1: gh pr create nach master' -Reason @"
 ⛔ ReleaseFlow-Guardrail: Direkter $baseBranch-Merge blockiert
 
-Der Branch '$currentBranch' darf nicht direkt auf '$baseBranch' mergen.
+Der Branch '$headBranch' darf nicht direkt auf '$baseBranch' mergen.
 
 ReleaseFlow-Branching-Modell:
   feature/* oder fix/*  →  dev/vX.Y.Z  →  release/vX.Y.Z  →  master
@@ -616,10 +607,9 @@ Break-Glass (falls beabsichtigt):
             return
         }
 
-        # feature/* nach release/v* (#341): ein festes --head ist der Head des PR, sonst der ausgecheckte Branch
-        $featureHead = @(if ($call.PSObject.Properties['Head'] -and $call.Head) { $call.Head } else { $currentBranch }) -match '^feature/' | Select-Object -First 1
-        if ($baseBranch -match $script:ReleasePattern -and $featureHead) {
-            Write-FeatureToReleaseBlock -HookData $HookData -Check 'Check 1: gh pr create feature nach release' -Head $featureHead -Base $baseBranch
+        # feature/* nach release/v* (#341)
+        if ($baseBranch -match $script:ReleasePattern -and $headBranch -match '^feature/') {
+            Write-FeatureToReleaseBlock -HookData $HookData -Check 'Check 1: gh pr create feature nach release' -Head $headBranch -Base $baseBranch
             return
         }
     }

@@ -689,6 +689,20 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
             foreach ($tool in 'Bash', 'PowerShell') { foreach ($from in 'fix/x', 'dev/v1.2.0') { @{ Tool = $tool; From = $from } } }
         ) {
             Invoke-Guard 'gh pr create --base release/v1.2.0 --title x' $Tool (Get-Cwd341 $From) | Should -BeNullOrEmpty
+            Invoke-Guard 'gh pr create -B "release/v1.2.0"' $Tool (Get-Cwd341 $From) | Should -BeNullOrEmpty
+        }
+        It '<Tool>: nimmt bei gh pr create nach master/main ein festes --head als Head des PR: <Cmd>' -TestCases @(
+            foreach ($tool in 'Bash', 'PowerShell') {
+                @{ Tool = $tool; Cmd = 'gh pr create --head feature/x --base master'; Block = $true }
+                @{ Tool = $tool; Cmd = 'gh pr create -H Owner:fix/x -B main'; Block = $true }
+                @{ Tool = $tool; Cmd = 'gh pr create --head release/v1.0.0 --base master'; Block = $false }
+                @{ Tool = $tool; Cmd = 'gh pr create --head "$HEAD" --base master'; Block = $false }
+            }
+        ) {
+            $reason = Invoke-Guard $Cmd $Tool $script:Release
+            if ($Block) { $reason | Should -Match 'Direkter (master|main)-Merge blockiert' } else { $reason | Should -BeNullOrEmpty }
+            # Auf feature/* bleibt es beim Block, auch mit --head release/v*
+            Invoke-Guard $Cmd $Tool $script:Repo | Should -Match 'Direkter (master|main)-Merge blockiert'
         }
         It '<Tool>, Ordner <From>: blockiert gh pr merge eines PR feature/x nach release/v1.2.0: <Cmd>' -TestCases @(
             foreach ($tool in 'Bash', 'PowerShell') {
@@ -697,6 +711,8 @@ Describe 'releaseflow-guardrail: Ziel und Repo' {
                     @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 504 --squash' }
                     @{ Tool = $tool; From = $from; Cmd = 'gh pr merge feature/x' }
                     @{ Tool = $tool; From = $from; Cmd = 'gh pr merge "https://github.com/Owner/Repo/pull/501"' }
+                    @{ Tool = $tool; From = $from; Cmd = 'gh pr merge 501 -R Owner/Repo' }
+                    @{ Tool = $tool; From = $from; Cmd = $(if ($tool -eq 'Bash') { 'GH_REPO=Owner/Repo gh pr merge 501' } else { '$env:GH_REPO = ''Owner/Repo''; gh pr merge 501' }) }
                 }
                 # Ohne Ziel: PR des ausgecheckten Branches feature/x
                 @{ Tool = $tool; From = 'feature/x'; Cmd = 'gh pr merge --squash' }
