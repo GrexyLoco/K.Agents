@@ -41,6 +41,43 @@ $script:VS2026DropTools = @(
 # Endungen der Dateien in kopierten Skills, in denen der Platzhalter ersetzt wird.
 $script:VS2026TextExtensions = @('.md', '.txt', '.json', '.yml', '.yaml', '.ps1', '.psm1', '.psd1', '.xml', '.csv')
 
+function Resolve-VS2026ToolsPath {
+    <#
+    .SYNOPSIS
+        Loest ToolsPath zu einem absoluten Pfad auf und prueft ihn, bevor etwas geloescht oder kopiert wird (#363).
+
+    .DESCRIPTION
+        Relative Pfade (./tools) werden gegen den aktuellen Ordner aufgeloest. Der Ordner muss
+        'tools' heissen. Liegt der Pfad auf oder in der Repo-Quelle der Werkzeuge (oder
+        umgekehrt), bricht die Funktion ab: Sonst wuerde die Quelle geloescht.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ToolsPath,
+
+        [string]$SourcePath
+    )
+
+    $full = [System.IO.Path]::TrimEndingDirectorySeparator($PSCmdlet.GetUnresolvedProviderPathFromPSPath($ToolsPath))
+    if ((Split-Path -Leaf $full) -cne 'tools' -or -not (Split-Path -Parent $full)) {
+        throw "ToolsPath muss auf einen Ordner namens 'tools' mit uebergeordnetem Ordner zeigen (die Skills rufen <Ordner>/tools/... auf): $ToolsPath"
+    }
+
+    if ($SourcePath) {
+        $source = [System.IO.Path]::TrimEndingDirectorySeparator($PSCmdlet.GetUnresolvedProviderPathFromPSPath($SourcePath))
+        $comparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+        $separator = [string][System.IO.Path]::DirectorySeparatorChar
+        if ($full.Equals($source, $comparison) -or
+            ($full + $separator).StartsWith($source + $separator, $comparison) -or
+            ($source + $separator).StartsWith($full + $separator, $comparison)) {
+            throw "ToolsPath darf nicht die Werkzeug-Quelle des Repos sein oder sie enthalten: $full"
+        }
+    }
+    return $full
+}
+
 function Get-VS2026PluginRoot {
     <#
     .SYNOPSIS

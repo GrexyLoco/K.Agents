@@ -345,10 +345,41 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
             Test-Path $script:KagentsDir | Should -BeFalse
         }
 
-        It 'weist einen ToolsPath ohne Ordnernamen tools ab' {
+        It 'weist einen ToolsPath ohne Ordnernamen tools ab und loescht nichts' {
             $bad = Join-Path $script:KagentsDir 'werkzeuge'
-            { & $script:InstallScript @script:Arguments -ToolsPath $bad *>&1 | Out-Null } | Should -Throw
-            Test-Path $bad | Should -BeFalse
+            New-Item -ItemType Directory -Force -Path $bad | Out-Null
+            Set-Content -LiteralPath (Join-Path $bad 'bleibt.txt') -Value 'x'
+            $a = $script:Arguments.Clone(); $a.ToolsPath = $bad
+
+            { & $script:InstallScript @a *>&1 | Out-Null } | Should -Throw -ExpectedMessage "*Ordner namens 'tools'*"
+            Test-Path (Join-Path $bad 'bleibt.txt') | Should -BeTrue
+            Test-Path $script:SkillsPath | Should -BeFalse
+        }
+
+        It 'weist die Repo-Quelle als ToolsPath ab, die Quelle bleibt erhalten' {
+            $before = Get-RelativeFileList -Root $script:ToolsSource
+            $a = $script:Arguments.Clone(); $a.ToolsPath = $script:ToolsSource
+
+            { & $script:InstallScript @a *>&1 | Out-Null } | Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+            Get-RelativeFileList -Root $script:ToolsSource | Should -Be $before
+        }
+
+        It 'loest einen relativen ToolsPath gegen den aktuellen Ordner auf' {
+            New-Item -ItemType Directory -Force -Path $script:KagentsDir | Out-Null
+            Push-Location $script:KagentsDir
+            try {
+                $a = $script:Arguments.Clone(); $a.ToolsPath = './tools'
+                & $script:InstallScript @a *>&1 | Out-Null
+            } finally { Pop-Location }
+
+            Test-Path (Join-Path $script:ToolsPath 'github' 'Set-GhText.ps1') | Should -BeTrue
+            $text = Get-Content -LiteralPath (Join-Path $script:SkillsPath 'github-text' 'SKILL.md') -Raw
+            $text | Should -BeLike "*$($script:KagentsDir -replace '\\', '/')/tools/github/Set-GhText.ps1*"
+            $text | Should -Not -BeLike '*"./tools*'
+        }
+
+        It 'meldet das Kopieren der Werkzeuge mit -WhatIf nicht' {
+            (& $script:InstallScript @script:Arguments -WhatIf 6>&1 *>&1 | Out-String) | Should -Not -Match 'Werkzeuge kopiert'
         }
     }
 
@@ -380,6 +411,24 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
                 Should -BeLike "*$($script:KagentsDir -replace '\\', '/')/tools/github/Set-GhText.ps1*"
         }
 
+        It 'weist einen ToolsPath ohne Ordnernamen tools ab und loescht nichts' {
+            $bad = Join-Path $script:KagentsDir 'werkzeuge'
+            New-Item -ItemType Directory -Force -Path $bad | Out-Null
+            Set-Content -LiteralPath (Join-Path $bad 'bleibt.txt') -Value 'x'
+            $a = $script:Arguments.Clone(); $a.ToolsPath = $bad
+
+            { & $script:UpdateScript @a *>&1 | Out-Null } | Should -Throw -ExpectedMessage "*Ordner namens 'tools'*"
+            Test-Path (Join-Path $bad 'bleibt.txt') | Should -BeTrue
+        }
+
+        It 'weist die Repo-Quelle als ToolsPath ab, die Quelle bleibt erhalten' {
+            $before = Get-RelativeFileList -Root $script:ToolsSource
+            $a = $script:Arguments.Clone(); $a.ToolsPath = $script:ToolsSource
+
+            { & $script:UpdateScript @a *>&1 | Out-Null } | Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+            Get-RelativeFileList -Root $script:ToolsSource | Should -Be $before
+        }
+
         It 'aendert mit -WhatIf nichts an vorhandenen Werkzeugen' {
             New-Item -ItemType Directory -Force -Path $script:ToolsPath | Out-Null
             Set-Content -LiteralPath (Join-Path $script:ToolsPath 'Stale.ps1') -Value 'alt'
@@ -409,6 +458,24 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
 
             Test-Path $script:ToolsPath | Should -BeFalse
             Test-Path (Join-Path $script:KagentsDir 'fremd.txt') | Should -BeTrue
+        }
+
+        It 'weist einen ToolsPath ohne Ordnernamen tools ab und loescht nichts' {
+            $bad = Join-Path $script:KagentsDir 'werkzeuge'
+            New-Item -ItemType Directory -Force -Path $bad | Out-Null
+            Set-Content -LiteralPath (Join-Path $bad 'bleibt.txt') -Value 'x'
+
+            { & $script:UninstallScript -AgentsPath $script:AgentsPath -SkillsPath $script:SkillsPath -ToolsPath $bad *>&1 | Out-Null } |
+                Should -Throw -ExpectedMessage "*Ordner namens 'tools'*"
+            Test-Path (Join-Path $bad 'bleibt.txt') | Should -BeTrue
+        }
+
+        It 'weist die Repo-Quelle als ToolsPath ab, die Quelle bleibt erhalten' {
+            $before = Get-RelativeFileList -Root $script:ToolsSource
+
+            { & $script:UninstallScript -AgentsPath $script:AgentsPath -SkillsPath $script:SkillsPath -ToolsPath $script:ToolsSource *>&1 | Out-Null } |
+                Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+            Get-RelativeFileList -Root $script:ToolsSource | Should -Be $before
         }
 
         It 'kommt ohne installierte Werkzeuge zurecht' {

@@ -75,6 +75,7 @@ $toolsSource = Join-Path $pluginRoot 'tools'
 . (Join-Path $PSScriptRoot 'ConvertTo-VS2026AgentContent.ps1')
 
 # Ordner, der 'tools' enthaelt: ersetzt ${CLAUDE_PLUGIN_ROOT} in Skills und Agents (#363)
+$ToolsPath = Resolve-VS2026ToolsPath -ToolsPath $ToolsPath -SourcePath $toolsSource
 $toolsPluginRoot = Get-VS2026PluginRoot -ToolsPath $ToolsPath
 
 # Quellverzeichnisse pruefen
@@ -184,8 +185,8 @@ Write-Output "$($skillDirs.Count) Skills kopiert nach: $SkillsPath"
 # Werkzeuge kopieren: ganzer tools-Ordner, damit Skills ihre Skripte unter ToolsPath finden (#363)
 if ($PSCmdlet.ShouldProcess($ToolsPath, 'Werkzeuge kopieren')) {
     Copy-VS2026ToolFolder -Source $toolsSource -Destination $ToolsPath
+    Write-Output "Werkzeuge kopiert nach: $ToolsPath"
 }
-Write-Output "Werkzeuge kopiert nach: $ToolsPath"
 
 # --- Phase 3: Copilot Instructions installieren (global) ---
 
