@@ -105,16 +105,6 @@ function New-GhIssueResult {
     New-GhResult -Status $Status -Number $Number -Url "https://github.com/$Repository/issues/$Number" -Message $Message
 }
 
-# Phasen-Labels setzt nur ReleaseFlow; Vergleich ohne Beachtung der Schreibweise, nach Trim.
-function Test-GhProtectedLabel {
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param([Parameter(Mandatory)][AllowEmptyString()][string] $Label, [AllowEmptyCollection()][string[]] $Protected = @())
-
-    foreach ($name in $Protected) { if ([string]::Equals($Label.Trim(), $name.Trim(), [System.StringComparison]::OrdinalIgnoreCase)) { return $true } }
-    return $false
-}
-
 # GitHub-Labelnamen sind ohne Beachtung der Schreibweise eindeutig, ein unsichtbares Zeichen macht einen anderen Namen.
 function Find-GhListLabel {
     [CmdletBinding()]
