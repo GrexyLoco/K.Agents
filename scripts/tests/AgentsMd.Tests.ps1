@@ -16,10 +16,10 @@ BeforeAll {
     $script:Section12 = $script:Text.Substring($start12, $start13 - $start12).TrimEnd()
     $script:Section13 = $script:Text.Substring($start13).TrimEnd()
 
-    # SHA-256 von Abschnitt 1.3 (inkl. aller Unterpunkte) im Stand von db26f69, LF, ohne Schlussleerraum.
+    # SHA-256 von Abschnitt 1.3 (inkl. aller Unterpunkte) im Stand von #346, LF, ohne Schlussleerraum.
     # Neu berechnen nach einer gewollten Aenderung an 1.3 (Text ab '## 1.3 ' in $s, LF, TrimEnd):
     #   [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s))) -replace '-', ''
-    $script:Hash13 = 'EFFBBBE341FF03658D19B88915550C4113B7F2023B8F45A17DEAD362526B1392'
+    $script:Hash13 = '8C21670B457366D0555BFCB94CAA5B51E4ED624B7330246E0DEC2967810F8170'
 }
 
 Describe 'AGENTS.md (#336)' {
@@ -38,5 +38,33 @@ Describe 'AGENTS.md (#336)' {
         $bytes = [Text.Encoding]::UTF8.GetBytes($script:Section13)
         $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($bytes)) -replace '-', ''
         $hash | Should -Be $script:Hash13 -Because "Abschnitt 1.3 hat jetzt die Pruefsumme $hash (bei gewollter Aenderung als Hash13 eintragen)"
+    }
+}
+
+Describe 'Quality-Gate-Angabe (#346)' {
+    BeforeAll {
+        $script:GateLines = foreach ($file in @('AGENTS.md', '.github/copilot-instructions.md')) {
+            $line = (Get-Content -LiteralPath (Join-Path $script:RepoRoot $file) -Encoding utf8) |
+                Where-Object { $_ -match 'Quality Gate' } | Select-Object -First 1
+            [pscustomobject]@{ File = $file; Line = $line }
+        }
+    }
+
+    It 'trennt die Quality Gate von ReleaseFlow von der dieses Repos: <File>' -ForEach @(
+        @{ File = 'AGENTS.md' }
+        @{ File = '.github/copilot-instructions.md' }
+    ) {
+        $line = ($script:GateLines | Where-Object File -EQ $File).Line
+        $line | Should -Not -BeNullOrEmpty
+        $line | Should -Match 'ReleaseFlow'
+        $line | Should -Match 'GitLeaks → PSScriptAnalyzer → Pester → Evaluation'
+        $line | Should -Match 'quality-gate\.yml'
+        # Die Schritte dieses Repos stehen aus quality-gate.yml (Pester, PSScriptAnalyzer, Manifeste, Frontmatter, Version).
+        $line | Should -Match 'Pester → PSScriptAnalyzer → Manifest.*Frontmatter.*Version'
+    }
+
+    It 'beide Dateien nennen dieselbe Angabe' {
+        $norm = $script:GateLines | ForEach-Object { $_.Line -replace '[*`]', '' -replace '^\W*', '' }
+        $norm[0] | Should -Be $norm[1]
     }
 }
