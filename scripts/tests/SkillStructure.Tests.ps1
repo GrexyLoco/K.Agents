@@ -15,6 +15,8 @@ BeforeAll {
     # Startlast je Agent beim Train-Start 82c7f4f: Zeichen aller unter 'skills:'
     # genannten SKILL.md plus Agent-Koerper (LF). Einmalig gemessen mit
     # scripts/Measure-SkillLoad.ps1 -Ref 82c7f4f; im CI ist 82c7f4f nicht ausgecheckt.
+    # powershell-engineer wurde fuer #365 neu gemessen (Arbeitskopie, ohne
+    # releaseflow-coding-patterns im Kopf); die uebrigen Werte stehen bei 82c7f4f.
     $script:Budget = @{
         'app-architect'        = 13024
         'automation-architect' = 28311
@@ -29,7 +31,7 @@ BeforeAll {
         'orchestrator'         = 3947
         'pester-tester'        = 11284
         'planning'             = 31662
-        'powershell-engineer'  = 25979
+        'powershell-engineer'  = 11857
         'security-auditor'     = 9128
         'tunit-tester'         = 13312
     }
