@@ -124,8 +124,8 @@ Describe 'Ergebnis und Exitcode' {
 
 Describe 'ConvertTo-GhJsonPayload' {
     It 'hält Zahlen als Zahlen (issue_id als Zeichenkette liefert HTTP 422)' {
-        $json = ConvertTo-GhJsonPayload -Fields ([ordered]@{ issue_id = [long]4924684966 })
-        $json | Should -Match '"issue_id":\s*4924684966(?!")'
+        $json = ConvertTo-GhJsonPayload -Fields ([ordered]@{ issue_id = [long]4000000001 })
+        $json | Should -Match '"issue_id":\s*4000000001(?!")'
     }
 
     It 'schreibt ein einelementiges Array als Array' {

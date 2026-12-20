@@ -164,14 +164,14 @@ Describe 'Set-GhRelation (Prozess, gefälschtes gh)' {
 
     It '-AddBlocker: POST mit issue_id als Zahl in der Nutzlast-Datei' {
         $state = @{ rules = @(
-                @{ method = 'GET'; match = '/issues/5/dependencies/blocked_by$'; bodies = @('[]', '[{"number":3,"id":4924684966}]') }
-                @{ method = 'GET'; match = '/issues/3$'; bodies = @('{"id":4924684966,"number":3}') }
+                @{ method = 'GET'; match = '/issues/5/dependencies/blocked_by$'; bodies = @('[]', '[{"number":3,"id":4000000001}]') }
+                @{ method = 'GET'; match = '/issues/3$'; bodies = @('{"id":4000000001,"number":3}') }
                 @{ method = 'POST'; match = '/dependencies/blocked_by$'; bodies = @('{}') }
             )
         }
         $run = Invoke-Tool $script:Relation @('-AddBlocker', '-Number', '5', '-Blocker', '3', '-Repository', 'fake/repo') $state
         $run.Exit | Should -Be 0
-        @(Get-Write $run)[0]['payload'] | Should -Match '"issue_id":4924684966\}'
+        @(Get-Write $run)[0]['payload'] | Should -Match '"issue_id":4000000001\}'
     }
 
     It 'Exitcode 3 mit Hinweis, wenn die Nummer nicht existiert (HTTP 404)' {

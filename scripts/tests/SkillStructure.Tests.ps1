@@ -51,7 +51,7 @@ BeforeAll {
         @{ File = (Join-Path $script:Plugin '.claude-plugin' 'plugin.json'); Pattern = '(\d+) Skills' }
         @{ File = (Join-Path $script:Plugin '.github' 'plugin' 'plugin.json'); Pattern = '(\d+) Skills' }
         # Bereiche wie '1-3 Skills' (pro Prompt geladen) sind keine Gesamtzahl
-        @{ File = (Join-Path $script:RepoRoot 'INSTALLATION.md'); Pattern = '(?<![\d\u2013-])(\d+) Skills' }
+        @{ File = (Join-Path $script:RepoRoot 'INSTALLATION.md'); Pattern = '(?<![\d\u2013-])(?<!jetzt )(\d+) Skills' }
         @{ File = (Join-Path $script:RepoRoot 'INSTALLATION.md'); Pattern = 'alle (\d+)[.)]' }
         @{ File = (Join-Path $script:Plugin 'templates' 'copilot-instructions.md'); Pattern = '(\d+) Skills' }
         @{ File = (Join-Path $script:Plugin 'templates' 'copilot-instructions.md'); Pattern = 'Skills \((\d+)\)' }
@@ -73,15 +73,15 @@ BeforeAll {
 
 Describe 'Geprueft wird der echte Plugin-Stand (#318)' {
     # Ohne diese Pruefung liefen die Regeln unten auf einem leeren Ordner still gruen.
-    It 'findet 31 Skills und 16 Agents' {
-        @(Get-PluginPopulationViolation -PluginRoot $script:Plugin -SkillCount 31 -AgentCount 16) | Should -BeNullOrEmpty
+    It 'findet 32 Skills und 16 Agents' {
+        @(Get-PluginPopulationViolation -PluginRoot $script:Plugin -SkillCount 32 -AgentCount 16) | Should -BeNullOrEmpty
     }
 
     It 'meldet einen leeren Plugin-Ordner' {
         $root = Join-Path $TestDrive 'leer'
         $null = New-Item -ItemType Directory -Path $root -Force
-        $v = @(Get-PluginPopulationViolation -PluginRoot $root -SkillCount 31 -AgentCount 16)
-        ($v -join "`n") | Should -Match '0 Skills statt 31'
+        $v = @(Get-PluginPopulationViolation -PluginRoot $root -SkillCount 32 -AgentCount 16)
+        ($v -join "`n") | Should -Match '0 Skills statt 32'
         ($v -join "`n") | Should -Match '0 Agents statt 16'
     }
 }

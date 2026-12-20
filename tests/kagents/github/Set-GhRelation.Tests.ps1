@@ -13,7 +13,7 @@ BeforeAll {
     # Gefälschtes GitHub mit Zustand: Blocker und Labels eines Vorgangs, Labels des Repositories,
     # interne Kennungen der Vorgänge. Stick = Schreibaufrufe haben keine Wirkung (Rücklesen weicht ab).
     function script:New-FakeGitHub {
-        param($Blockers = @(), $Labels = @(), $RepoLabels = @('bug', 'Automation', 'phase:in-alpha', 'phase:in-beta'), $Ids = @{ 3 = 4924684966; 5 = 55 }, [switch]$Stick, [hashtable]$Canonical = @{})
+        param($Blockers = @(), $Labels = @(), $RepoLabels = @('bug', 'Automation', 'phase:in-alpha', 'phase:in-beta'), $Ids = @{ 3 = 4000000001; 5 = 55 }, [switch]$Stick, [hashtable]$Canonical = @{})
         $script:Calls = [System.Collections.Generic.List[object]]::new()
         $script:S = @{ Blockers = [System.Collections.Generic.List[object]]::new(); Labels = [System.Collections.Generic.List[string]]::new(); RepoLabels = $RepoLabels; Ids = $Ids; Stick = [bool]$Stick; Canonical = $Canonical }
         foreach ($b in $Blockers) { $script:S.Blockers.Add($b) }
@@ -120,7 +120,7 @@ Describe 'Get-GhIssueId' {
     It 'liefert die interne Kennung als long (größer als Int32)' {
         $r = Get-GhIssueId -Repository 'o/r' -Number 3 -Invoker (New-FakeGitHub)
         $r.Id | Should -BeOfType [long]
-        $r.Id | Should -Be 4924684966
+        $r.Id | Should -Be 4000000001
     }
 
     It 'nennt bei 404, dass es den Vorgang nicht gibt' {
@@ -139,12 +139,12 @@ Describe 'Add-GhBlocker (-AddBlocker)' {
         $w = Get-Write
         $w | Should -HaveCount 1
         $w[0].Endpoint | Should -Be 'repos/o/r/issues/5/dependencies/blocked_by'
-        $w[0].Payload | Should -Match '"issue_id":4924684966\}'
+        $w[0].Payload | Should -Match '"issue_id":4000000001\}'
         $script:Calls[-1].Method | Should -Be 'GET'
     }
 
     It 'ist idempotent: bereits eingetragen → Ok ohne Schreibaufruf und ohne Nachschlagen des Blockers' {
-        $inv = New-FakeGitHub -Blockers @([pscustomobject]@{ number = 3; id = 4924684966 })
+        $inv = New-FakeGitHub -Blockers @([pscustomobject]@{ number = 3; id = 4000000001 })
         $r = Add-GhBlocker -Repository 'o/r' -Number 5 -Blocker 3 -Invoker $inv
         $r.Status | Should -Be 'Ok'
         $r.Message | Should -Match 'bereits vorhanden'
@@ -180,12 +180,12 @@ Describe 'Add-GhBlocker (-AddBlocker)' {
 
 Describe 'Remove-GhBlocker (-RemoveBlocker)' {
     It 'löscht über die interne Kennung aus dem Listeneintrag, nicht über die Nummer' {
-        $inv = New-FakeGitHub -Blockers @([pscustomobject]@{ number = 3; id = 4924684966 })
+        $inv = New-FakeGitHub -Blockers @([pscustomobject]@{ number = 3; id = 4000000001 })
         $r = Remove-GhBlocker -Repository 'o/r' -Number 5 -Blocker 3 -Invoker $inv
         $r.Status | Should -Be 'Ok'
         $w = Get-Write
         $w[0].Method | Should -Be 'DELETE'
-        $w[0].Endpoint | Should -Be 'repos/o/r/issues/5/dependencies/blocked_by/4924684966'
+        $w[0].Endpoint | Should -Be 'repos/o/r/issues/5/dependencies/blocked_by/4000000001'
     }
 
     It 'ist idempotent: nicht vorhanden → Ok ohne Schreibaufruf' {
@@ -196,7 +196,7 @@ Describe 'Remove-GhBlocker (-RemoveBlocker)' {
     }
 
     It 'meldet Mismatch, wenn der Blocker danach weiter in der Liste steht' {
-        $inv = New-FakeGitHub -Blockers @([pscustomobject]@{ number = 3; id = 4924684966 }) -Stick
+        $inv = New-FakeGitHub -Blockers @([pscustomobject]@{ number = 3; id = 4000000001 }) -Stick
         (Remove-GhBlocker -Repository 'o/r' -Number 5 -Blocker 3 -Invoker $inv).Status | Should -Be 'Mismatch'
     }
 

@@ -10,7 +10,7 @@
     {
       "name": "kagents",
       "version": "1.25.0",
-      "description": "16 spezialisierte AI-Agents und 31 Skills fuer .NET 10, C# 14, Blazor, MAUI, PowerShell Core, Azure und GitHub Actions",
+      "description": "16 spezialisierte AI-Agents und 32 Skills fuer .NET 10, C# 14, Blazor, MAUI, PowerShell Core, Azure und GitHub Actions",
       "source": "./plugins/kagents",
       "category": "development",
       "homepage": "https://github.com/GrexyLoco/K.Agents"

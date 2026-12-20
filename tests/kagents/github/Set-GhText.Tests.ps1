@@ -308,10 +308,10 @@ Describe 'Add-GhIssueLine (-InsertAfter)' {
 Describe 'Set-GhCommentBody (-ReplaceComment)' {
     It 'patcht den Kommentar über seine Id (größer als Int32) und liest ihn zurück' {
         $inv = New-FakeGitHub
-        $r = Set-GhCommentBody -Repository 'o/r' -CommentId 6506036510 -TextFile (New-TextFile 'k.md' 'Neu') -Invoker $inv
+        $r = Set-GhCommentBody -Repository 'o/r' -CommentId 6000000001 -TextFile (New-TextFile 'k.md' 'Neu') -Invoker $inv
         $r.Status | Should -Be 'Ok'
         $r.Number | Should -BeNullOrEmpty
-        (Get-Write)[0].Endpoint | Should -Be 'repos/o/r/issues/comments/6506036510'
-        $script:Calls[-1].Endpoint | Should -Be 'repos/o/r/issues/comments/6506036510'
+        (Get-Write)[0].Endpoint | Should -Be 'repos/o/r/issues/comments/6000000001'
+        $script:Calls[-1].Endpoint | Should -Be 'repos/o/r/issues/comments/6000000001'
     }
 }
