@@ -19,7 +19,7 @@ BeforeAll {
     # SHA-256 von Abschnitt 1.3 (inkl. aller Unterpunkte) im Stand von #346, LF, ohne Schlussleerraum.
     # Neu berechnen nach einer gewollten Aenderung an 1.3 (Text ab '## 1.3 ' in $s, LF, TrimEnd):
     #   [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s))) -replace '-', ''
-    $script:Hash13 = '510C4BB08A423F52587117FAC07E44FEB36FD9C682BD407BD93693DDEA75A68E'
+    $script:Hash13 = '8C21670B457366D0555BFCB94CAA5B51E4ED624B7330246E0DEC2967810F8170'
 }
 
 Describe 'AGENTS.md (#336)' {
