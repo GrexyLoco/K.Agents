@@ -6,7 +6,8 @@
     Deinstalliert K.Agents aus den User-Level Verzeichnissen fuer Visual Studio 2026.
 
 .DESCRIPTION
-    Entfernt nur die Agents und Skills, die aus K.Agents stammen.
+    Entfernt nur die Agents und Skills, die aus K.Agents stammen, und den Werkzeugordner
+    (ToolsPath). Der Ordner darueber (Standard: kagents) wird nur entfernt, wenn er danach leer ist.
     Andere Custom Agents/Skills im selben Verzeichnis bleiben erhalten.
 
     Die Zuordnung erfolgt ueber den Dateinamen (Agents) bzw. Ordnernamen (Skills),
@@ -18,6 +19,9 @@
 .PARAMETER SkillsPath
     Pfad der User-Level Skills. Standard: $env:USERPROFILE\.github\skills
 
+.PARAMETER ToolsPath
+    Pfad der Werkzeuge. Der Ordner muss 'tools' heissen. Standard: $env:USERPROFILE\.github\kagents\tools
+
 .EXAMPLE
     ./scripts/Uninstall-KAgentsVS.ps1
 
@@ -28,11 +32,16 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$AgentsPath = (Join-Path $env:USERPROFILE '.github' 'agents'),
-    [string]$SkillsPath = (Join-Path $env:USERPROFILE '.github' 'skills')
+    [string]$SkillsPath = (Join-Path $env:USERPROFILE '.github' 'skills'),
+    [string]$ToolsPath = (Join-Path $env:USERPROFILE '.github' 'kagents' 'tools')
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Nur einen Ordner namens 'tools' entfernen (Schutz vor einem falschen Pfad)
+. (Join-Path $PSScriptRoot 'ConvertTo-VS2026AgentContent.ps1')
+$null = Get-VS2026PluginRoot -ToolsPath $ToolsPath
 
 $scriptRoot = Split-Path -Parent $PSScriptRoot
 $pluginRoot = Join-Path $scriptRoot 'plugins' 'kagents'
@@ -99,6 +108,22 @@ foreach ($name in $retiredSkills) {
 }
 if ($removedRetired -gt 0) {
     Write-Output "$removedRetired zusammengelegte Skill-Ordner entfernt aus: $SkillsPath"
+}
+
+# Werkzeuge entfernen, dann den Ordner darueber, falls er leer ist (#363)
+$trimmedToolsPath = [System.IO.Path]::TrimEndingDirectorySeparator($ToolsPath)
+if (Test-Path -LiteralPath $trimmedToolsPath) {
+    if ($PSCmdlet.ShouldProcess($trimmedToolsPath, 'Werkzeuge entfernen')) {
+        Remove-Item -LiteralPath $trimmedToolsPath -Recurse -Force
+        Write-Output "Werkzeuge entfernt aus: $trimmedToolsPath"
+    }
+}
+$toolsParent = Split-Path -Parent $trimmedToolsPath
+if ((Test-Path -LiteralPath $toolsParent) -and -not (Test-Path -LiteralPath $trimmedToolsPath) -and
+    -not (Get-ChildItem -LiteralPath $toolsParent -Force | Select-Object -First 1)) {
+    if ($PSCmdlet.ShouldProcess($toolsParent, 'Leeren Ordner entfernen')) {
+        Remove-Item -LiteralPath $toolsParent -Force
+    }
 }
 
 Write-Output ''

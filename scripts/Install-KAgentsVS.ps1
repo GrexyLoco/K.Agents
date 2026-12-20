@@ -11,6 +11,11 @@
 
     - Agents → %USERPROFILE%\.github\agents\
     - Skills → %USERPROFILE%\.github\skills\
+    - Werkzeuge (plugins/kagents/tools, ganzer Ordner) → %USERPROFILE%\.github\kagents\tools\
+
+    Visual Studio ersetzt den Platzhalter ${CLAUDE_PLUGIN_ROOT} nicht. In den kopierten Skills und
+    Agents steht deshalb der Ordner ueber ToolsPath (Standard: %USERPROFILE%/.github/kagents), und der
+    Erklaersatz zum Platzhalter entfaellt. Die Quelldateien im Repo bleiben unveraendert.
 
     Vorhandene Ordner mit dem Namen eines K.Agents-Skills werden ersetzt. Liegt dort ein
     Stand vor v1.23.0, entfernt das Skript auch die 18 in #318 zusammengelegten Skill-Ordner.
@@ -27,6 +32,10 @@
 
 .PARAMETER SkillsPath
     Zielpfad fuer Skills. Standard: $env:USERPROFILE\.github\skills
+
+.PARAMETER ToolsPath
+    Zielpfad fuer die Werkzeuge. Der Ordner muss 'tools' heissen. Sein Elternordner ersetzt
+    ${CLAUDE_PLUGIN_ROOT} in Skills und Agents. Standard: $env:USERPROFILE\.github\kagents\tools
 
 .PARAMETER SkipInstructions
     Ueberspringt die Installation der Copilot Instructions.
@@ -48,6 +57,7 @@
 param(
     [string]$AgentsPath = (Join-Path $env:USERPROFILE '.github' 'agents'),
     [string]$SkillsPath = (Join-Path $env:USERPROFILE '.github' 'skills'),
+    [string]$ToolsPath = (Join-Path $env:USERPROFILE '.github' 'kagents' 'tools'),
     [switch]$SkipInstructions
 )
 
@@ -59,9 +69,13 @@ $pluginRoot = Join-Path $scriptRoot 'plugins' 'kagents'
 
 $agentsSource = Join-Path $pluginRoot 'agents'
 $skillsSource = Join-Path $pluginRoot 'skills'
+$toolsSource = Join-Path $pluginRoot 'tools'
 
 # Tool-Bereinigung laden (ConvertTo-VS2026AgentContent)
 . (Join-Path $PSScriptRoot 'ConvertTo-VS2026AgentContent.ps1')
+
+# Ordner, der 'tools' enthaelt: ersetzt ${CLAUDE_PLUGIN_ROOT} in Skills und Agents (#363)
+$toolsPluginRoot = Get-VS2026PluginRoot -ToolsPath $ToolsPath
 
 # Quellverzeichnisse pruefen
 if (-not (Test-Path $agentsSource)) {
@@ -69,6 +83,9 @@ if (-not (Test-Path $agentsSource)) {
 }
 if (-not (Test-Path $skillsSource)) {
     Write-Error "Skills-Quelle nicht gefunden: $skillsSource. Bitte aus dem K.Agents-Repo ausfuehren."
+}
+if (-not (Test-Path $toolsSource)) {
+    Write-Error "Werkzeug-Quelle nicht gefunden: $toolsSource. Bitte aus dem K.Agents-Repo ausfuehren."
 }
 
 $knownAgents = Get-ChildItem -Path $agentsSource -Filter '*.agent.md' | Select-Object -ExpandProperty Name
@@ -115,7 +132,7 @@ if ($copilotPluginInstalled) {
                 New-Item -ItemType Directory -Path $AgentsPath -Force | Out-Null
             }
             $content = Get-Content -Path $file.FullName -Raw
-            $transformed = ConvertTo-VS2026AgentContent -Content $content
+            $transformed = ConvertTo-VS2026AgentContent -Content $content -PluginRoot $toolsPluginRoot
             Set-Content -Path $dest -Value $transformed -NoNewline
         }
     }
@@ -158,14 +175,17 @@ foreach ($dir in $skillDirs) {
         if (-not (Test-Path $SkillsPath)) {
             New-Item -ItemType Directory -Path $SkillsPath -Force | Out-Null
         }
-        # In einen vorhandenen Ordner wuerde Copy-Item hineinkopieren (security-audit/security-audit)
-        if (Test-Path -LiteralPath $dest) {
-            Remove-Item -LiteralPath $dest -Recurse -Force
-        }
-        Copy-Item -Path $dir.FullName -Destination $dest -Recurse -Force
+        # Ersetzt einen vorhandenen Ordner und den Platzhalter in den Textdateien (#363)
+        Copy-VS2026Skill -Source $dir.FullName -Destination $dest -PluginRoot $toolsPluginRoot
     }
 }
 Write-Output "$($skillDirs.Count) Skills kopiert nach: $SkillsPath"
+
+# Werkzeuge kopieren: ganzer tools-Ordner, damit Skills ihre Skripte unter ToolsPath finden (#363)
+if ($PSCmdlet.ShouldProcess($ToolsPath, 'Werkzeuge kopieren')) {
+    Copy-VS2026ToolFolder -Source $toolsSource -Destination $ToolsPath
+}
+Write-Output "Werkzeuge kopiert nach: $ToolsPath"
 
 # --- Phase 3: Copilot Instructions installieren (global) ---
 
@@ -185,3 +205,4 @@ Write-Output 'Installation abgeschlossen.'
 Write-Output '  Visual Studio 2026 neu starten oder Solution erneut oeffnen.'
 Write-Output '  Agents erscheinen im Agent Picker (Copilot Chat).'
 Write-Output '  Skills werden automatisch entdeckt.'
+Write-Output '  Die Werkzeuge der Skills liegen unter ToolsPath.'

@@ -38,6 +38,123 @@ $script:VS2026DropTools = @(
     'Agent', 'Bash', 'Edit', 'Glob', 'Grep', 'PowerShell', 'Read', 'WebFetch', 'WebSearch', 'Write'
 )
 
+# Endungen der Dateien in kopierten Skills, in denen der Platzhalter ersetzt wird.
+$script:VS2026TextExtensions = @('.md', '.txt', '.json', '.yml', '.yaml', '.ps1', '.psm1', '.psd1', '.xml', '.csv')
+
+function Get-VS2026PluginRoot {
+    <#
+    .SYNOPSIS
+        Ermittelt aus dem Zielpfad der Werkzeuge den Ordner, der 'tools' enthaelt (#363).
+
+    .DESCRIPTION
+        Der Ordner heisst immer 'tools', weil die Skills '<Platzhalter>/tools/...' aufrufen.
+        Ein anderer Name bricht mit einem Fehler ab. Das Ergebnis hat Schraegstriche
+        (laufen in pwsh auf allen Systemen und in den Markdown-Codebloecken).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ToolsPath
+    )
+
+    $trimmed = [System.IO.Path]::TrimEndingDirectorySeparator($ToolsPath)
+    if ((Split-Path -Leaf $trimmed) -cne 'tools') {
+        throw "ToolsPath muss auf einen Ordner namens 'tools' zeigen (die Skills rufen <Ordner>/tools/... auf): $ToolsPath"
+    }
+    $parent = Split-Path -Parent $trimmed
+    if (-not $parent) {
+        throw "ToolsPath braucht einen uebergeordneten Ordner: $ToolsPath"
+    }
+    return ($parent -replace '\\', '/')
+}
+
+function ConvertTo-VS2026PluginRootContent {
+    <#
+    .SYNOPSIS
+        Ersetzt den Platzhalter ${CLAUDE_PLUGIN_ROOT} durch den Zielordner und entfernt den Erklaersatz (#363).
+
+    .DESCRIPTION
+        Visual Studio ersetzt den Platzhalter nicht. Die Kopie traegt deshalb den tatsaechlichen
+        Pfad. Der Erklaersatz ("... setzt Claude Code beim Laden des Skills ein ...") ergibt danach
+        keinen Sinn mehr und faellt samt einer anschliessenden Leerzeile weg. Gesucht wird der
+        Satz, nicht eine Zeilennummer.
+
+    .PARAMETER Content
+        Textinhalt eines Skills oder Agents.
+
+    .PARAMETER PluginRoot
+        Ordner, der 'tools' enthaelt (Ergebnis von Get-VS2026PluginRoot).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Content,
+
+        [Parameter(Mandatory)]
+        [string]$PluginRoot
+    )
+
+    $Content = [regex]::Replace(
+        $Content,
+        '(?m)^`\$\{CLAUDE_PLUGIN_ROOT\}` setzt Claude Code beim Laden des Skills ein\.[^\r\n]*\r?\n(?:\r?\n)?',
+        '')
+    return $Content.Replace('${CLAUDE_PLUGIN_ROOT}', $PluginRoot)
+}
+
+function Copy-VS2026Skill {
+    <#
+    .SYNOPSIS
+        Kopiert einen Skill-Ordner und ersetzt in seinen Textdateien den Platzhalter (#363).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$Destination,
+        [Parameter(Mandatory)][string]$PluginRoot
+    )
+
+    # In einen vorhandenen Ordner wuerde Copy-Item hineinkopieren (security-audit/security-audit)
+    if (Test-Path -LiteralPath $Destination) {
+        Remove-Item -LiteralPath $Destination -Recurse -Force
+    }
+    Copy-Item -LiteralPath $Source -Destination $Destination -Recurse -Force
+
+    foreach ($file in Get-ChildItem -LiteralPath $Destination -Recurse -File) {
+        if ($file.Extension -cnotin $script:VS2026TextExtensions) { continue }
+        $text = Get-Content -LiteralPath $file.FullName -Raw
+        if ([string]::IsNullOrEmpty($text) -or -not $text.Contains('${CLAUDE_PLUGIN_ROOT}')) { continue }
+        Set-Content -LiteralPath $file.FullName -Value (ConvertTo-VS2026PluginRootContent -Content $text -PluginRoot $PluginRoot) -NoNewline
+    }
+}
+
+function Copy-VS2026ToolFolder {
+    <#
+    .SYNOPSIS
+        Ersetzt den Werkzeugordner im Ziel vollstaendig durch plugins/kagents/tools (#363).
+
+    .DESCRIPTION
+        Kopiert den ganzen Ordner unveraendert (auch Unterordner, die spaeter dazukommen).
+        Der Zielordner wird vorher entfernt, damit entfallene Dateien verschwinden.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$Destination
+    )
+
+    if (Test-Path -LiteralPath $Destination) {
+        Remove-Item -LiteralPath $Destination -Recurse -Force
+    }
+    $parent = Split-Path -Parent $Destination
+    if (-not (Test-Path -LiteralPath $parent)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    Copy-Item -LiteralPath $Source -Destination $Destination -Recurse -Force
+}
+
 function ConvertTo-VS2026AgentContent {
     <#
     .SYNOPSIS
@@ -46,6 +163,9 @@ function ConvertTo-VS2026AgentContent {
     .PARAMETER Content
         Der vollstaendige Inhalt einer .agent.md-Datei.
 
+    .PARAMETER PluginRoot
+        Optional. Ordner, der 'tools' enthaelt; ersetzt den Platzhalter ${CLAUDE_PLUGIN_ROOT}.
+
     .OUTPUTS
         Den bereinigten Inhalt ohne Claude-Code-Tools und ohne 'model'.
     #>
@@ -53,8 +173,15 @@ function ConvertTo-VS2026AgentContent {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)]
-        [string]$Content
+        [string]$Content,
+
+        # Ordner, der 'tools' enthaelt: ersetzt ${CLAUDE_PLUGIN_ROOT} (#363). Ohne Angabe bleibt der Platzhalter.
+        [string]$PluginRoot
     )
+
+    if ($PluginRoot) {
+        $Content = ConvertTo-VS2026PluginRootContent -Content $Content -PluginRoot $PluginRoot
+    }
 
     # 'model' nennt Claude-Code-Werte (opus, sonnet, haiku). VS 2026 verlangt ein dort
     # verfuegbares Modell; ohne das Feld gilt die Auswahl im Model Picker.
