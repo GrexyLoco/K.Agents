@@ -64,7 +64,7 @@ BeforeAll {
             throw "Unerwarteter Aufruf: $Method $Endpoint"
         }
     }
-    function script:Get-Writes { @($script:Calls | Where-Object Method -ne 'GET') }
+    function script:Get-Write { @($script:Calls | Where-Object Method -ne 'GET') }
 }
 
 Describe 'Parameter' {
@@ -104,7 +104,7 @@ Describe 'Get-GhList' {
     }
 
     It 'meldet mehr als zehn volle Seiten als Fehler statt als vollständige Liste' {
-        $inv = { param($m, $e, $p) [pscustomobject]@{ Success = $true; Data = @(1..100 | ForEach-Object { [pscustomobject]@{ id = $_ } }); HttpStatus = $null; Message = 'OK' } }
+        $inv = { [pscustomobject]@{ Success = $true; Data = @(1..100 | ForEach-Object { [pscustomobject]@{ id = $_ } }); HttpStatus = $null; Message = 'OK' } }
         $r = Get-GhList -Endpoint 'x' -Invoker $inv
         $r.Success | Should -BeFalse
         $r.Message | Should -Match 'unvollständig'
@@ -136,7 +136,7 @@ Describe 'Add-GhBlocker (-AddBlocker)' {
         $r = Add-GhBlocker -Repository 'o/r' -Number 5 -Blocker 3 -Invoker $inv
         $r.Status | Should -Be 'Ok'
         $r.Url | Should -Be 'https://github.com/o/r/issues/5'
-        $w = Get-Writes
+        $w = Get-Write
         $w | Should -HaveCount 1
         $w[0].Endpoint | Should -Be 'repos/o/r/issues/5/dependencies/blocked_by'
         $w[0].Payload | Should -Match '"issue_id":4924684966\}'
@@ -148,7 +148,7 @@ Describe 'Add-GhBlocker (-AddBlocker)' {
         $r = Add-GhBlocker -Repository 'o/r' -Number 5 -Blocker 3 -Invoker $inv
         $r.Status | Should -Be 'Ok'
         $r.Message | Should -Match 'bereits vorhanden'
-        Get-Writes | Should -BeNullOrEmpty
+        Get-Write | Should -BeNullOrEmpty
         @($script:Calls).Endpoint | Should -Not -Contain 'repos/o/r/issues/3'
     }
 
@@ -168,7 +168,7 @@ Describe 'Add-GhBlocker (-AddBlocker)' {
         $inv = New-FakeGitHub
         $r = Add-GhBlocker -Repository 'o/r' -Number 5 -Blocker 99 -Invoker $inv
         $r.Status | Should -Be 'Failed'
-        Get-Writes | Should -BeNullOrEmpty
+        Get-Write | Should -BeNullOrEmpty
     }
 
     It 'nennt bei 404 der Liste, dass der Vorgang nicht gefunden wurde' {
@@ -183,7 +183,7 @@ Describe 'Remove-GhBlocker (-RemoveBlocker)' {
         $inv = New-FakeGitHub -Blockers @([pscustomobject]@{ number = 3; id = 4924684966 })
         $r = Remove-GhBlocker -Repository 'o/r' -Number 5 -Blocker 3 -Invoker $inv
         $r.Status | Should -Be 'Ok'
-        $w = Get-Writes
+        $w = Get-Write
         $w[0].Method | Should -Be 'DELETE'
         $w[0].Endpoint | Should -Be 'repos/o/r/issues/5/dependencies/blocked_by/4924684966'
     }
@@ -192,7 +192,7 @@ Describe 'Remove-GhBlocker (-RemoveBlocker)' {
         $r = Remove-GhBlocker -Repository 'o/r' -Number 5 -Blocker 3 -Invoker (New-FakeGitHub)
         $r.Status | Should -Be 'Ok'
         $r.Message | Should -Match 'nicht vorhanden'
-        Get-Writes | Should -BeNullOrEmpty
+        Get-Write | Should -BeNullOrEmpty
     }
 
     It 'meldet Mismatch, wenn der Blocker danach weiter in der Liste steht' {
@@ -210,7 +210,7 @@ Describe 'Add-GhLabel (-AddLabel)' {
         $inv = New-FakeGitHub
         $r = Add-GhLabel -Repository 'o/r' -Number 5 -Label 'Automation' -Invoker $inv
         $r.Status | Should -Be 'Ok'
-        $w = Get-Writes
+        $w = Get-Write
         $w | Should -HaveCount 1
         $w[0].Payload | Should -Be '{"labels":["Automation"]}'
         @($script:Calls).Endpoint | Should -Contain 'repos/o/r/labels/Automation'
@@ -241,7 +241,7 @@ Describe 'Add-GhLabel (-AddLabel)' {
         $inv = New-FakeGitHub -Canonical @{ harmlos = 'phase:in-alpha' }
         $r = Add-GhLabel -Repository 'o/r' -Number 5 -Label 'harmlos' -Invoker $inv
         $r.Status | Should -Be 'Aborted'
-        Get-Writes | Should -BeNullOrEmpty
+        Get-Write | Should -BeNullOrEmpty
     }
 
     It 'bricht ab, wenn es das Label im Repository nicht gibt (sonst entstünde ein neues)' {
@@ -258,7 +258,7 @@ Describe 'Add-GhLabel (-AddLabel)' {
         $inv = New-FakeGitHub -Labels @('automation')
         $r = Add-GhLabel -Repository 'o/r' -Number 5 -Label 'Automation' -Invoker $inv
         $r.Status | Should -Be 'Ok'
-        Get-Writes | Should -BeNullOrEmpty
+        Get-Write | Should -BeNullOrEmpty
     }
 
     It 'meldet Mismatch, wenn das Label danach fehlt' {
@@ -271,14 +271,14 @@ Describe 'Remove-GhLabel (-RemoveLabel)' {
         $inv = New-FakeGitHub -Labels @('phase:in-beta', 'bug')
         $r = Remove-GhLabel -Repository 'o/r' -Number 5 -Label 'phase:in-beta' -Invoker $inv
         $r.Status | Should -Be 'Ok'
-        (Get-Writes)[0].Endpoint | Should -Be 'repos/o/r/issues/5/labels/phase%3Ain-beta'
+        (Get-Write)[0].Endpoint | Should -Be 'repos/o/r/issues/5/labels/phase%3Ain-beta'
     }
 
     It 'ist idempotent: Label nicht gesetzt → Ok ohne Schreibaufruf' {
         $r = Remove-GhLabel -Repository 'o/r' -Number 5 -Label 'bug' -Invoker (New-FakeGitHub)
         $r.Status | Should -Be 'Ok'
         $r.Message | Should -Match 'nicht vorhanden'
-        Get-Writes | Should -BeNullOrEmpty
+        Get-Write | Should -BeNullOrEmpty
     }
 
     It 'meldet Mismatch, wenn das Label danach weiter gesetzt ist' {

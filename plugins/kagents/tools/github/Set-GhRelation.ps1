@@ -46,7 +46,8 @@
     Name des Labels (Betriebsarten für Labels). Gross-/Kleinschreibung ist beim Vergleich unerheblich.
 
 .PARAMETER ProtectedLabels
-    Labels, die -AddLabel nie setzt. Standard: phase:in-alpha, phase:in-beta.
+    Labels, die -AddLabel nie setzt. Standard: phase:in-alpha, phase:in-beta. Keine Sperre: -ProtectedLabels @()
+    (in PowerShell) bzw. -ProtectedLabels '' (bei Aufruf über pwsh -File).
 
 .PARAMETER Repository
     Owner/Name. Ohne Angabe gilt das Repository des Arbeitsordners bzw. GH_REPO (entscheidet gh).
@@ -68,6 +69,8 @@
 #>
 
 # Kein [Parameter(Mandatory)]: Die Tests laden die Datei per Dot-Source. Die Vollständigkeit prüft der Einstieg.
+# Die Schalter liest der Einstieg über $PSBoundParameters (Unterdrückung von PSReviewUnusedParameter).
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '')]
 param(
     [Alias('BlockerSetzen')][switch] $AddBlocker,
     [Alias('BlockerEntfernen')][switch] $RemoveBlocker,

@@ -214,7 +214,7 @@ Describe 'Resolve-GhRepository' {
     }
 
     It 'fragt sonst gh nach dem Repository des Arbeitsordners' {
-        $r = Resolve-GhRepository -Invoker { param($m, $e) $script:asked = $e; [pscustomobject]@{ Success = $true; Data = [pscustomobject]@{ full_name = 'eigner/projekt' }; Message = 'OK' } }
+        $r = Resolve-GhRepository -Invoker { $script:asked = $args[1]; [pscustomobject]@{ Success = $true; Data = [pscustomobject]@{ full_name = 'eigner/projekt' }; Message = 'OK' } }
         $script:asked | Should -Be 'repos/{owner}/{repo}'
         $r.Repository | Should -Be 'eigner/projekt'
     }

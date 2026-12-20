@@ -43,7 +43,7 @@ BeforeAll {
             return & $ok ([pscustomobject]@{ title = $script:Store.title; body = $body; milestone = $ms; html_url = 'https://example.test/x' })
         }
     }
-    function script:Get-Writes { @($script:Calls | Where-Object Method -ne 'GET') }
+    function script:Get-Write { @($script:Calls | Where-Object Method -ne 'GET') }
 }
 
 Describe 'Parameter' {
@@ -62,7 +62,7 @@ Describe 'Parameter' {
     }
 }
 
-Describe 'Test-GhReferenceKeywords (ReleaseFlow: alpha-release.yml labelt nur Nummern mit eigenem Schlüsselwort)' {
+Describe 'Test-GhReferenceKeyword (ReleaseFlow: alpha-release.yml labelt nur Nummern mit eigenem Schlüsselwort)' {
     It '"<Text>" → <Naked>' -ForEach @(
         @{ Text = 'Refs #1, #2'; Naked = '2' }
         @{ Text = 'Closes #1, #2, #3'; Naked = '2 3' }
@@ -76,13 +76,13 @@ Describe 'Test-GhReferenceKeywords (ReleaseFlow: alpha-release.yml labelt nur Nu
         @{ Text = ('```' + "`nRefs #1, #2`n" + '```' + "`nEnde"); Naked = '' }
         @{ Text = "> Refs #1, #2`nText"; Naked = '' }
     ) {
-        $r = Test-GhReferenceKeywords -Text $Text
+        $r = Test-GhReferenceKeyword -Text $Text
         ($r.NakedNumbers -join ' ') | Should -Be $Naked
         $r.Status | Should -Be $(if ($Naked) { 'Finding' } else { 'Ok' })
     }
 
     It 'nennt ReleaseFlow, alpha-release.yml und dass nichts geschrieben wurde' {
-        $m = (Test-GhReferenceKeywords -Text 'Refs #1, #2').Message
+        $m = (Test-GhReferenceKeyword -Text 'Refs #1, #2').Message
         $m | Should -Match '#2'
         $m | Should -Match 'ReleaseFlow'
         $m | Should -Match 'alpha-release\.yml'
@@ -113,45 +113,45 @@ Describe 'Resolve-GhTitleValue' {
     }
 }
 
-Describe 'Merge-GhTextLines' {
+Describe 'Merge-GhTextLine' {
     It 'fügt nach der einmal vorkommenden Ankerzeile ein und lässt den Rest unverändert' {
-        $r = Merge-GhTextLines -Text "Kopf`nAnker`nSchluss" -After 'Anker' -NewLines 'neu 1'
+        $r = Merge-GhTextLine -Text "Kopf`nAnker`nSchluss" -After 'Anker' -NewLines 'neu 1'
         $r.Success | Should -BeTrue
         $r.NewText | Should -BeExactly "Kopf`nAnker`nneu 1`nSchluss"
     }
 
     It 'vergleicht getrimmt und mit CRLF im Text' {
-        (Merge-GhTextLines -Text "a`r`nAnker  `r`nb" -After '  Anker' -NewLines 'x').NewText | Should -BeExactly "a`nAnker  `nx`nb"
+        (Merge-GhTextLine -Text "a`r`nAnker  `r`nb" -After '  Anker' -NewLines 'x').NewText | Should -BeExactly "a`nAnker  `nx`nb"
     }
 
     It 'fügt auch nach der letzten Zeile ein' {
-        (Merge-GhTextLines -Text "a`nEnde" -After 'Ende' -NewLines 'x').NewText | Should -BeExactly "a`nEnde`nx"
+        (Merge-GhTextLine -Text "a`nEnde" -After 'Ende' -NewLines 'x').NewText | Should -BeExactly "a`nEnde`nx"
     }
 
     It 'verarbeitet Texte mit Leerzeilen (Absätze) ohne Datenverlust' {
         $text = "Titel`n`nAbsatz 1`n`nAnker`n`nAbsatz 2"
-        (Merge-GhTextLines -Text $text -After 'Anker' -NewLines 'neu').NewText | Should -BeExactly "Titel`n`nAbsatz 1`n`nAnker`nneu`n`nAbsatz 2"
+        (Merge-GhTextLine -Text $text -After 'Anker' -NewLines 'neu').NewText | Should -BeExactly "Titel`n`nAbsatz 1`n`nAnker`nneu`n`nAbsatz 2"
     }
 
     It 'bricht ab, wenn der Anker nicht vorkommt' {
-        $r = Merge-GhTextLines -Text "a`nb" -After 'fehlt' -NewLines 'x'
+        $r = Merge-GhTextLine -Text "a`nb" -After 'fehlt' -NewLines 'x'
         $r.Success | Should -BeFalse
         $r.Message | Should -Match 'kommt nicht vor'
         $r.Message | Should -Match 'nichts geschrieben'
     }
 
     It 'bricht ab, wenn der Anker mehrfach vorkommt' {
-        $r = Merge-GhTextLines -Text "a`na" -After 'a' -NewLines 'x'
+        $r = Merge-GhTextLine -Text "a`na" -After 'a' -NewLines 'x'
         $r.Success | Should -BeFalse
         $r.Message | Should -Match '2-mal'
     }
 
     It 'trennt Anker mit unsichtbarem Zeichen vom sichtbar gleichen (ordinal)' {
-        (Merge-GhTextLines -Text "Anker$([char]0x200B)`nb" -After 'Anker' -NewLines 'x').Success | Should -BeFalse
+        (Merge-GhTextLine -Text "Anker$([char]0x200B)`nb" -After 'Anker' -NewLines 'x').Success | Should -BeFalse
     }
 
     It 'bricht bei leerem bestehendem Text ab' {
-        (Merge-GhTextLines -Text '  ' -After 'a' -NewLines 'x').Success | Should -BeFalse
+        (Merge-GhTextLine -Text '  ' -After 'a' -NewLines 'x').Success | Should -BeFalse
     }
 }
 
@@ -176,7 +176,7 @@ Describe 'New-GhIssue (-New)' {
         $r = New-GhIssue -Repository 'o/r' -Title 'Größe 🚀' -TextFile (New-TextFile 'b.md' "Text mit Umlauten äöü`nZeile 2") -Labels 'a', 'b' -Invoker $inv
         $r.Status | Should -Be 'Ok'
         $r.Number | Should -Be 7
-        $w = Get-Writes
+        $w = Get-Write
         $w | Should -HaveCount 1
         $w[0].Method | Should -Be 'POST'
         $w[0].Endpoint | Should -Be 'repos/o/r/issues'
@@ -195,13 +195,13 @@ Describe 'New-GhIssue (-New)' {
         $inv = New-FakeGitHub -Milestones @([pscustomobject]@{ title = 'v1.2.3'; number = 5 })
         $r = New-GhIssue -Repository 'o/r' -Title 'T' -TextFile (New-TextFile 'b.md' 'Text') -Milestone 'v1.2.3' -Invoker $inv
         $r.Status | Should -Be 'Ok'
-        ((Get-Writes)[0].Payload | ConvertFrom-Json).milestone | Should -Be 5
+        ((Get-Write)[0].Payload | ConvertFrom-Json).milestone | Should -Be 5
     }
 
     It 'bricht bei unbekanntem Milestone ab, bevor etwas angelegt wird' {
         $inv = New-FakeGitHub
         (New-GhIssue -Repository 'o/r' -Title 'T' -TextFile (New-TextFile 'b.md' 'Text') -Milestone 'v9' -Invoker $inv).Status | Should -Be 'Aborted'
-        Get-Writes | Should -BeNullOrEmpty
+        Get-Write | Should -BeNullOrEmpty
     }
 
     It 'bricht vor jedem gh-Aufruf ab bei <Name>' -ForEach @(
@@ -233,7 +233,7 @@ Describe 'Add-GhIssueComment (-Comment)' {
         $inv = New-FakeGitHub
         $r = Add-GhIssueComment -Repository 'o/r' -Number 5 -TextFile (New-TextFile 'k.md' 'Kommentar äöü') -Invoker $inv
         $r.Status | Should -Be 'Ok'
-        (Get-Writes)[0].Endpoint | Should -Be 'repos/o/r/issues/5/comments'
+        (Get-Write)[0].Endpoint | Should -Be 'repos/o/r/issues/5/comments'
         $script:Calls[-1].Endpoint | Should -Be 'repos/o/r/issues/comments/99'
     }
 
@@ -253,7 +253,7 @@ Describe 'Set-GhIssueBody (-Replace)' {
         $inv = New-FakeGitHub
         $r = Set-GhIssueBody -Repository 'o/r' -Number 5 -TextFile (New-TextFile 'b.md' 'Neu') -Invoker $inv
         $r.Status | Should -Be 'Ok'
-        $w = Get-Writes
+        $w = Get-Write
         $w[0].Method | Should -Be 'PATCH'
         $w[0].Endpoint | Should -Be 'repos/o/r/issues/5'
         ($w[0].Payload | ConvertFrom-Json).PSObject.Properties.Name | Should -Be @('body')
@@ -263,7 +263,7 @@ Describe 'Set-GhIssueBody (-Replace)' {
         $inv = New-FakeGitHub
         $r = Set-GhIssueBody -Repository 'o/r' -Number 5 -TextFile (New-TextFile 'b.md' 'Neu') -Title 'Neuer Titel' -Invoker $inv
         $r.Status | Should -Be 'Ok'
-        ((Get-Writes)[0].Payload | ConvertFrom-Json).title | Should -Be 'Neuer Titel'
+        ((Get-Write)[0].Payload | ConvertFrom-Json).title | Should -Be 'Neuer Titel'
     }
 
     It 'bricht bei leerer Datei ab, ohne gh aufzurufen (sonst wäre der Text gelöscht)' {
@@ -273,14 +273,14 @@ Describe 'Set-GhIssueBody (-Replace)' {
     }
 }
 
-Describe 'Add-GhIssueLines (-InsertAfter)' {
+Describe 'Add-GhIssueLine (-InsertAfter)' {
     It 'liest den Text, fügt ein, schreibt und liest zurück' {
         $inv = New-FakeGitHub -Body "Kopf`nAnker`nSchluss"
-        $r = Add-GhIssueLines -Repository 'o/r' -Number 5 -After 'Anker' -LinesFile (New-TextFile 'z.md' 'neu äöü') -Invoker $inv
+        $r = Add-GhIssueLine -Repository 'o/r' -Number 5 -After 'Anker' -LinesFile (New-TextFile 'z.md' 'neu äöü') -Invoker $inv
         $r.Status | Should -Be 'Ok'
         $script:Calls[0].Method | Should -Be 'GET'
-        (Get-Writes) | Should -HaveCount 1
-        ((Get-Writes)[0].Payload | ConvertFrom-Json).body | Should -BeExactly "Kopf`nAnker`nneu äöü`nSchluss"
+        (Get-Write) | Should -HaveCount 1
+        ((Get-Write)[0].Payload | ConvertFrom-Json).body | Should -BeExactly "Kopf`nAnker`nneu äöü`nSchluss"
     }
 
     It 'schreibt nichts, wenn der Anker <Name>' -ForEach @(
@@ -288,20 +288,20 @@ Describe 'Add-GhIssueLines (-InsertAfter)' {
         @{ Name = 'doppelt vorkommt'; Body = "Anker`nx`nAnker" }
     ) {
         $inv = New-FakeGitHub -Body $Body
-        $r = Add-GhIssueLines -Repository 'o/r' -Number 5 -After 'Anker' -LinesFile (New-TextFile 'z.md' 'neu') -Invoker $inv
+        $r = Add-GhIssueLine -Repository 'o/r' -Number 5 -After 'Anker' -LinesFile (New-TextFile 'z.md' 'neu') -Invoker $inv
         $r.Status | Should -Be 'Aborted'
-        Get-Writes | Should -BeNullOrEmpty
+        Get-Write | Should -BeNullOrEmpty
     }
 
     It 'meldet Mismatch, wenn der zurückgelesene Text abweicht' {
         $inv = New-FakeGitHub -Mangle
-        (Add-GhIssueLines -Repository 'o/r' -Number 5 -After 'Anker' -LinesFile (New-TextFile 'z.md' 'neu') -Invoker $inv).Status | Should -Be 'Mismatch'
+        (Add-GhIssueLine -Repository 'o/r' -Number 5 -After 'Anker' -LinesFile (New-TextFile 'z.md' 'neu') -Invoker $inv).Status | Should -Be 'Mismatch'
     }
 
     It 'meldet Failed, wenn der aktuelle Text nicht lesbar ist' {
         $inv = New-FakeGitHub -FailRead
-        (Add-GhIssueLines -Repository 'o/r' -Number 5 -After 'Anker' -LinesFile (New-TextFile 'z.md' 'neu') -Invoker $inv).Status | Should -Be 'Failed'
-        Get-Writes | Should -BeNullOrEmpty
+        (Add-GhIssueLine -Repository 'o/r' -Number 5 -After 'Anker' -LinesFile (New-TextFile 'z.md' 'neu') -Invoker $inv).Status | Should -Be 'Failed'
+        Get-Write | Should -BeNullOrEmpty
     }
 }
 
@@ -311,7 +311,7 @@ Describe 'Set-GhCommentBody (-ReplaceComment)' {
         $r = Set-GhCommentBody -Repository 'o/r' -CommentId 6506036510 -TextFile (New-TextFile 'k.md' 'Neu') -Invoker $inv
         $r.Status | Should -Be 'Ok'
         $r.Number | Should -BeNullOrEmpty
-        (Get-Writes)[0].Endpoint | Should -Be 'repos/o/r/issues/comments/6506036510'
+        (Get-Write)[0].Endpoint | Should -Be 'repos/o/r/issues/comments/6506036510'
         $script:Calls[-1].Endpoint | Should -Be 'repos/o/r/issues/comments/6506036510'
     }
 }

@@ -68,7 +68,9 @@
 #>
 
 # Kein [Parameter(Mandatory)]: Die Tests laden die Datei per Dot-Source, ein Pflichtparameter
-# würde dort nachfragen. Die Vollständigkeit prüft der Einstieg unten.
+# würde dort nachfragen. Die Vollständigkeit prüft der Einstieg unten. Die Schalter der Betriebsarten liest
+# der Einstieg über $PSBoundParameters, daher die Unterdrückung von PSReviewUnusedParameter.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '')]
 param(
     [Alias('Neu')][switch] $New,
     [Alias('Kommentar')][switch] $Comment,
@@ -99,7 +101,7 @@ $ErrorActionPreference = 'Stop'
 # Referenzliste: jede Nummer nach einem Schlüsselwort braucht ihr eigenes Schlüsselwort.
 # Erkannt wird nur eine Kette, die unmittelbar nach einem Schlüsselwort beginnt; "PR #123" im
 # Fließtext oder "Refs #1 (siehe auch #2)" sind keine Kette.
-function Test-GhReferenceKeywords {
+function Test-GhReferenceKeyword {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param([Parameter(Mandatory)][AllowEmptyString()][string] $Text)
@@ -135,7 +137,7 @@ function Get-GhCheckedText {
 
     $file = Read-GhTextFile -Path $Path -Role $Role
     if (-not $file.Success) { return [pscustomobject]@{ Text = $null; Problem = $file.Message } }
-    $refs = Test-GhReferenceKeywords -Text $file.Text
+    $refs = Test-GhReferenceKeyword -Text $file.Text
     return [pscustomobject]@{ Text = $file.Text; Problem = $(if ($refs.Status -ne 'Ok') { $refs.Message }) }
 }
 
@@ -178,7 +180,7 @@ function Resolve-GhMilestoneNumber {
 
 # Fügt NewLines nach der genau einmal vorkommenden Ankerzeile ein. Ordinal verglichen: ein
 # unsichtbares Zeichen macht eine andere Zeile (dann Abbruch statt Schreiben).
-function Merge-GhTextLines {
+function Merge-GhTextLine {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -327,7 +329,7 @@ function Set-GhIssueBody {
 }
 
 # -InsertAfter: liest zuerst; findet sich der Anker nicht genau einmal, gab es nur diesen Lesezugriff.
-function Add-GhIssueLines {
+function Add-GhIssueLine {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -344,7 +346,7 @@ function Add-GhIssueLines {
     $endpoint = "repos/$Repository/issues/$Number"
     $current = Invoke-GhApi -Method GET -Endpoint $endpoint -Invoker $Invoker
     if (-not $current.Success) { return New-GhResult -Status Failed -Number $Number -Message "Aktueller Text konnte nicht gelesen werden: $($current.Message)" }
-    $merge = Merge-GhTextLines -Text ([string](Get-GhProperty $current.Data 'body')) -After $After -NewLines $lines.Text
+    $merge = Merge-GhTextLine -Text ([string](Get-GhProperty $current.Data 'body')) -After $After -NewLines $lines.Text
     if (-not $merge.Success) { return New-GhResult -Status Aborted -Number $Number -Url ([string](Get-GhProperty $current.Data 'html_url')) -Message $merge.Message }
 
     Invoke-GhWriteAndVerify -Method PATCH -Endpoint $endpoint -Fields ([ordered]@{ body = $merge.NewText }) -Expect @{ body = $merge.NewText } `
@@ -397,7 +399,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             'New' { New-GhIssue -Repository $repo.Repository -Title $Title -TextFile $TextFile -Labels $Labels -Milestone $Milestone }
             'Comment' { Add-GhIssueComment -Repository $repo.Repository -Number $Number -TextFile $TextFile }
             'Replace' { Set-GhIssueBody -Repository $repo.Repository -Number $Number -TextFile $TextFile -Title $Title }
-            'InsertAfter' { Add-GhIssueLines -Repository $repo.Repository -Number $Number -After $After -LinesFile $Lines }
+            'InsertAfter' { Add-GhIssueLine -Repository $repo.Repository -Number $Number -After $After -LinesFile $Lines }
             'ReplaceComment' { Set-GhCommentBody -Repository $repo.Repository -CommentId $CommentId -TextFile $TextFile }
         }
     }
