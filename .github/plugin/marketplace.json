@@ -6,13 +6,13 @@
   },
   "metadata": {
     "description": "16 spezialisierte AI-Agents und 31 Skills für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.",
-    "version": "1.24.0"
+    "version": "1.25.0"
   },
   "plugins": [
     {
       "name": "kagents",
       "description": "16 spezialisierte AI-Agents und 31 Skills fuer .NET, PowerShell und Azure",
-      "version": "1.24.0",
+      "version": "1.25.0",
       "source": "./plugins/kagents"
     }
   ]
