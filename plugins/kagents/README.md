@@ -1,6 +1,6 @@
 # 1. K.Agents
 
-**16 AI-Agents (15 spezialisierte + 1 Orchestrator) und 31 Skills** für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
+**16 AI-Agents (15 spezialisierte + 1 Orchestrator) und 32 Skills** für .NET 10, C# 14, Blazor, MAUI, PowerShell Core, GitHub Actions und Azure.
 
 ## 1.1 Überblick
 
@@ -55,7 +55,7 @@ Dieselben Agent-Dateien gelten für Copilot und Claude Code. Das Feld `tools` ne
 
 In Claude Code heißen die Agents `kagents:<Name>`, z. B. `kagents:.NET Developer`.
 
-## 1.3 Skills (31)
+## 1.3 Skills (32)
 
 | Kategorie | Skills |
 |-----------|--------|
@@ -73,6 +73,7 @@ In Claude Code heißen die Agents `kagents:<Name>`, z. B. `kagents:.NET Develope
 | Build | `dotnet-build-diagnosis`, `dotnet-aot-compat` |
 | Architektur | `app-architecture` |
 | VCS/Git | `git-forensics` |
+| GitHub | `github-text` |
 | Dokumentation | `documentation-patterns` |
 | Setup | `init-project`, `setup-identity` |
 
@@ -103,12 +104,15 @@ Seit v1.23.0 (#318) sind 49 Skills auf 31 zusammengelegt. Die Inhalte der alten 
 
 ## 1.4 Tools
 
-Ausführbare PowerShell-Scripts für KI-Agenten zur deterministischen ReleaseFlow-Steuerung.
+Ausführbare PowerShell-Scripts für KI-Agenten: deterministische ReleaseFlow-Steuerung und sicheres Schreiben nach GitHub (Skill `github-text`).
 
 | Tool | Beschreibung |
 |------|-------------|
 | `releaseflow/Get-ReleaseTrain` | Train-Status, Phase, erlaubte Branches, Milestone, blockierende Issues; enthält die eine Zug-Regel (Milestone + Draft + dev/release-Branch), die auch der Push-Guardrail nutzt |
 | `releaseflow/Invoke-ReleaseConflictFix` | ReleaseFlow-spezifischer Merge-Konflikt-Workflow |
+| `github/Set-GhText` | Issue-, PR- und Kommentartext aus einer UTF-8-Datei schreiben, zurücklesen und vergleichen (neu, Kommentar, ersetzen, Zeilen einfügen); prüft Referenzlisten nach der ReleaseFlow-Regel; Phasen-Labels bei `-New -Labels` sind gesperrt (`-ProtectedLabels`) und werden zurückgelesen |
+| `github/Set-GhRelation` | Blocker-Relationen und Labels setzen oder entfernen, idempotent und zurückgelesen; Phasen-Labels sind gesperrt (`-ProtectedLabels`) |
+| `github/GhCommon` | gemeinsamer Code beider Werkzeuge (kein eigener Aufruf) |
 
 ## 1.5 Skill-Mechanismus
 
@@ -283,16 +287,17 @@ Beim Sitzungsstart werden `*.jsonl` älter als `log_retention_days` (Standard 14
 ## 1.10 ReleaseFlow-Guardrail
 
 K.Agents schuetzt den [K.Actions.ReleaseFlow](https://github.com/GrexyLoco/K.Actions.ReleaseFlow)-Prozess
-automatisch via PreToolUse-Hook. Der Guardrail blockiert direkte `master`/`main`-Merges, die den
-Branching-Prozess umgehen wuerden.
+automatisch via PreToolUse-Hook. Der Guardrail blockiert direkte `master`/`main`-Merges und PRs von `feature/*`
+nach `release/v*`, die den Branching-Prozess umgehen wuerden.
 
 ### 1.10.1 Geschuetzte Kommandos
 
 | Kommando | Geprueft | Erlaubt |
 |----------|----------|---------|
-| `gh pr create --base master` | Head-Branch muss `release/v*` sein | Nur Stable-PRs |
+| `gh pr create --base master` | Head-Branch muss `release/v*` sein (ausgecheckter Branch und ein festes `--head`) | Nur Stable-PRs |
+| `gh pr create --base release/vX.Y.Z` | Head-Branch (festes `--head`, sonst der ausgecheckte) darf nicht `feature/*` sein (#341) | `fix/*` (Beta-Fix), `dev/v*` (Freeze-Promotion); `feature/*` geht nach `dev/vX.Y.Z` |
 | `gh pr create` (ohne `--base`) | Warnung: Default-Target koennte master sein | Explizit `--base` setzen (nur in Repos ohne `auto-pr.yml`, auf Befehl des Users) |
-| `gh pr merge` | Ziel des PR (Nummer, URL oder Branch, sonst der PR des aktuellen Branches) | Ziel nicht `master`/`main`, oder Head des PR `release/vX.Y.Z` aus demselben Repo (ohne festes Ziel: Aufruf von `release/v*`). Steht das Ziel in einer Variable oder ist es nicht abfragbar, blockiert der Aufruf |
+| `gh pr merge` | Ziel des PR (Nummer, URL oder Branch, sonst der PR des aktuellen Branches) | Ziel nicht `master`/`main`, oder Head des PR `release/vX.Y.Z` aus demselben Repo (ohne festes Ziel: Aufruf von `release/v*`). Steht das Ziel in einer Variable oder ist es nicht abfragbar, blockiert der Aufruf. Ein PR von `feature/*` nach `release/v*` blockiert (#341): bei festem Ziel zählt der Head des PR, sonst der ausgecheckte Branch |
 | `git push` auf `feature/*` oder `fix/*` | Es muss ein aktiver Release-Train existieren | Nur mit aktivem Train; nach dem Freeze nur `fix/*` |
 
 > **Hinweis:** In ReleaseFlow-Repos legt `auto-pr.yml` den PR fuer `feature/*` und `fix/*` beim Push an
@@ -324,6 +329,9 @@ Text blockiert nicht: Suchmuster (`rg "gh pr create"`), Commit-Nachrichten, `--b
 Zwei Ausnahmen, in denen wie früher der ganze Text zählt: Der Befehl ist nicht sicher lesbar (offene Anführungszeichen,
 Befehl aus einer Variable), oder ein unbekanntes Programm bzw. eine Skriptdatei könnte den Text ausführen
 (`npx x "git push"`).
+Beispiel (#350): Ein Skript bekommt einen Titel, der `gh pr merge` nennt (`./Set-GhText.ps1 -Titel '… bei gh pr merge …'`). Der
+Wächter blockiert vorsichtshalber, und die Meldung sagt dann, dass der Text nur als Argument steht: Text umformulieren oder aus
+einer Datei lesen lassen (beim Titel: `-Titel <datei>`).
 
 ### 1.10.2 ReleaseFlow-Branching-Modell
 

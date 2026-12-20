@@ -105,11 +105,11 @@ Vier Dinge ändern sich:
 
 Skills verwenden **Progressive Disclosure** — ein dreistufiges Ladesystem:
 
-1. **Discovery (immer geladen):** Nur `name` und `description` aus dem YAML-Frontmatter jedes Skills. Alle 31 Beschreibungen zusammen haben höchstens 8.000 Zeichen; die CI prüft das.
+1. **Discovery (immer geladen):** Nur `name` und `description` aus dem YAML-Frontmatter jedes Skills. Alle 32 Beschreibungen zusammen haben höchstens 8.000 Zeichen; die CI prüft das.
 2. **Instructions (bei Bedarf):** Der vollständige SKILL.md-Body wird erst geladen, wenn Copilot erkennt, dass der Skill für die aktuelle Aufgabe relevant ist.
 3. **Resources (bei Bedarf):** Zusätzliche Dateien im Skill-Ordner (Scripts, Templates) werden nur geladen, wenn der Skill sie referenziert.
 
-**In der Praxis:** Bei einem typischen Prompt werden 1–3 Skills geladen, nicht alle 31. Dauerhaft im Kontext stehen nur Namen und Beschreibungen.
+**In der Praxis:** Bei einem typischen Prompt werden 1–3 Skills geladen, nicht alle 32. Dauerhaft im Kontext stehen nur Namen und Beschreibungen.
 
 > **Quelle:** [Agent Skills in VS Code](https://code.visualstudio.com/docs/copilot/customization/agent-skills) — *"This three-level loading system means you can install many skills without consuming context. Copilot loads only what is relevant for each task."*
 
@@ -473,7 +473,7 @@ Wenn das K.Agents Copilot-Plugin bereits installiert ist, kopiert `Install-KAgen
 
 > **Die Scripts löschen nach Ordnername, nicht nach Inhalt.** Liegt in `%USERPROFILE%\.github\skills\` ein eigener Ordner mit demselben Namen wie ein Skill von K.Agents, geht er verloren; dasselbe gilt für gleichnamige Dateien in `%USERPROFILE%\.github\agents\`. Benenne sie vorher um. `-WhatIf` zeigt die betroffenen Ordner, ohne etwas zu ändern.
 >
-> - Alle drei Scripts (Install, Update, Uninstall) löschen Ordner mit den Namen der [31 Skills](plugins/kagents/README.md#13-skills-31); Install und Update legen sie danach neu an.
+> - Alle drei Scripts (Install, Update, Uninstall) löschen Ordner mit den Namen der [32 Skills](plugins/kagents/README.md#13-skills-32); Install und Update legen sie danach neu an.
 > - Update und Uninstall löschen immer auch Ordner mit den Namen der [18 alten Skills](plugins/kagents/README.md#131-zusammengelegte-skills), z. B. `readme-patterns`.
 > - Install löscht diese 18 nur, wenn im Zielordner eine K.Agents-Version vor v1.23.0 liegt: `releaseflow-domain` ist vorhanden, `security-audit/references` fehlt.
 
@@ -656,8 +656,8 @@ code C:\repos\MeinProjekt\.github\copilot-instructions.md
 
 ## 1.10 FAQ
 
-### 1.10.1 Verbrauchen 31 Skills nicht zu viele Tokens?
-Nein. Im Discovery-Schritt werden nur Name und Description geladen (alle 31 Beschreibungen zusammen höchstens 8.000 Zeichen). Der vollständige Skill-Inhalt wird erst bei Bedarf geladen (1-3 Skills pro Prompt).
+### 1.10.1 Verbrauchen 32 Skills nicht zu viele Tokens?
+Nein. Im Discovery-Schritt werden nur Name und Description geladen (alle 32 Beschreibungen zusammen höchstens 8.000 Zeichen). Der vollständige Skill-Inhalt wird erst bei Bedarf geladen (1-3 Skills pro Prompt).
 
 ### 1.10.2 Muss ich das Plugin in jedem Repo installieren?
 Nein. Plugin-Installation ist User-global. Einmal installieren = in allen Repos verfügbar.

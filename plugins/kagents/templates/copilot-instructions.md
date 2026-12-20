@@ -4,7 +4,7 @@
 
 Dieses Projekt nutzt das **K.Agents Plugin** mit:
 - 16 Agenten (15 spezialisierte + 1 Orchestrator)
-- 31 Skills (Domain-spezifisches Wissen)
+- 32 Skills (Domain-spezifisches Wissen)
 - 1 MCP-Server (Microsoft Learn); GitHub ueber die `gh`-CLI
 - Logging-Hooks fuer Audit-Trail (nur Claude Code, Protokoll jedes Aufrufs auf Wunsch)
 
@@ -13,7 +13,7 @@ Dieses Projekt nutzt das **K.Agents Plugin** mit:
 | Feature | Claude Code | VS Code Copilot Chat | VS 2026 |
 |---|---|---|---|
 | Agents (16) | Automatisch via Plugin | Automatisch via Plugin | `Install-KAgentsVS.ps1` |
-| Skills (31) | Automatisch via Plugin | Automatisch via Plugin | `Install-KAgentsVS.ps1` |
+| Skills (32) | Automatisch via Plugin | Automatisch via Plugin | `Install-KAgentsVS.ps1` |
 | MCP-Server (Microsoft Learn) | Automatisch via Plugin | Automatisch via Plugin | Nicht verfuegbar |
 | Hooks/Logging | Automatisch via Plugin (Protokoll optional) | Guards via Plugin, kein Protokoll | Nicht verfuegbar |
 | Instructions | `Setup-Instructions.ps1` | `Setup-Instructions.ps1` | `Install-KAgentsVS.ps1` |
