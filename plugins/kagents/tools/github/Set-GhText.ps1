@@ -13,9 +13,11 @@
 
     Vor jedem gh-Aufruf wird abgebrochen (Exitcode 2, nichts geschrieben), wenn eine Textdatei leer,
     kein gültiges UTF-8 oder als UTF-16/32 gespeichert ist, wenn -After nicht genau einmal vorkommt
-    oder wenn eine Referenzliste gegen die ReleaseFlow-Regel verstößt: `alpha-release.yml` labelt bei
-    `Refs #1, #2` nur die erste Nummer, jede Nummer braucht ein eigenes Schlüsselwort
-    (`Refs #1, Refs #2`). Codespans, Codeblöcke und Zitatzeilen zählen nicht.
+    oder wenn eine Referenzliste gegen die ReleaseFlow-Regel verstößt: Ein Schlüsselwort je Nummer
+    (`Closes #1, Closes #2`) funktioniert in `alpha-release.yml` und `beta-release.yml`;
+    `beta-release.yml` labelt bei einer Aufzählung (`Refs #1, #2`, `Closes #1, and #2`) nur die erste
+    Nummer. Codespans, Codeblöcke und Zitatzeilen zählen nicht. Auch -Labels mit einem Label aus
+    -ProtectedLabels bricht ab: Phasen-Labels setzt nur ReleaseFlow.
 
     Genau eine Betriebsart pro Aufruf (deutsche Aliase in Klammern):
       -New (-Neu)                       Issue anlegen: -Title -TextFile [-Labels] [-Milestone]
@@ -44,7 +46,12 @@
     Pfad der Datei mit den einzufügenden Zeilen. Alias: -Zeilen.
 
 .PARAMETER Labels
-    Labels für -New.
+    Labels für -New. Sie werden zurückgelesen: Fehlt eines, meldet das Skript eine Abweichung (Exitcode 1),
+    denn GitHub verwirft Labels ohne Meldung, wenn das Push-Recht fehlt.
+
+.PARAMETER ProtectedLabels
+    Labels, die -Labels nie setzt. Standard: phase:in-alpha, phase:in-beta. Keine Sperre: -ProtectedLabels @()
+    (in PowerShell) bzw. -ProtectedLabels '' (bei Aufruf über pwsh -File).
 
 .PARAMETER Milestone
     Titel des Milestones für -New (z. B. v1.2.0). Das Skript löst ihn zur Nummer auf.
@@ -63,7 +70,8 @@
 
 .NOTES
     Exitcodes: 0 Ok (zurückgelesen identisch) | 1 Abweichung (geschrieben, aber der Rücklesetext
-    weicht ab; auch: PowerShell kann Parameter nicht binden) | 2 Abgebrochen (Vorprüfung, nichts
+    weicht ab; auch: PowerShell kann Parameter nicht binden, nur bei Aufruf über `pwsh -File`, in einer
+    Sitzung mit `& Skript` kommt stattdessen eine Ausnahme) | 2 Abgebrochen (Vorprüfung, nichts
     geschrieben) | 3 Fehler (gh-Aufruf gescheitert oder unerwarteter Fehler).
 #>
 
@@ -81,6 +89,7 @@ param(
     [Alias('Titel')][string] $Title,
     [Alias('Text')][string] $TextFile,
     [string[]] $Labels,
+    [string[]] $ProtectedLabels = @('phase:in-alpha', 'phase:in-beta'),
     [string] $Milestone,
 
     [Alias('Nummer')][int] $Number,
@@ -98,7 +107,8 @@ $ErrorActionPreference = 'Stop'
 
 # --- Vorprüfungen -----------------------------------------------------------------------------
 
-# Referenzliste: jede Nummer nach einem Schlüsselwort braucht ihr eigenes Schlüsselwort.
+# Referenzliste: jede Nummer nach einem Schlüsselwort braucht ihr eigenes Schlüsselwort (beta-release.yml
+# labelt bei einer Aufzählung nur die erste Nummer, alpha-release.yml läse sie).
 # Erkannt wird nur eine Kette, die unmittelbar nach einem Schlüsselwort beginnt; "PR #123" im
 # Fließtext oder "Refs #1 (siehe auch #2)" sind keine Kette.
 function Test-GhReferenceKeyword {
@@ -107,7 +117,7 @@ function Test-GhReferenceKeyword {
     param([Parameter(Mandatory)][AllowEmptyString()][string] $Text)
 
     $keyword = 'close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?'
-    $chain = "(?i)(?:$keyword)[ :]*#\d+(?:\s*,\s*(?:(?:$keyword)[ :]*)?#\d+)*"
+    $chain = "(?i)(?:$keyword)[ :]*#\d+(?:\s*,\s*(?:and\s+)?(?:(?:$keyword)[ :]*)?#\d+)*"
     # Codeblöcke, Codespans und Zitatzeilen sind keine Zusagen
     $clean = [regex]::Replace($Text, '(?s)```.*?```', ' ')
     $clean = [regex]::Replace($clean, '`[^`]*`', ' ')
@@ -124,8 +134,8 @@ function Test-GhReferenceKeyword {
         Status       = 'Finding'
         NakedNumbers = $naked
         Message      = "Ohne eigenes Schlüsselwort: $(($naked | ForEach-Object { "#$_" }) -join ', '). Jede Nummer in einer " +
-        "Referenzliste braucht ihr eigenes Schlüsselwort ('Refs #1, Refs #2'), sonst labelt alpha-release.yml von " +
-        'ReleaseFlow nur die erste Nummer. Es wurde nichts geschrieben.'
+        "Referenzliste braucht ihr eigenes Schlüsselwort ('Closes #1, Closes #2'): Das funktioniert in alpha-release.yml und " +
+        'beta-release.yml von ReleaseFlow; beta-release.yml labelt bei einer Aufzählung nur die erste Nummer. Es wurde nichts geschrieben.'
     }
 }
 
@@ -231,6 +241,7 @@ function Invoke-GhWriteAndVerify {
         [Parameter(Mandatory)][hashtable] $Expect,
         [Parameter(Mandatory)][string] $What,
         [AllowNull()][object] $Number,
+        [string[]] $ExpectLabels,
         [switch] $NumberFromResponse,
         [scriptblock] $Invoker
     )
@@ -249,6 +260,10 @@ function Invoke-GhWriteAndVerify {
         if (-not (Test-GhTextIdentical -Expected ([string]$Expect[$path]) -Actual ([string]$actual))) { $path }
     }
     $url = [string](Get-GhProperty $read.Data 'html_url')
+    # Labels: GitHub verwirft sie ohne Meldung, z. B. ohne Push-Recht (docs.github.com, Create an issue). Alle gesendeten müssen zurückkommen.
+    $have = @(@(Get-GhProperty $read.Data 'labels') | Where-Object { $null -ne $_ } | ForEach-Object { [string](Get-GhProperty $_ 'name') })
+    $lost = @($ExpectLabels | Where-Object { $_ -and ($have -inotcontains $_.Trim()) })
+    if ($lost) { $differs = @($differs) + "labels fehlen: $($lost -join ', ')" }
     if (-not $differs) { return New-GhResult -Status Ok -Number $num -Url $url -Message 'identisch' }
     return New-GhResult -Status Mismatch -Number $num -Url $url -Message "ABWEICHUNG zwischen gesendetem und zurückgelesenem Text ($(@($differs) -join ', '))."
 }
@@ -262,10 +277,13 @@ function New-GhIssue {
         [Parameter(Mandatory)][string] $Title,
         [Parameter(Mandatory)][string] $TextFile,
         [string[]] $Labels,
+        [string[]] $ProtectedLabels = @('phase:in-alpha', 'phase:in-beta'),
         [string] $Milestone,
         [scriptblock] $Invoker
     )
 
+    $blocked = @($Labels | Where-Object { $_ -and (Test-GhProtectedLabel -Label $_ -Protected $ProtectedLabels) })
+    if ($blocked) { return New-GhResult -Status Aborted -Message "Das Label '$($blocked -join "', '")' ist gesperrt: Phasen-Labels setzt nur ReleaseFlow (Sperrliste -ProtectedLabels). Es wurde nichts geschrieben." }
     $titleResult = Resolve-GhTitleValue -Value $Title
     if (-not $titleResult.Success) { return New-GhResult -Status Aborted -Message $titleResult.Message }
     $text = Get-GhCheckedText -Path $TextFile -Role '-TextFile'
@@ -280,7 +298,7 @@ function New-GhIssue {
         $fields['milestone'] = $ms.Number
         $expect['milestone.number'] = $ms.Number
     }
-    Invoke-GhWriteAndVerify -Method POST -Endpoint "repos/$Repository/issues" -Fields $fields -Expect $expect -What 'Anlegen' -NumberFromResponse -Invoker $Invoker `
+    Invoke-GhWriteAndVerify -Method POST -Endpoint "repos/$Repository/issues" -Fields $fields -Expect $expect -What 'Anlegen' -ExpectLabels $Labels -NumberFromResponse -Invoker $Invoker `
         -ReadEndpoint { param($w) "repos/$Repository/issues/$($w.number)" }
 }
 
@@ -375,7 +393,7 @@ function Set-GhCommentBody {
 
 if ($MyInvocation.InvocationName -ne '.') {
     $usage = [ordered]@{
-        New            = @{ Needs = 'Title', 'TextFile'; Call = '-New -Title <Datei|Text> -TextFile <Datei> [-Labels a,b] [-Milestone vX.Y.Z]' }
+        New            = @{ Needs = 'Title', 'TextFile'; Call = '-New -Title <Datei|Text> -TextFile <Datei> [-Labels a,b] [-ProtectedLabels a,b] [-Milestone vX.Y.Z]' }
         Comment        = @{ Needs = 'Number', 'TextFile'; Call = '-Comment -Number <n> -TextFile <Datei>' }
         Replace        = @{ Needs = 'Number', 'TextFile'; Call = '-Replace -Number <n> -TextFile <Datei> [-Title <Datei|Text>]' }
         InsertAfter    = @{ Needs = 'Number', 'After', 'Lines'; Call = '-InsertAfter -Number <n> -After <Zeile> -Lines <Datei>' }
@@ -396,7 +414,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $repo = Resolve-GhRepository -Repository $Repository
         if (-not $repo.Repository) { Write-Output $repo.Message; exit 2 }
         $result = switch ($mode) {
-            'New' { New-GhIssue -Repository $repo.Repository -Title $Title -TextFile $TextFile -Labels $Labels -Milestone $Milestone }
+            'New' { New-GhIssue -Repository $repo.Repository -Title $Title -TextFile $TextFile -Labels $Labels -ProtectedLabels $ProtectedLabels -Milestone $Milestone }
             'Comment' { Add-GhIssueComment -Repository $repo.Repository -Number $Number -TextFile $TextFile }
             'Replace' { Set-GhIssueBody -Repository $repo.Repository -Number $Number -TextFile $TextFile -Title $Title }
             'InsertAfter' { Add-GhIssueLine -Repository $repo.Repository -Number $Number -After $After -LinesFile $Lines }

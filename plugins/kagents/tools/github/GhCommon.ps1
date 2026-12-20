@@ -1,5 +1,6 @@
 #Requires -Version 7.4
 Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
 
 # Gemeinsamer Code von Set-GhText.ps1 und Set-GhRelation.ps1 (per Dot-Source geladen):
 # Textdatei lesen und prüfen, Ergebnisobjekt mit Exitcode, gh-Aufruf mit UTF-8-Ausgabe.
@@ -144,6 +145,16 @@ function Write-GhResult {
     $where = if ($Result.Number) { "#$($Result.Number) $($Result.Url)" } else { "$($Result.Url)" }
     $where.Trim()
     $Result.Message
+}
+
+# Phasen-Labels setzt nur ReleaseFlow; Vergleich ohne Beachtung der Schreibweise, nach Trim.
+function Test-GhProtectedLabel {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string] $Label, [AllowEmptyCollection()][string[]] $Protected = @())
+
+    foreach ($name in $Protected) { if ([string]::Equals($Label.Trim(), $name.Trim(), [System.StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    return $false
 }
 
 # --- gh api -----------------------------------------------------------------------------------
