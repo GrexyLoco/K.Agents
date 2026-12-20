@@ -447,7 +447,7 @@ Visual Studio 2026 unterstützt Custom Agents und Skills nativ. Es gibt **keinen
 
 ### 1.8.2 Installation per Script (empfohlen)
 
-Das Install-Script kopiert Agents und Skills auf **User-Level** — sie sind danach in **allen** Solutions/Repos verfügbar, ohne Dateien ins Repo zu kopieren.
+Das Install-Script kopiert Agents, Skills und die Werkzeuge der Skills auf **User-Level** — sie sind danach in **allen** Solutions/Repos verfügbar, ohne Dateien ins Repo zu kopieren.
 
 Im **Terminal** (PowerShell Core):
 
@@ -468,6 +468,9 @@ Das Script kopiert in folgende Verzeichnisse (laut [Insiders Release Notes](http
 |-----|-----------|
 | Agents | `%USERPROFILE%\.github\agents\` |
 | Skills | `%USERPROFILE%\.github\skills\` |
+| Werkzeuge (ganzer Ordner `plugins/kagents/tools`: `releaseflow/`, `github/` u. a.) | `%USERPROFILE%\.github\kagents\tools\` |
+
+Mehrere Skills (`releaseflow-train-status`, `releaseflow-push`, `releaseflow-conflict-fix`, `github-text`) rufen Skripte aus `tools/` über den Platzhalter `${CLAUDE_PLUGIN_ROOT}` auf. Visual Studio ersetzt ihn nicht, deshalb ersetzt das Script ihn beim Kopieren in Skills und Agents durch den Ordner über `tools` (Standard: `%USERPROFILE%/.github/kagents`) und streicht den Erklärsatz dazu. Der Zielordner der Werkzeuge ist mit `-ToolsPath` änderbar (der Ordner muss `tools` heißen). Update ersetzt den Werkzeugordner vollständig, Uninstall entfernt ihn und danach den Ordner `kagents`, falls er leer ist. Eine frühere Handkopie von `tools/github` kann entfallen.
 
 Wenn das K.Agents Copilot-Plugin bereits installiert ist, kopiert `Install-KAgentsVS.ps1` keine Agents nach `%USERPROFILE%\.github\agents\`. Stattdessen werden nur bekannte K.Agents-Legacy-Dateien in diesem Verzeichnis bereinigt, um Duplikate im Agent Picker zu vermeiden.
 
@@ -498,6 +501,8 @@ New-Item -ItemType Directory -Path "$env:USERPROFILE\.github\skills" -Force
 Copy-Item -Path ~/K.Agents/plugins/kagents/agents/* -Destination "$env:USERPROFILE\.github\agents\" -Force
 Copy-Item -Path ~/K.Agents/plugins/kagents/skills/* -Destination "$env:USERPROFILE\.github\skills\" -Recurse -Force
 ```
+
+> **⚠️ Manuelle Kopie kopiert die Werkzeuge nicht und ersetzt `${CLAUDE_PLUGIN_ROOT}` nicht.** Die Skills `releaseflow-*` und `github-text` finden ihre Skripte dann nicht. Nutze dafür die Scripts ([Details](#182-installation-per-script-empfohlen)).
 
 > **⚠️ Manuelle Kopie passt den Agent-Kopf nicht an.** Die Dateien enthalten dann auch die Claude-Code-Namen in `tools` und `model`. Nutze bevorzugt die Scripts (`Install-KAgentsVS.ps1`, `Update-KAgentsVS.ps1`), die beides entfernen ([Details](#188-tool-namen-und-modelle)).
 
