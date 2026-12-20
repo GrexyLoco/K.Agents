@@ -1,0 +1,34 @@
+# GitLeaks-Konfiguration (#364). Genutzt von der Quality Gate (scripts/Invoke-GitleaksScan.ps1)
+# und vom lokalen Werkzeug (#366).
+# Standardregeln plus eng gefasste Ausnahmen für bekannte Fehlalarme: Jede Ausnahme verlangt Datei
+# UND passenden Inhalt (condition = "AND"), nie ganze Ordner. Neue Ausnahme nur nach Prüfung, dass
+# es ein Platzhalter ist; ein echtes Geheimnis wird widerrufen, nicht ausgenommen.
+title = "K.Agents GitLeaks"
+
+[extend]
+useDefault = true
+
+# Beispiel "BAD: Hardcoded Secret" in der Security-Audit-Referenz (Platzhalter).
+[[allowlists]]
+description = "Platzhalter sk-1234567890 im Beispiel in security-audit/references/code-patterns.md"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''plugins/kagents/skills/security-audit/references/code-patterns\.md''']
+regexes = ['''sk-1234567890''']
+
+# Test-Header mit Platzhalter in den Switchboard-Tests.
+[[allowlists]]
+description = "Platzhalter sk-prod-key-12345 im Test-Header in k.switchboard/tests/test_passthrough.py"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''k\.switchboard/tests/test_passthrough\.py''']
+regexes = ['''sk-prod-key-12345''']
+
+# Gelöschter Skill code-security-review: dasselbe Beispiel steht nur noch in zwei alten Commits.
+[[allowlists]]
+description = "Platzhalter sk-1234567890 im gelöschten Skill code-security-review (Commits 8f9413c und 6190593)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+commits = ["8f9413c270bf8b09a011352a33cdd57255125442", "6190593aaa2e346ad51b82a27a03540222f7b7b7"]
+paths = ['''plugins/kagents/skills/code-security-review/SKILL\.md''']
+regexes = ['''sk-1234567890''']
