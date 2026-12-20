@@ -124,6 +124,9 @@ Describe 'Merge-GhTextLine' {
         (Merge-GhTextLine -Text "a`r`nAnker  `r`nb" -After '  Anker' -NewLines 'x').NewText | Should -BeExactly "a`nAnker  `nx`nb"
     }
 
+    It 'fügt mit und ohne abschließenden Zeilenumbruch der Zeilen dasselbe ein (keine zusätzliche Leerzeile)' -ForEach @("neu 1`nneu 2", "neu 1`nneu 2`n", "neu 1`r`nneu 2`r`n") {
+        (Merge-GhTextLine -Text "- a`nAnker`n- b" -After 'Anker' -NewLines $_).NewText | Should -BeExactly "- a`nAnker`nneu 1`nneu 2`n- b"
+    }
     It 'fügt auch nach der letzten Zeile ein' {
         (Merge-GhTextLine -Text "a`nEnde" -After 'Ende' -NewLines 'x').NewText | Should -BeExactly "a`nEnde`nx"
     }

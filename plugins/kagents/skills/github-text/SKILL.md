@@ -17,7 +17,8 @@ Der Text kommt immer aus einer UTF-8-Datei, nie aus einer Variable oder einem Ar
 $t = "${CLAUDE_PLUGIN_ROOT}/tools/github/Set-GhText.ps1"
 & $t -New -Title 'fix(api): Beispiel' -TextFile ./issue.md -Labels bug -Milestone v1.2.0
 & $t -Comment -Number 12 -TextFile ./kommentar.md
-& $t -Replace -Number 12 -TextFile ./text.md [-Title ./titel.txt]
+& $t -Replace -Number 12 -TextFile ./text.md
+& $t -Replace -Number 12 -TextFile ./text.md -Title ./titel.txt   # Titel zusätzlich ersetzen
 & $t -InsertAfter -Number 12 -After '## Ziel' -Lines ./zusatz.md
 & $t -ReplaceComment -CommentId 1234567890 -TextFile ./kommentar.md
 ```
@@ -54,4 +55,4 @@ Bei 1 und 3 ist eventuell schon geschrieben: am Issue nachsehen, nicht blind wie
 - Mehrzeiliger Text in einer PowerShell-Variable oder als `--body` verliert Umlaute, Emoji und Zeilenumbrüche je nach Konsolenkodierung. Deshalb Datei plus Werkzeug.
 - Dateien als UTF-8 speichern. UTF-16/32, ANSI und leere Dateien werden vor dem ersten `gh`-Aufruf abgelehnt.
 - Deutsche Parameternamen (`-Neu`, `-Titel`, `-Text`, `-Nummer`, `-BlockerSetzen` …) sind Aliase der englischen.
-- `Closes`/`Fixes` gehört nicht in Zwischen-PRs: Issues schließt ReleaseFlow beim Stable (siehe `releaseflow-domain`).
+- Jede Nummer braucht ihr eigenes Schlüsselwort (`Closes #1, Closes #2`), sonst labelt `alpha-release.yml` nur die erste. Issues schließt ReleaseFlow erst mit dem Stable-PR (siehe `releaseflow-domain`, references/workflows.md).

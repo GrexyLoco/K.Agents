@@ -201,7 +201,7 @@ function Merge-GhTextLine {
         return & $fail "Die Zeile aus -After '$After' $why."
     }
 
-    $insert = (ConvertTo-GhNormalizedText $NewLines) -split "`n"
+    $insert = (ConvertTo-GhNormalizedText $NewLines).TrimEnd("`n") -split "`n"
     $head = @($old[0..$hits[0]])
     $tail = @(if ($hits[0] -lt $old.Count - 1) { $old[($hits[0] + 1)..($old.Count - 1)] })
     $merged = $head + $insert + $tail
