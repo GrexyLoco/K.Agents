@@ -14,6 +14,9 @@ $statePath = $env:KAGENTS_FAKE_GITLEAKS_STATE
 $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
 if (-not $state.ContainsKey('calls')) { $state['calls'] = @() }
 $state['calls'] += , @($args | ForEach-Object { "$_" })
+# Arbeitsordner und GITLEAKS_CONFIG des Aufrufs (Prüfung der Prozessumgebung)
+$state['cwd'] = (Get-Location).ProviderPath
+$state['envConfig'] = "$env:GITLEAKS_CONFIG"
 Set-Content -LiteralPath $statePath -Value (ConvertTo-Json -InputObject $state -Depth 12) -Encoding utf8NoBOM
 
 $at = [array]::IndexOf(@($args), '--report-path')

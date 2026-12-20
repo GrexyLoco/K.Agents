@@ -30,18 +30,28 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-function Stop-Tool {
+function Exit-Tool {
     param([int] $Code, [string[]] $Message)
     $Message | ForEach-Object { Write-Output $_ }
     exit $Code
 }
 
 # --- Betriebsart ------------------------------------------------------------------------------
-$modes = @(@($Staged.IsPresent, [bool]$Range, [bool]$Path) | Where-Object { $_ })
-if ($modes.Count -gt 1) { Stop-Tool 2 'Abgebrochen: genau eine Betriebsart angeben (-Staged, -Range oder -Path).' }
-$mode = if ($Range) { 'range' } elseif ($Path) { 'path' } else { 'staged' }
-if ($mode -eq 'range' -and $Range -notmatch '^\S+\.\.\S+$') {
-    Stop-Tool 2 "Abgebrochen: -Range erwartet '<base>..<head>' (z. B. origin/feature/x..HEAD), erhalten: '$Range'."
+# ContainsKey statt Wahrheitswert: ein leerer Wert ist ein Fehler, kein stiller Rückfall auf -Staged.
+$given = @(@('Staged', 'Range', 'Path') | Where-Object { $PSBoundParameters.ContainsKey($_) -and ($_ -ne 'Staged' -or $Staged.IsPresent) })
+if ($given.Count -gt 1) { Exit-Tool 2 'Abgebrochen: genau eine Betriebsart angeben (-Staged, -Range oder -Path).' }
+$mode = if ($given.Count -eq 0) { 'staged' } else { $given[0].ToLowerInvariant() }
+if ($mode -eq 'range' -and [string]::IsNullOrWhiteSpace($Range)) { Exit-Tool 2 'Abgebrochen: -Range darf nicht leer sein.' }
+if ($mode -eq 'path' -and [string]::IsNullOrWhiteSpace($Path)) { Exit-Tool 2 'Abgebrochen: -Path darf nicht leer sein.' }
+
+# Revisionen: kein führendes '-' (sonst Option für git), nur Zeichen, die in Refs und SHAs vorkommen.
+$revPattern = '^[A-Za-z0-9_][A-Za-z0-9_./@{}~^+-]*$'
+$rangeParts = $null
+if ($mode -eq 'range') {
+    $rangeParts = @([regex]::Split($Range, '\.\.'))
+    if ($rangeParts.Count -ne 2 -or $rangeParts[0] -notmatch $revPattern -or $rangeParts[1] -notmatch $revPattern -or $rangeParts[0].EndsWith('.') -or $rangeParts[1].StartsWith('.')) {
+        Exit-Tool 2 "Abgebrochen: -Range erwartet '<base>..<head>' mit gültigen Revisionen (z. B. origin/feature/x..HEAD), erhalten: '$Range'."
+    }
 }
 
 # --- Quelle und Wurzelordner ------------------------------------------------------------------
@@ -54,31 +64,55 @@ function Get-GitRoot {
     [System.IO.Path]::GetFullPath(("$top").Trim())
 }
 
+$callerDir = (Get-Location).ProviderPath
 $source = $null
 $roots = [System.Collections.Generic.List[string]]::new()
 if ($mode -eq 'path') {
-    $source = if ([System.IO.Path]::IsPathRooted($Path)) { $Path } else { Join-Path (Get-Location).ProviderPath $Path }
-    if (-not (Test-Path -LiteralPath $source -PathType Container)) { Stop-Tool 2 "Abgebrochen: Ordner nicht gefunden: $Path" }
+    $source = if ([System.IO.Path]::IsPathRooted($Path)) { $Path } else { Join-Path $callerDir $Path }
+    if (-not (Test-Path -LiteralPath $source -PathType Container)) { Exit-Tool 2 "Abgebrochen: Ordner nicht gefunden: $Path" }
     $source = [System.IO.Path]::GetFullPath($source).TrimEnd('\', '/')
     $roots.Add($source)
     $repoRoot = Get-GitRoot $source
     if ($repoRoot -and $repoRoot -ne $source) { $roots.Add($repoRoot) }
 } else {
-    $source = Get-GitRoot (Get-Location).ProviderPath
-    if (-not $source) { Stop-Tool 2 "Abgebrochen: kein Git-Repository (-$(if ($mode -eq 'range') { 'Range' } else { 'Staged' }) braucht eines; für einen Ordner ohne Git -Path verwenden)." }
+    $source = Get-GitRoot $callerDir
+    if (-not $source) { Exit-Tool 2 "Abgebrochen: kein Git-Repository (-$(if ($mode -eq 'range') { 'Range' } else { 'Staged' }) braucht eines; für einen Ordner ohne Git -Path verwenden)." }
     $roots.Add($source)
 }
 
-foreach ($root in $roots) {
-    if (Test-Path -LiteralPath (Join-Path $root '.gitleaksignore')) {
-        Stop-Tool 2 "Abgebrochen: '$(Join-Path $root '.gitleaksignore')' ist nicht erlaubt: gitleaks liest sie immer und würde Funde still unterdrücken. Ausnahmen gehören nur in .gitleaks.toml."
+# Eine .gitleaksignore würde Funde still unterdrücken (gitleaks liest sie aus dem Arbeitsordner und dem
+# Quellordner). Wie die CI: rekursiv in den geprüften Ordnern außerhalb von .git, dazu der Arbeitsordner des Aufrufers.
+$searchRoots = @($roots) + @($callerDir) | Select-Object -Unique
+foreach ($root in $searchRoots) {
+    $hit = Get-ChildItem -LiteralPath $root -Recurse -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } | Select-Object -First 1
+    if ($hit) {
+        Exit-Tool 2 "Abgebrochen: '$($hit.FullName)' ist nicht erlaubt: gitleaks liest sie und würde Funde still unterdrücken. Ausnahmen gehören nur in .gitleaks.toml."
     }
 }
 
+# --- Bereich (-Range): auflösen, sonst meldet gitleaks fälschlich "keine Funde" -----------------
+$resolvedRange = $null
+if ($mode -eq 'range') {
+    if (-not $git) { Exit-Tool 3 'Fehler: git ist nicht installiert.' }
+    $shas = foreach ($rev in $rangeParts) {
+        $sha = & $git.Source -C $source rev-parse --verify --quiet --end-of-options "$rev^{commit}" 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $sha) {
+            $hint = if ($rev -like 'origin/*') { " Branch noch nicht gepusht? Dann -Range <basis>..HEAD verwenden oder -Staged." } else { '' }
+            Exit-Tool 2 "Abgebrochen: Revision '$rev' im Bereich '$Range' nicht auflösbar.$hint"
+        }
+        "$sha".Trim()
+    }
+    $resolvedRange = "$($shas[0])..$($shas[1])"
+    $counted = & $git.Source -C $source rev-list --count --end-of-options $resolvedRange 2>&1
+    if ($LASTEXITCODE -ne 0) { Exit-Tool 2 "Abgebrochen: Commit-Bereich '$Range' nicht lesbar: $($counted -join ' ')" }
+    if ([int]("$counted".Trim()) -eq 0) { Exit-Tool 0 "Keine Funde: keine Commits im Bereich $Range, nichts zu prüfen." }
+}
+
 # --- gitleaks ---------------------------------------------------------------------------------
-$gitleaks = Get-Command gitleaks -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+$gitleaks = Get-Command gitleaks -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $gitleaks) {
-    Stop-Tool 3 @(
+    Exit-Tool 3 @(
         'Fehler: gitleaks ist nicht installiert (dieses Werkzeug installiert nichts selbst). Installation:'
         '  Windows: winget install Gitleaks.Gitleaks'
         '  macOS/Linux: brew install gitleaks'
@@ -95,40 +129,47 @@ foreach ($root in $roots) {
 
 $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("secretscan-$([guid]::NewGuid().ToString('N'))")
 $report = Join-Path $tempDir 'report.json'
+# GITLEAKS_*-Variablen (z. B. GITLEAKS_CONFIG) dürfen die Regeln nicht still ändern.
+$savedEnv = @{}
+foreach ($item in @(Get-ChildItem Env: | Where-Object { $_.Name -like 'GITLEAKS_*' })) { $savedEnv[$item.Name] = $item.Value }
 try {
     New-Item -ItemType Directory -Path $tempDir | Out-Null
+    foreach ($name in $savedEnv.Keys) { Remove-Item -LiteralPath "Env:$name" }
 
     $arguments = @(switch ($mode) {
         'staged' { @('git', '--pre-commit', '--staged') }
         # --diff-merges=first-parent: auch Geheimnisse aus Merge-Commits sehen (wie die CI)
-        'range' { @('git', '--log-opts', "--diff-merges=first-parent $Range") }
+        'range' { @('git', '--log-opts', "--diff-merges=first-parent $resolvedRange") }
         'path' { @('dir') }
     })
-    $arguments += @('--redact', '--ignore-gitleaks-allow', '--no-banner', '--exit-code', '0', '--report-format', 'json', '--report-path', $report)
+    # --gitleaks-ignore-path: leerer Ordner, damit keine .gitleaksignore aus dem Arbeitsordner gelesen wird
+    $arguments += @('--redact', '--ignore-gitleaks-allow', '--no-banner', '--exit-code', '0', '--report-format', 'json', '--report-path', $report, '--gitleaks-ignore-path', $tempDir)
     if ($config) { $arguments += @('--config', $config) }
     $arguments += $source
 
-    $log = & $gitleaks.Source @arguments 2>&1
-    $exitCode = $LASTEXITCODE
+    # Arbeitsordner = Quellordner, nicht der des Aufrufers
+    Push-Location -LiteralPath $source
+    try { $log = & $gitleaks.Source @arguments 2>&1; $exitCode = $LASTEXITCODE } finally { Pop-Location }
     if ($exitCode -ne 0) {
         $tail = @($log | ForEach-Object { "$_" } | Select-Object -Last 5)
-        Stop-Tool 3 (@("Fehler: gitleaks ist mit Exitcode $exitCode fehlgeschlagen, die Prüfung ist nicht aussagekräftig.") + $tail)
+        Exit-Tool 3 (@("Fehler: gitleaks ist mit Exitcode $exitCode fehlgeschlagen, die Prüfung ist nicht aussagekräftig.") + $tail)
     }
-    if (-not (Test-Path -LiteralPath $report -PathType Leaf)) { Stop-Tool 3 'Fehler: gitleaks hat keinen Bericht geschrieben, die Prüfung ist nicht aussagekräftig.' }
+    if (-not (Test-Path -LiteralPath $report -PathType Leaf)) { Exit-Tool 3 'Fehler: gitleaks hat keinen Bericht geschrieben, die Prüfung ist nicht aussagekräftig.' }
     $raw = Get-Content -LiteralPath $report -Raw -Encoding utf8
-    if ([string]::IsNullOrWhiteSpace($raw)) { Stop-Tool 3 'Fehler: Bericht von gitleaks ist leer, die Prüfung ist nicht aussagekräftig.' }
+    if ([string]::IsNullOrWhiteSpace($raw)) { Exit-Tool 3 'Fehler: Bericht von gitleaks ist leer, die Prüfung ist nicht aussagekräftig.' }
     try { $parsed = $raw | ConvertFrom-Json -NoEnumerate }
-    catch { Stop-Tool 3 'Fehler: Bericht von gitleaks ist kein gültiges JSON, die Prüfung ist nicht aussagekräftig.' }
+    catch { Exit-Tool 3 'Fehler: Bericht von gitleaks ist kein gültiges JSON, die Prüfung ist nicht aussagekräftig.' }
     # gitleaks schreibt immer ein JSON-Array; '{}', 'null' oder eine Zahl sind kein sauberer Lauf.
-    if ($parsed -isnot [array]) { Stop-Tool 3 'Fehler: Bericht von gitleaks ist kein JSON-Array, die Prüfung ist nicht aussagekräftig.' }
+    if ($parsed -isnot [array]) { Exit-Tool 3 'Fehler: Bericht von gitleaks ist kein JSON-Array, die Prüfung ist nicht aussagekräftig.' }
     $findings = @($parsed)
 } finally {
+    foreach ($name in $savedEnv.Keys) { Set-Item -LiteralPath "Env:$name" -Value $savedEnv[$name] }
     Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $scope = switch ($mode) { 'staged' { 'vorgemerkte Änderungen' } 'range' { "Commits $Range" } 'path' { "Ordner $source" } }
-$ruleInfo = if ($config) { "Konfiguration $config" } else { 'gitleaks-Standardregeln (keine .gitleaks.toml gefunden)' }
-if ($findings.Count -eq 0) { Stop-Tool 0 "Keine Funde ($scope; $ruleInfo)." }
+$ruleInfo = if ($config) { "Konfiguration $config" } else { 'gitleaks-Standardregeln (keine .gitleaks.toml gefunden, GITLEAKS_*-Umgebungsvariablen ignoriert)' }
+if ($findings.Count -eq 0) { Exit-Tool 0 "Keine Funde ($scope; $ruleInfo)." }
 
 # Nur Fundstelle ausgeben, nie Secret oder Match.
 $lines = @("$($findings.Count) Fund(e) in $scope ($ruleInfo). Nicht committen: Datei bereinigen oder aus dem Staging nehmen.")
@@ -140,4 +181,4 @@ foreach ($finding in $findings) {
     if ($finding.PSObject.Properties['Commit'] -and $finding.Commit) { $commit = " Commit $("$($finding.Commit)".Substring(0, [Math]::Min(7, "$($finding.Commit)".Length)))" }
     $lines += "  ${file}:$($finding.StartLine) Regel $($finding.RuleID)$commit"
 }
-Stop-Tool 1 $lines
+Exit-Tool 1 $lines
