@@ -260,7 +260,7 @@ function Invoke-GhWriteAndVerify {
         if (-not (Test-GhTextIdentical -Expected ([string]$Expect[$path]) -Actual ([string]$actual))) { $path }
     }
     $url = [string](Get-GhProperty $read.Data 'html_url')
-    # Labels: GitHub verwirft sie ohne Meldung (kein Push-Recht, unbekannter Name). Alle gesendeten müssen zurückkommen.
+    # Labels: GitHub verwirft sie ohne Meldung, z. B. ohne Push-Recht (docs.github.com, Create an issue). Alle gesendeten müssen zurückkommen.
     $have = @(@(Get-GhProperty $read.Data 'labels') | Where-Object { $null -ne $_ } | ForEach-Object { [string](Get-GhProperty $_ 'name') })
     $lost = @($ExpectLabels | Where-Object { $_ -and ($have -inotcontains $_.Trim()) })
     if ($lost) { $differs = @($differs) + "labels fehlen: $($lost -join ', ')" }
