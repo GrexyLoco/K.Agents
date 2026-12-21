@@ -86,6 +86,17 @@ Describe 'Invoke-GitleaksScan (#364)' {
             $r.Summary | Should -Match ([regex]::Escape($script:Shas[0].Substring(0, 7)))
         }
 
+        It 'pull_request: Warnungen von git auf stderr verfaelschen die Commit-Zaehlung nicht (kein Exit 1)' {
+            # GIT_TRACE schreibt Zeilen auf stderr; sie duerfen nicht in den Zaehlwert gelangen
+            $env:GIT_TRACE = '1'
+            try {
+                $r = Invoke-Scan -Arguments @{ EventName = 'pull_request'; BaseSha = $script:Shas[0]; HeadSha = $script:Shas[2] }
+            } finally {
+                Remove-Item Env:GIT_TRACE -ErrorAction SilentlyContinue
+            }
+            $r.ExitCode | Should -Be 0
+            $r.Summary | Should -Match 'Geprüfte Commits.*\b2\b'
+        }
         It 'push: scannt before..sha inkl. Merge-Commits' {
             $r = Invoke-Scan -Arguments @{ EventName = 'push'; Before = $script:Shas[1]; Sha = $script:Shas[2] }
             $r.ExitCode | Should -Be 0

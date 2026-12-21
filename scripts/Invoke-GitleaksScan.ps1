@@ -83,9 +83,13 @@ switch ($EventName) {
 $commitCount = $null
 if ($mode -eq 'git') {
     # Prüft nebenbei, dass der Bereich existiert: gitleaks selbst meldet unbekannte SHAs nicht als Fehler.
-    $counted = & git -C $RepoPath rev-list --count $range 2>&1
-    if ($LASTEXITCODE -ne 0) { Stop-Scan "Commit-Bereich '$range' nicht lesbar: $($counted -join ' ')" }
-    $commitCount = [int]("$counted".Trim())
+    # Nur stdout lesen: Warnungen auf stderr dürfen den Zählwert nicht verfälschen.
+    $counted = & git -C $RepoPath rev-list --count $range 2>$null
+    if ($LASTEXITCODE -ne 0) { Stop-Scan "Commit-Bereich '$range' nicht lesbar." }
+    $commitCount = 0
+    if (-not [int]::TryParse(("$counted").Trim(), [ref] $commitCount)) {
+        Stop-Scan "git rev-list lieferte keine Zahl für '$range', die Prüfung ist nicht aussagekräftig."
+    }
 }
 
 if (Test-Path -LiteralPath $ReportPath) { Remove-Item -LiteralPath $ReportPath -Force }
