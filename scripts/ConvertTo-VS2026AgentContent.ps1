@@ -41,6 +41,58 @@ $script:VS2026DropTools = @(
 # Endungen der Dateien in kopierten Skills, in denen der Platzhalter ersetzt wird.
 $script:VS2026TextExtensions = @('.md', '.txt', '.json', '.yml', '.yaml', '.ps1', '.psm1', '.psd1', '.xml', '.csv')
 
+function Resolve-VS2026LinkedPath {
+    <#
+    .SYNOPSIS
+        Loest Links (Junctions, symbolische Links) in einem Pfad zu ihrem echten Ziel auf (#375).
+
+    .DESCRIPTION
+        Jeder vorhandene Abschnitt wird von der Wurzel an geprueft: Der gefaehrliche Link sitzt oft
+        auf einem uebergeordneten Ordner, waehrend 'tools' selbst noch fehlt. Relative Linkziele
+        werden gegen den Ordner des Links gerechnet, Ketten von Links werden verfolgt (mit Obergrenze
+        gegen Zyklen). Nicht vorhandene Restabschnitte bleiben unveraendert. Laesst sich ein
+        vorhandener Abschnitt nicht aufloesen, bricht die Funktion mit einem Fehler ab.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    $maxLinks = 40
+    $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $links = 0
+    $resolved = [System.IO.Path]::GetPathRoot($Path)
+    $pending = [System.Collections.Generic.Queue[string]]::new(
+        [string[]]@($Path.Substring($resolved.Length).Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)))
+
+    while ($pending.Count -gt 0) {
+        $segment = $pending.Dequeue()
+        $candidate = Join-Path $resolved $segment
+        try {
+            $target = [System.IO.FileInfo]::new($candidate).LinkTarget
+        } catch {
+            throw "Pfad laesst sich nicht aufloesen (Link-Pruefung): $candidate ($($_.Exception.Message))"
+        }
+        if (-not $target) {
+            $resolved = $candidate
+            continue
+        }
+
+        $links++
+        if ($links -gt $maxLinks) {
+            throw "Pfad laesst sich nicht aufloesen (mehr als $maxLinks Links, Zyklus?): $Path"
+        }
+        $target = [System.IO.Path]::GetFullPath($target, $resolved)
+        $targetRoot = [System.IO.Path]::GetPathRoot($target)
+        $rest = @($target.Substring($targetRoot.Length).Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)) + @($pending)
+        $resolved = $targetRoot
+        $pending = [System.Collections.Generic.Queue[string]]::new([string[]]$rest)
+    }
+    return [System.IO.Path]::TrimEndingDirectorySeparator($resolved)
+}
+
 function Resolve-VS2026ToolsPath {
     <#
     .SYNOPSIS
@@ -49,7 +101,9 @@ function Resolve-VS2026ToolsPath {
     .DESCRIPTION
         Relative Pfade (./tools) werden gegen den aktuellen Ordner aufgeloest. Der Ordner muss
         'tools' heissen. Liegt der Pfad auf oder in der Repo-Quelle der Werkzeuge (oder
-        umgekehrt), bricht die Funktion ab: Sonst wuerde die Quelle geloescht.
+        umgekehrt), bricht die Funktion ab: Sonst wuerde die Quelle geloescht. Verglichen werden
+        die Pfade mit aufgeloesten Links (Resolve-VS2026LinkedPath, #375); zurueckgegeben wird der
+        Pfad, den der Nutzer gemeint hat.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -67,11 +121,13 @@ function Resolve-VS2026ToolsPath {
 
     if ($SourcePath) {
         $source = [System.IO.Path]::TrimEndingDirectorySeparator($PSCmdlet.GetUnresolvedProviderPathFromPSPath($SourcePath))
+        $realFull = Resolve-VS2026LinkedPath -Path $full
+        $realSource = Resolve-VS2026LinkedPath -Path $source
         $comparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
         $separator = [string][System.IO.Path]::DirectorySeparatorChar
-        if ($full.Equals($source, $comparison) -or
-            ($full + $separator).StartsWith($source + $separator, $comparison) -or
-            ($source + $separator).StartsWith($full + $separator, $comparison)) {
+        if ($realFull.Equals($realSource, $comparison) -or
+            ($realFull + $separator).StartsWith($realSource + $separator, $comparison) -or
+            ($realSource + $separator).StartsWith($realFull + $separator, $comparison)) {
             throw "ToolsPath darf nicht die Werkzeug-Quelle des Repos sein oder sie enthalten: $full"
         }
     }
