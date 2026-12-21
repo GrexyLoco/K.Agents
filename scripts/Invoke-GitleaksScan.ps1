@@ -71,16 +71,14 @@ if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { Stop-Scan "Konfi
 # gitleaks liest .gitleaksignore immer aus dem Quellordner, auch mit --gitleaks-ignore-path (gemessen,
 # 8.30.0). Ausnahmen gehören nur in .gitleaks.toml; eine .gitleaksignore würde Funde still unterdrücken.
 # Geprüft wird der Repo-Ordner (rekursiv, ohne .git) und der Arbeitsordner des Aufrufs (flach, -Force): gitleaks
-# liest dort ebenfalls. In der CI ist RepoPath = Arbeitsordner, dann gibt es nur die eine Prüfung.
+# liest dort ebenfalls. In der CI ist RepoPath = Arbeitsordner: die Prüfung stoppt am ersten Fund, es gibt keine
+# doppelte Meldung und keinen zweiten gitleaks-Lauf.
 $ignoreFile = Get-ChildItem -LiteralPath $RepoPath -Recurse -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } | Select-Object -First 1
 if ($ignoreFile) { Stop-Scan "Eine .gitleaksignore ist nicht erlaubt ($([IO.Path]::GetRelativePath($RepoPath, $ignoreFile.FullName))): Ausnahmen gehören nur in .gitleaks.toml." }
 $callerDir = (Get-Location).ProviderPath
-$repoFull = if ([IO.Path]::IsPathRooted($RepoPath)) { $RepoPath } else { Join-Path $callerDir $RepoPath }
-if (-not [string]::Equals((ConvertTo-NormalizedPath $repoFull), (ConvertTo-NormalizedPath $callerDir), $pathComparison)) {
-    $callerIgnore = Get-ChildItem -LiteralPath $callerDir -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($callerIgnore) { Stop-Scan "Eine .gitleaksignore ist nicht erlaubt (im Arbeitsordner $callerDir): Ausnahmen gehören nur in .gitleaks.toml." }
-}
+$callerIgnore = Get-ChildItem -LiteralPath $callerDir -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($callerIgnore) { Stop-Scan "Eine .gitleaksignore ist nicht erlaubt (im Arbeitsordner $callerDir): Ausnahmen gehören nur in .gitleaks.toml." }
 
 $mode = $null
 $range = $null

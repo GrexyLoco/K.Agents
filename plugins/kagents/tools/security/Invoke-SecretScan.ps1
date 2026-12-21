@@ -98,6 +98,8 @@ if ($mode -eq 'path') {
 # nur flach: gitleaks liest dort nach --gitleaks-ignore-path (leer) nichts mehr, eine tiefe Suche wäre langsam.
 # In einem Git-Repo kommt die Dateiliste von git (schnell, ohne .git und ohne ignorierte Ordner wie node_modules);
 # außerhalb von Git oder bei einem Fehler von git bleibt es bei der rekursiven Suche (im Zweifel ablehnen).
+# Die git-Suche in verschachtelten Ordnern ist Absicherung zusätzlich: gitleaks liest .gitleaksignore nur aus dem
+# Quellordner (und --gitleaks-ignore-path); das CI-Skript sucht strenger.
 function Find-IgnoreFile {
     param([string] $Folder)
     if ($git) {
@@ -127,7 +129,8 @@ foreach ($root in $roots) {
     if (-not $hit) { $hit = Find-IgnoreFileFlat $root }
     if ($hit) { break }
 }
-if (-not $hit -and -not @($roots | Where-Object { Test-SamePath $_ $callerDir })) { $hit = Find-IgnoreFileFlat $callerDir }
+# Arbeitsordner immer flach prüfen (billig, auch bei Groß-/Kleinschreibung auf Windows sicher)
+if (-not $hit) { $hit = Find-IgnoreFileFlat $callerDir }
 if ($hit) {
     Exit-Tool 2 "Abgebrochen: '$hit' ist nicht erlaubt: gitleaks liest sie und würde Funde still unterdrücken. Ausnahmen gehören nur in .gitleaks.toml."
 }

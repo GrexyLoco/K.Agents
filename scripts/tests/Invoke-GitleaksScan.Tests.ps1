@@ -39,8 +39,9 @@ BeforeAll {
         Set-Content -LiteralPath $state -Value (ConvertTo-Json -InputObject $Fake -Depth 8) -Encoding utf8NoBOM
         $env:KAGENTS_FAKE_GITLEAKS_STATE = $state
         $savedCwd = [Environment]::CurrentDirectory
-        if ($Cwd) { [Environment]::CurrentDirectory = $Cwd; Push-Location -LiteralPath $Cwd } # Kindprozess erbt den Prozess-Arbeitsordner
+        $pushed = $false
         try {
+            if ($Cwd) { Push-Location -LiteralPath $Cwd; $pushed = $true; [Environment]::CurrentDirectory = $Cwd } # Kindprozess erbt den Prozess-Arbeitsordner
             $params = @{ GitleaksPath = $script:FakePath; ConfigPath = $script:Config; RepoPath = $script:Repo; ReportPath = $report; SummaryPath = $summary }
             foreach ($key in $Arguments.Keys) { $params[$key] = $Arguments[$key] }
             $argList = @('-NoProfile', '-File', $script:ScriptPath)
@@ -48,7 +49,7 @@ BeforeAll {
             $out = & $script:Pwsh @argList 2>&1 | ForEach-Object { "$_" }
             $code = $LASTEXITCODE
         } finally {
-            if ($Cwd) { Pop-Location }
+            if ($pushed) { Pop-Location }
             [Environment]::CurrentDirectory = $savedCwd
             Remove-Item Env:KAGENTS_FAKE_GITLEAKS_STATE -ErrorAction SilentlyContinue
         }
@@ -193,7 +194,7 @@ Describe 'Invoke-GitleaksScan (#364)' {
             $r.Calls.Count | Should -Be 0
         }
 
-        It 'Arbeitsordner = RepoPath in anderer Schreibweise (abschließender Trenner): .gitleaksignore wird nur einmal gemeldet' {
+        It 'Arbeitsordner = RepoPath in anderer Schreibweise (abschließender Trenner): .gitleaksignore wird abgelehnt (Schutznetz, Vergleich siehe Pfadnormalisierung)' {
             $src = Join-Path $TestDrive 'gleicher-ordner'
             New-Item -ItemType Directory -Path $src | Out-Null
             Set-Content -LiteralPath (Join-Path $src '.gitleaksignore') -Value 'x:y:z:1'
@@ -206,6 +207,33 @@ Describe 'Invoke-GitleaksScan (#364)' {
         }
     }
 
+    Context 'Pfadnormalisierung (ConvertTo-NormalizedPath, aus dem Skript geladen)' {
+        BeforeAll {
+            $script:ScriptUnderTest = $script:ScriptPath
+        # Helfer per AST aus dem Skript holen (kein Nachbau im Test): $pathComparison und die genannten Funktionen
+        $parsed = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptUnderTest, [ref]$null, [ref]$null)
+        $pieces = @($parsed.FindAll({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$pathComparison') -or ($n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('ConvertTo-NormalizedPath')) }, $true))
+        $pieces.Count | Should -Be (1 + @('ConvertTo-NormalizedPath').Count)
+        . ([scriptblock]::Create(($pieces | ForEach-Object { $_.Extent.Text }) -join "`n"))        }
+
+        It 'Wurzelordner behält den Trenner (C:\ bzw. /), nicht "C:" oder leer' {
+            $root = [IO.Path]::GetPathRoot($TestDrive)
+            ConvertTo-NormalizedPath $root | Should -Be $root
+        }
+
+        It 'abschließender Trenner entfällt bei einem Ordner, der keine Wurzel ist' {
+            ConvertTo-NormalizedPath ($TestDrive + [IO.Path]::DirectorySeparatorChar) | Should -Be (ConvertTo-NormalizedPath $TestDrive)
+            ConvertTo-NormalizedPath ($TestDrive + [IO.Path]::DirectorySeparatorChar) | Should -Not -Match '[\\/]$'
+        }
+
+        It 'Vergleich ignoriert die Groß-/Kleinschreibung unter Windows' -Skip:(-not $IsWindows) {
+            [string]::Equals((ConvertTo-NormalizedPath $TestDrive.ToUpperInvariant()), (ConvertTo-NormalizedPath $TestDrive.ToLowerInvariant()), $pathComparison) | Should -BeTrue
+        }
+
+        It 'Vergleich unterscheidet die Groß-/Kleinschreibung außerhalb von Windows' -Skip:$IsWindows {
+            [string]::Equals('/a/B', '/a/b', $pathComparison) | Should -BeFalse
+        }
+    }
     Context 'Ergebnis' {
         It 'Fund: Exitcode 1, Zusammenfassung nennt Datei, Zeile, Regel und Commit, nicht das Geheimnis' {
             $finding = $script:Finding.Clone()

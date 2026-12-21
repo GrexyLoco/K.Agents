@@ -328,7 +328,7 @@ Describe 'Invoke-SecretScan leere Werte, Umgebung, Arbeitsordner' {
         $run.Calls.Count | Should -Be 0
     }
 
-    It 'Arbeitsordner = -Path in anderer Schreibweise (abschließender Trenner): .gitleaksignore wird genau einmal gemeldet' {
+    It 'Arbeitsordner = -Path in anderer Schreibweise (abschließender Trenner): .gitleaksignore wird abgelehnt (Schutznetz, Vergleich siehe Pfadnormalisierung)' {
         $dir = Join-Path $TestDrive 'ign-variant'
         New-Item -ItemType Directory -Path $dir | Out-Null
         Set-Content -LiteralPath (Join-Path $dir '.gitleaksignore') -Value 'x'
@@ -336,7 +336,6 @@ Describe 'Invoke-SecretScan leere Werte, Umgebung, Arbeitsordner' {
         if ($IsWindows) { $variant = $variant.ToUpperInvariant() }
         $run = Invoke-Tool -Cwd $dir -Arguments @('-Path', $variant)
         $run.Exit | Should -Be 2
-        ([regex]::Matches($run.Output, 'ist nicht erlaubt')).Count | Should -Be 1
         $run.Calls.Count | Should -Be 0
     }
 
@@ -453,5 +452,38 @@ Describe 'Invoke-SecretScan Betriebsart und Fehler' {
 
     It 'leeres JSON-Array ist sauber: Exitcode 0' {
         (Invoke-Tool -Cwd (New-Repo 'emptyarr') -State @{ reportRaw = '[]' } -Arguments @()).Exit | Should -Be 0
+    }
+}
+
+Describe 'Invoke-SecretScan Pfadnormalisierung (ConvertTo-NormalizedPath, Test-SamePath, aus dem Skript geladen)' {
+    BeforeAll {
+        $script:ScriptUnderTest = $script:Tool
+        # Helfer per AST aus dem Skript holen (kein Nachbau im Test): $pathComparison und die genannten Funktionen
+        $parsed = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptUnderTest, [ref]$null, [ref]$null)
+        $pieces = @($parsed.FindAll({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$pathComparison') -or ($n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('ConvertTo-NormalizedPath', 'Test-SamePath')) }, $true))
+        $pieces.Count | Should -Be (1 + @('ConvertTo-NormalizedPath', 'Test-SamePath').Count)
+        . ([scriptblock]::Create(($pieces | ForEach-Object { $_.Extent.Text }) -join "`n"))    }
+
+    It 'Wurzelordner behält den Trenner (C:\ bzw. /), nicht "C:" oder leer' {
+        $root = [System.IO.Path]::GetPathRoot($TestDrive)
+        ConvertTo-NormalizedPath $root | Should -Be $root
+        Test-SamePath $root $root | Should -BeTrue
+    }
+
+    It 'abschließender Trenner entfällt bei einem Ordner, der keine Wurzel ist' {
+        ConvertTo-NormalizedPath ($TestDrive + [System.IO.Path]::DirectorySeparatorChar) | Should -Not -Match '[\\/]$'
+        Test-SamePath ($TestDrive + [System.IO.Path]::DirectorySeparatorChar) $TestDrive | Should -BeTrue
+    }
+
+    It 'verschiedene Ordner sind nicht gleich' {
+        Test-SamePath $TestDrive (Join-Path $TestDrive 'sub') | Should -BeFalse
+    }
+
+    It 'Groß-/Kleinschreibung wird unter Windows ignoriert' -Skip:(-not $IsWindows) {
+        Test-SamePath $TestDrive.ToUpperInvariant() $TestDrive.ToLowerInvariant() | Should -BeTrue
+    }
+
+    It 'Groß-/Kleinschreibung zählt außerhalb von Windows' -Skip:$IsWindows {
+        Test-SamePath '/tmp/A' '/tmp/a' | Should -BeFalse
     }
 }
