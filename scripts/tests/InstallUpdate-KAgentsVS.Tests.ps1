@@ -2,6 +2,34 @@
 Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
+BeforeAll {
+    # Gemeinsame Helfer fuer alle Describe-Bloecke dieser Datei
+    function script:Get-RelativeFileList {
+        param([Parameter(Mandatory)][string]$Root)
+        @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
+            ForEach-Object { [System.IO.Path]::GetRelativePath($Root, $_.FullName) } | Sort-Object)
+    }
+
+    # -WhatIf meldet ueber den Host ("What If: ..."), das laesst sich im selben Prozess nicht
+    # umleiten (*>&1 faengt es nicht). Deshalb laeuft der Aufruf in einem Kindprozess (derselbe pwsh);
+    # seine Ausgabe wird zurueckgegeben und kann geprueft werden. Bool-Werte sind Schalter:
+    # $true wird als blanker Schalter uebergeben, $false entfaellt.
+    function script:Invoke-ScriptWhatIf {
+        param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][hashtable]$Arguments)
+        $list = foreach ($key in $Arguments.Keys) {
+            if ($Arguments[$key] -is [bool]) {
+                if ($Arguments[$key]) { "-$key" }
+            } else {
+                "-$key"
+                [string]$Arguments[$key]
+            }
+        }
+        $output = & ([System.Environment]::ProcessPath) -NoProfile -NonInteractive -File $Path @list -WhatIf -InformationAction Continue 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "WhatIf-Aufruf von $Path endete mit Exitcode ${LASTEXITCODE}: $output" }
+        return $output
+    }
+}
+
 Describe 'Install/Update-KAgentsVS.ps1 - Legacy-Cleanup bei aktivem Plugin' {
 
     BeforeAll {
@@ -15,20 +43,6 @@ Describe 'Install/Update-KAgentsVS.ps1 - Legacy-Cleanup bei aktivem Plugin' {
 
         $script:OriginalUserProfile = $env:USERPROFILE
         $script:OriginalHome = $env:HOME
-
-        # -WhatIf meldet ueber den Host ("What If: ..."), das laesst sich im selben Prozess nicht
-        # umleiten (*>&1 faengt es nicht). Deshalb laeuft der Aufruf in einem Kindprozess; die Ausgabe
-        # des Kindprozesses wird zurueckgegeben und kann geprueft werden.
-        function script:Invoke-ScriptWhatIf {
-            param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][hashtable]$Arguments)
-            $list = foreach ($key in $Arguments.Keys) {
-                "-$key"
-                if ($Arguments[$key] -isnot [bool]) { [string]$Arguments[$key] }
-            }
-            $output = & pwsh -NoProfile -NonInteractive -File $Path @list -WhatIf -InformationAction Continue 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { throw "WhatIf-Aufruf von $Path endete mit Exitcode ${LASTEXITCODE}: $output" }
-            return $output
-        }
     }
 
     AfterAll {
@@ -243,28 +257,8 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
         $script:SkillsSource = Join-Path $script:PluginSource 'skills'
         $script:Placeholder = '${CLAUDE_PLUGIN_ROOT}'
 
-        function script:Get-RelativeFileList {
-            param([Parameter(Mandatory)][string]$Root)
-            @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
-                ForEach-Object { [System.IO.Path]::GetRelativePath($Root, $_.FullName) } | Sort-Object)
-        }
-
         $script:OriginalUserProfile = $env:USERPROFILE
         $script:OriginalHome = $env:HOME
-
-        # -WhatIf meldet ueber den Host ("What If: ..."), das laesst sich im selben Prozess nicht
-        # umleiten (*>&1 faengt es nicht). Deshalb laeuft der Aufruf in einem Kindprozess; die Ausgabe
-        # des Kindprozesses wird zurueckgegeben und kann geprueft werden.
-        function script:Invoke-ScriptWhatIf {
-            param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][hashtable]$Arguments)
-            $list = foreach ($key in $Arguments.Keys) {
-                "-$key"
-                if ($Arguments[$key] -isnot [bool]) { [string]$Arguments[$key] }
-            }
-            $output = & pwsh -NoProfile -NonInteractive -File $Path @list -WhatIf -InformationAction Continue 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { throw "WhatIf-Aufruf von $Path endete mit Exitcode ${LASTEXITCODE}: $output" }
-            return $output
-        }
     }
 
     AfterAll {
@@ -561,12 +555,6 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Links in der Quellpruefung (#
         $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
         $script:RealScripts = Join-Path $script:RepoRoot 'scripts'
         $script:RealPlugin = Join-Path $script:RepoRoot 'plugins' 'kagents'
-
-        function script:Get-RelativeFileList {
-            param([Parameter(Mandatory)][string]$Root)
-            @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
-                ForEach-Object { [System.IO.Path]::GetRelativePath($Root, $_.FullName) } | Sort-Object)
-        }
 
         # Windows: Junction (ohne Adminrechte), sonst symbolischer Link
         function script:New-TestLink {

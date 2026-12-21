@@ -200,4 +200,58 @@ Describe 'Resolve-VS2026LinkedPath und Resolve-VS2026ToolsPath mit Links (#375)'
 
         Resolve-VS2026ToolsPath -ToolsPath (Join-Path $link 'tools') -SourcePath $source | Should -Be (Join-Path $link 'tools')
     }
+
+    It 'loest ein relatives Linkziel gegen den Ordner des Links auf' {
+        $sub = Join-Path $script:Work 'sub'
+        New-Item -ItemType Directory -Path $sub -Force | Out-Null
+        $link = Join-Path $sub 'link'
+        try {
+            # Unter Windows braucht ein Verzeichnis-Symlink Adminrechte oder den Entwicklermodus
+            New-Item -ItemType SymbolicLink -Path $link -Target (Join-Path '..' 'ziel') -ErrorAction Stop | Out-Null
+        } catch {
+            Set-ItResult -Skipped -Because "Symlink nicht erstellbar: $($_.Exception.Message)"
+            return
+        }
+        $script:Links += $link
+
+        Resolve-VS2026LinkedPath -Path (Join-Path $link 'tools') |
+            Should -Be (Join-Path (Resolve-VS2026LinkedPath -Path $script:Target) 'tools')
+    }
+
+    It 'normalisiert . und .. im Pfad' {
+        Resolve-VS2026LinkedPath -Path (Join-Path $script:Target 'a' '..' '.' 'b') |
+            Should -Be (Join-Path (Resolve-VS2026LinkedPath -Path $script:Target) 'b')
+    }
+
+    It 'weist die Quelle auch ueber einen Windows-Kurznamen (8.3) ab' {
+        if (-not $IsWindows) {
+            Set-ItResult -Skipped -Because 'Kurznamen gibt es nur unter Windows'
+            return
+        }
+        $long = Join-Path $script:Work 'ein langer ordnername' 'tools'
+        New-Item -ItemType Directory -Path $long -Force | Out-Null
+        $longParent = Split-Path -Parent $long
+        $short = (& cmd /c "for %I in (`"$longParent`") do @echo %~sI") | Select-Object -First 1
+        if (-not $short -or $short -eq $longParent) {
+            Set-ItResult -Skipped -Because 'Auf diesem Laufwerk gibt es keine 8.3-Kurznamen'
+            return
+        }
+
+        { Resolve-VS2026ToolsPath -ToolsPath (Join-Path $short 'tools') -SourcePath $long } |
+            Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+        { Resolve-VS2026ToolsPath -ToolsPath $long -SourcePath (Join-Path $short 'tools') } |
+            Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+    }
+
+    It 'gleicht die Gross-/Kleinschreibung vorhandener Abschnitte an die Platte an' {
+        $mixed = Join-Path $script:Work 'MiXeD'
+        New-Item -ItemType Directory -Path $mixed -Force | Out-Null
+        if (-not [System.IO.Directory]::Exists((Join-Path $script:Work 'mixed'))) {
+            Set-ItResult -Skipped -Because 'Dateisystem unterscheidet Gross-/Kleinschreibung'
+            return
+        }
+        Resolve-VS2026LinkedPath -Path (Join-Path $script:Work 'mixed' 'tools') |
+            Should -BeExactly (Join-Path (Resolve-VS2026LinkedPath -Path $script:Work) 'MiXeD' 'tools')
+    }
 }
+

@@ -50,7 +50,8 @@ function Resolve-VS2026LinkedPath {
         Jeder vorhandene Abschnitt wird von der Wurzel an geprueft: Der gefaehrliche Link sitzt oft
         auf einem uebergeordneten Ordner, waehrend 'tools' selbst noch fehlt. Relative Linkziele
         werden gegen den Ordner des Links gerechnet, Ketten von Links werden verfolgt (mit Obergrenze
-        gegen Zyklen). Nicht vorhandene Restabschnitte bleiben unveraendert. Laesst sich ein
+        gegen Zyklen). Vorhandene Abschnitte erhalten ihren echten Namen auf der Platte (8.3-Kurznamen,
+        Schreibweise). Nicht vorhandene Restabschnitte bleiben unveraendert. Laesst sich ein
         vorhandener Abschnitt nicht aufloesen, bricht die Funktion mit einem Fehler ab.
     #>
     [CmdletBinding()]
@@ -63,6 +64,7 @@ function Resolve-VS2026LinkedPath {
     $maxLinks = 40
     $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
     $links = 0
+    $Path = [System.IO.Path]::GetFullPath($Path)
     $resolved = [System.IO.Path]::GetPathRoot($Path)
     $pending = [System.Collections.Generic.Queue[string]]::new(
         [string[]]@($Path.Substring($resolved.Length).Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)))
@@ -71,9 +73,28 @@ function Resolve-VS2026LinkedPath {
         $segment = $pending.Dequeue()
         $candidate = Join-Path $resolved $segment
         try {
+            $exists = $false
             $target = [System.IO.FileInfo]::new($candidate).LinkTarget
+            $exists = $target -or [System.IO.Path]::Exists($candidate)
+            if ($exists) {
+                # Echten Namen auf der Platte verwenden: loest 8.3-Kurznamen (Windows) auf und gleicht die
+                # Schreibweise an (Windows, macOS). Platzhalterzeichen im Namen (Linux erlaubt * und ?)
+                # duerfen nie als Suchmuster wirken: dann wird der Elternordner aufgelistet.
+                $entries = @(if ($segment.IndexOfAny([char[]]@('*', '?')) -ge 0) {
+                    @([System.IO.Directory]::GetFileSystemEntries($resolved) |
+                        Where-Object { [System.IO.Path]::GetFileName($_) -ceq $segment })
+                } else {
+                    @([System.IO.Directory]::GetFileSystemEntries($resolved, $segment))
+                })
+            }
         } catch {
             throw "Pfad laesst sich nicht aufloesen (Link-Pruefung): $candidate ($($_.Exception.Message))"
+        }
+        if ($exists) {
+            if ($entries.Count -ne 1) {
+                throw "Pfad laesst sich nicht aufloesen (Abschnitt nicht eindeutig, $($entries.Count) Treffer): $candidate"
+            }
+            $candidate = Join-Path $resolved ([System.IO.Path]::GetFileName($entries[0]))
         }
         if (-not $target) {
             $resolved = $candidate
