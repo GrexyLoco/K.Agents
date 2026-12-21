@@ -8,7 +8,8 @@ Set-StrictMode -Version Latest
 BeforeAll {
     $script:Pwsh = (Get-Process -Id $PID).Path # absolut, damit Tests mit leerem PATH pwsh noch starten
     $script:ScriptPath = Join-Path $PSScriptRoot '..' 'Invoke-GitleaksScan.ps1'
-    $script:FakePath = Join-Path $PSScriptRoot 'Fake-Gitleaks.ps1'
+    # Gemeinsame Attrappe (auch von Invoke-SecretScan.Tests.ps1 genutzt)
+    $script:FakePath = Join-Path $PSScriptRoot '..' '..' 'tests' 'kagents' 'security' 'Fake-Gitleaks.ps1'
     $script:Config = Join-Path ([IO.Path]::GetTempPath()) "gl-cfg-$([guid]::NewGuid().ToString('N')).toml"
     Set-Content -LiteralPath $script:Config -Value '[extend]'
 
@@ -27,7 +28,8 @@ BeforeAll {
     function script:Invoke-Scan {
         param(
             [hashtable]$Fake = @{},
-            [hashtable]$Arguments = @{}
+            [hashtable]$Arguments = @{},
+            [string]$Cwd
         )
         $dir = Join-Path ([IO.Path]::GetTempPath()) "gl-run-$([guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path $dir | Out-Null
@@ -36,6 +38,8 @@ BeforeAll {
         $report = Join-Path $dir 'report.json'
         Set-Content -LiteralPath $state -Value (ConvertTo-Json -InputObject $Fake -Depth 8) -Encoding utf8NoBOM
         $env:KAGENTS_FAKE_GITLEAKS_STATE = $state
+        $savedCwd = [Environment]::CurrentDirectory
+        if ($Cwd) { [Environment]::CurrentDirectory = $Cwd; Push-Location -LiteralPath $Cwd } # Kindprozess erbt den Prozess-Arbeitsordner
         try {
             $params = @{ GitleaksPath = $script:FakePath; ConfigPath = $script:Config; RepoPath = $script:Repo; ReportPath = $report; SummaryPath = $summary }
             foreach ($key in $Arguments.Keys) { $params[$key] = $Arguments[$key] }
@@ -44,6 +48,8 @@ BeforeAll {
             $out = & $script:Pwsh @argList 2>&1 | ForEach-Object { "$_" }
             $code = $LASTEXITCODE
         } finally {
+            if ($Cwd) { Pop-Location }
+            [Environment]::CurrentDirectory = $savedCwd
             Remove-Item Env:KAGENTS_FAKE_GITLEAKS_STATE -ErrorAction SilentlyContinue
         }
         $result = [pscustomobject]@{
@@ -174,6 +180,28 @@ Describe 'Invoke-GitleaksScan (#364)' {
             $r = Invoke-Scan -Arguments @{ EventName = 'push'; Before = ('0' * 40); Sha = $script:Shas[2]; RepoPath = $src }
             $r.ExitCode | Should -Be 2
             $r.Output | Should -Match '::error::.*\.gitleaksignore'
+            $r.Calls.Count | Should -Be 0
+        }
+
+        It 'eine .gitleaksignore nur im Arbeitsordner (nicht im RepoPath): Exitcode 2 (gitleaks liest sie dort)' {
+            $work = Join-Path $TestDrive 'arbeitsordner'
+            New-Item -ItemType Directory -Path $work | Out-Null
+            Set-Content -LiteralPath (Join-Path $work '.gitleaksignore') -Value 'x:y:z:1'
+            $r = Invoke-Scan -Cwd $work -Arguments @{ EventName = 'push'; Before = $script:Shas[0]; Sha = $script:Shas[2] }
+            $r.ExitCode | Should -Be 2
+            $r.Output | Should -Match '::error::.*\.gitleaksignore'
+            $r.Calls.Count | Should -Be 0
+        }
+
+        It 'Arbeitsordner = RepoPath in anderer Schreibweise (abschließender Trenner): .gitleaksignore wird nur einmal gemeldet' {
+            $src = Join-Path $TestDrive 'gleicher-ordner'
+            New-Item -ItemType Directory -Path $src | Out-Null
+            Set-Content -LiteralPath (Join-Path $src '.gitleaksignore') -Value 'x:y:z:1'
+            $variant = $src + [IO.Path]::DirectorySeparatorChar
+            if ($IsWindows) { $variant = $variant.ToUpperInvariant() }
+            $r = Invoke-Scan -Cwd $src -Arguments @{ EventName = 'push'; Before = ('0' * 40); Sha = $script:Shas[2]; RepoPath = $variant }
+            $r.ExitCode | Should -Be 2
+            ([regex]::Matches($r.Output, '::error::')).Count | Should -Be 1
             $r.Calls.Count | Should -Be 0
         }
     }

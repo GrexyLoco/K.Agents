@@ -201,6 +201,7 @@ Describe 'Invoke-SecretScan -Range' {
         @{ Range = '--output=pwned..HEAD' }
         @{ Range = 'HEAD~1..--output=pwned' }
         @{ Range = '--since=2099-01-01..HEAD' }
+        @{ Range = '-x..HEAD' }
         @{ Range = 'HEAD~1...HEAD' }
         @{ Range = 'HEAD~1..HEAD --all' }
         @{ Range = 'a..b..c' }
@@ -210,6 +211,40 @@ Describe 'Invoke-SecretScan -Range' {
         $run.Exit | Should -Be 2
         $run.Calls.Count | Should -Be 0
         Get-ChildItem -LiteralPath $repo -Force | Where-Object Name -Like 'pwned*' | Should -BeNullOrEmpty
+    }
+
+    It 'Revision @{u}: wird aufgelöst, gitleaks bekommt nur die SHAs (Zweig mit Upstream, ein Commit voraus)' {
+        $repo = New-Repo 'range-upstream' -Commits 1
+        $remote = Join-Path $TestDrive 'range-upstream-remote.git'
+        & git init --bare --quiet $remote 2>&1 | Out-Null
+        & git -C $repo remote add origin $remote 2>&1 | Out-Null
+        & git -C $repo push --quiet --set-upstream origin HEAD 2>&1 | Out-Null
+        & git -C $repo -c user.name=t -c user.email=t@example.test commit --allow-empty --quiet -m voraus 2>&1 | Out-Null
+        $head = (& git -C $repo rev-parse HEAD).Trim()
+        $base = (& git -C $repo rev-parse 'HEAD~1').Trim()
+        $run = Invoke-Tool -Cwd $repo -Arguments @('-Range', '@{u}..HEAD')
+        $run.Exit | Should -Be 0
+        $run.Calls.Count | Should -Be 1
+        $call = $run.Calls[0]
+        $call[[array]::IndexOf($call, '--log-opts') + 1] | Should -Be "--diff-merges=first-parent $base..$head"
+        ($call -join ' ') | Should -Not -Match '@\{u\}'
+    }
+
+    It 'Revision @ (kurz für HEAD): HEAD~1..@ wird aufgelöst' {
+        $repo = New-Repo 'range-at' -Commits 2
+        $head = (& git -C $repo rev-parse HEAD).Trim()
+        $base = (& git -C $repo rev-parse 'HEAD~1').Trim()
+        $run = Invoke-Tool -Cwd $repo -Arguments @('-Range', 'HEAD~1..@')
+        $run.Exit | Should -Be 0
+        $call = $run.Calls[0]
+        $call[[array]::IndexOf($call, '--log-opts') + 1] | Should -Be "--diff-merges=first-parent $base..$head"
+    }
+
+    It '@{u}..HEAD ohne Upstream: Exitcode 2 "nicht auflösbar", gitleaks wird nicht gestartet' {
+        $run = Invoke-Tool -Cwd (New-Repo 'range-no-upstream' -Commits 2) -Arguments @('-Range', '@{u}..HEAD')
+        $run.Exit | Should -Be 2
+        $run.Output | Should -Match 'nicht auflösbar'
+        $run.Calls.Count | Should -Be 0
     }
 
     It 'kein Git-Repo: Exitcode 2' {
@@ -261,6 +296,47 @@ Describe 'Invoke-SecretScan leere Werte, Umgebung, Arbeitsordner' {
         Set-Content -LiteralPath (Join-Path $work '.gitleaksignore') -Value 'x'
         $run = Invoke-Tool -Cwd $work -Arguments @('-Path', $dir)
         $run.Exit | Should -Be 2
+        $run.Calls.Count | Should -Be 0
+    }
+
+    It '.gitleaksignore in .git/ führt nicht zum Abbruch (git-Verwaltungsdaten, nie gescannt)' {
+        $repo = New-Repo 'ignore-in-dotgit'
+        New-Item -ItemType Directory -Path (Join-Path $repo '.git' 'info'), (Join-Path $repo '.git' 'x') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo '.git' 'info' '.gitleaksignore') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $repo '.git' 'x' '.gitleaksignore') -Value 'x'
+        $run = Invoke-Tool -Cwd $repo -Arguments @()
+        $run.Exit | Should -Be 0
+        $run.Calls.Count | Should -Be 1
+    }
+
+    It 'per .gitignore ignorierte .gitleaksignore im Wurzelordner: Exitcode 2 (gitleaks liest sie trotzdem)' {
+        $repo = New-Repo 'ignore-ignored'
+        Set-Content -LiteralPath (Join-Path $repo '.gitignore') -Value '.gitleaksignore'
+        Set-Content -LiteralPath (Join-Path $repo '.gitleaksignore') -Value 'x'
+        $run = Invoke-Tool -Cwd $repo -Arguments @()
+        $run.Exit | Should -Be 2
+        $run.Output | Should -Match '\.gitleaksignore'
+        $run.Calls.Count | Should -Be 0
+    }
+
+    It 'nicht ignorierte, ungetrackte .gitleaksignore in einem Unterordner: Exitcode 2 (git-Dateiliste enthält sie)' {
+        $repo = New-Repo 'ignore-untracked-sub'
+        New-Item -ItemType Directory -Path (Join-Path $repo 'tief') | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'tief' '.gitleaksignore') -Value 'x'
+        $run = Invoke-Tool -Cwd $repo -Arguments @()
+        $run.Exit | Should -Be 2
+        $run.Calls.Count | Should -Be 0
+    }
+
+    It 'Arbeitsordner = -Path in anderer Schreibweise (abschließender Trenner): .gitleaksignore wird genau einmal gemeldet' {
+        $dir = Join-Path $TestDrive 'ign-variant'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir '.gitleaksignore') -Value 'x'
+        $variant = $dir + [System.IO.Path]::DirectorySeparatorChar
+        if ($IsWindows) { $variant = $variant.ToUpperInvariant() }
+        $run = Invoke-Tool -Cwd $dir -Arguments @('-Path', $variant)
+        $run.Exit | Should -Be 2
+        ([regex]::Matches($run.Output, 'ist nicht erlaubt')).Count | Should -Be 1
         $run.Calls.Count | Should -Be 0
     }
 

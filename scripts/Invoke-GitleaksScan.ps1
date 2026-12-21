@@ -45,6 +45,14 @@ function Stop-Scan {
     exit 2
 }
 
+# Pfade normalisiert vergleichen: voller Pfad ohne abschließenden Trenner (Wurzeln wie 'C:\' und '/' bleiben heil);
+# Groß-/Kleinschreibung nur unter Windows ignorieren.
+$pathComparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+function ConvertTo-NormalizedPath {
+    param([string]$Value)
+    [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Value))
+}
+
 # Ein Zeilenumbruch im Wert würde die Workflow-Befehle und die Tabelle zerreißen.
 function ConvertTo-SafeCell { param([string]$Text) ($Text -replace '[\r\n|]', ' ').Trim() }
 
@@ -62,9 +70,17 @@ function ConvertTo-WorkflowMessage {
 if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { Stop-Scan "Konfiguration '$ConfigPath' fehlt." }
 # gitleaks liest .gitleaksignore immer aus dem Quellordner, auch mit --gitleaks-ignore-path (gemessen,
 # 8.30.0). Ausnahmen gehören nur in .gitleaks.toml; eine .gitleaksignore würde Funde still unterdrücken.
+# Geprüft wird der Repo-Ordner (rekursiv, ohne .git) und der Arbeitsordner des Aufrufs (flach, -Force): gitleaks
+# liest dort ebenfalls. In der CI ist RepoPath = Arbeitsordner, dann gibt es nur die eine Prüfung.
 $ignoreFile = Get-ChildItem -LiteralPath $RepoPath -Recurse -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } | Select-Object -First 1
 if ($ignoreFile) { Stop-Scan "Eine .gitleaksignore ist nicht erlaubt ($([IO.Path]::GetRelativePath($RepoPath, $ignoreFile.FullName))): Ausnahmen gehören nur in .gitleaks.toml." }
+$callerDir = (Get-Location).ProviderPath
+$repoFull = if ([IO.Path]::IsPathRooted($RepoPath)) { $RepoPath } else { Join-Path $callerDir $RepoPath }
+if (-not [string]::Equals((ConvertTo-NormalizedPath $repoFull), (ConvertTo-NormalizedPath $callerDir), $pathComparison)) {
+    $callerIgnore = Get-ChildItem -LiteralPath $callerDir -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($callerIgnore) { Stop-Scan "Eine .gitleaksignore ist nicht erlaubt (im Arbeitsordner $callerDir): Ausnahmen gehören nur in .gitleaks.toml." }
+}
 
 $mode = $null
 $range = $null
@@ -134,11 +150,11 @@ if ($findings.Count -eq 0) {
 }
 
 $summary += @("- Ergebnis: **$($findings.Count) Fund(e)**", '', '| Datei | Zeile | Regel | Commit |', '|-------|-------|-------|--------|')
-$root = [IO.Path]::GetFullPath($RepoPath).TrimEnd('\', '/')
+$root = ConvertTo-NormalizedPath $RepoPath
 foreach ($f in $findings) {
     $file = ("$($f.File)" -replace '\\', '/')
-    $rootFwd = $root -replace '\\', '/'
-    if ($file.StartsWith("$rootFwd/")) { $file = $file.Substring($rootFwd.Length + 1) }
+    $rootPrefix = ($root -replace '\\', '/').TrimEnd('/') + '/'
+    if ($file.StartsWith($rootPrefix, $pathComparison)) { $file = $file.Substring($rootPrefix.Length) }
     $commit = if ($f.Commit) { "$($f.Commit)".Substring(0, [Math]::Min(7, "$($f.Commit)".Length)) } else { '-' }
     $summary += "| $(ConvertTo-SafeCell $file) | $($f.StartLine) | $(ConvertTo-SafeCell "$($f.RuleID)") | $commit |"
     # Nur Fundstelle, nie Match oder Secret.
