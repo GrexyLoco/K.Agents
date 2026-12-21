@@ -80,6 +80,13 @@ switch ($EventName) {
     default { Stop-Scan "Ereignis '$EventName' wird nicht unterstützt (erwartet: pull_request, push)." }
 }
 
+# Fehlende Programme sind ein Fehler (Exit 2), nie ein Fund (Exit 1): ohne Prüfung endet das Skript mit einer Ausnahme.
+if (-not (Get-Command -Name $GitleaksPath -ErrorAction SilentlyContinue)) {
+    Stop-Scan "gitleaks wurde nicht gefunden ('$GitleaksPath'), die Prüfung ist nicht möglich."
+}
+if (-not (Get-Command -Name git -CommandType Application -ErrorAction SilentlyContinue)) {
+    Stop-Scan 'git wurde nicht gefunden, die Prüfung ist nicht möglich.'
+}
 $commitCount = $null
 if ($mode -eq 'git') {
     # Prüft nebenbei, dass der Bereich existiert: gitleaks selbst meldet unbekannte SHAs nicht als Fehler.
