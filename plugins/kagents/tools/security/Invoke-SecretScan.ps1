@@ -81,14 +81,17 @@ if ($mode -eq 'path') {
 }
 
 # Eine .gitleaksignore würde Funde still unterdrücken (gitleaks liest sie aus dem Arbeitsordner und dem
-# Quellordner). Wie die CI: rekursiv in den geprüften Ordnern außerhalb von .git, dazu der Arbeitsordner des Aufrufers.
-$searchRoots = @($roots) + @($callerDir) | Select-Object -Unique
-foreach ($root in $searchRoots) {
-    $hit = Get-ChildItem -LiteralPath $root -Recurse -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue |
+# Quellordner). Wie die CI: rekursiv in den geprüften Ordnern außerhalb von .git. Der Arbeitsordner des Aufrufers
+# nur flach: gitleaks liest dort nach --gitleaks-ignore-path (leer) nichts mehr, eine tiefe Suche wäre langsam.
+$hits = @(foreach ($root in $roots) {
+    Get-ChildItem -LiteralPath $root -Recurse -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } | Select-Object -First 1
-    if ($hit) {
-        Exit-Tool 2 "Abgebrochen: '$($hit.FullName)' ist nicht erlaubt: gitleaks liest sie und würde Funde still unterdrücken. Ausnahmen gehören nur in .gitleaks.toml."
-    }
+})
+if ($hits.Count -eq 0 -and $callerDir -notin $roots) {
+    $hits = @(Get-ChildItem -LiteralPath $callerDir -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue)
+}
+if ($hits.Count -gt 0) {
+    Exit-Tool 2 "Abgebrochen: '$($hits[0].FullName)' ist nicht erlaubt: gitleaks liest sie und würde Funde still unterdrücken. Ausnahmen gehören nur in .gitleaks.toml."
 }
 
 # --- Bereich (-Range): auflösen, sonst meldet gitleaks fälschlich "keine Funde" -----------------
@@ -96,7 +99,7 @@ $resolvedRange = $null
 if ($mode -eq 'range') {
     if (-not $git) { Exit-Tool 3 'Fehler: git ist nicht installiert.' }
     $shas = foreach ($rev in $rangeParts) {
-        $sha = & $git.Source -C $source rev-parse --verify --quiet --end-of-options "$rev^{commit}" 2>$null
+        $sha = & $git.Source -C $source rev-parse --verify --quiet "$rev^{commit}" 2>$null
         if ($LASTEXITCODE -ne 0 -or -not $sha) {
             $hint = if ($rev -like 'origin/*') { " Branch noch nicht gepusht? Dann -Range <basis>..HEAD verwenden oder -Staged." } else { '' }
             Exit-Tool 2 "Abgebrochen: Revision '$rev' im Bereich '$Range' nicht auflösbar.$hint"
@@ -104,9 +107,13 @@ if ($mode -eq 'range') {
         "$sha".Trim()
     }
     $resolvedRange = "$($shas[0])..$($shas[1])"
-    $counted = & $git.Source -C $source rev-list --count --end-of-options $resolvedRange 2>&1
-    if ($LASTEXITCODE -ne 0) { Exit-Tool 2 "Abgebrochen: Commit-Bereich '$Range' nicht lesbar: $($counted -join ' ')" }
-    if ([int]("$counted".Trim()) -eq 0) { Exit-Tool 0 "Keine Funde: keine Commits im Bereich $Range, nichts zu prüfen." }
+    # Ohne --end-of-options (erst ab neuerem Git): die strenge Prüfung oben lässt kein führendes '-' zu, und die
+    # aufgelösten SHAs beginnen nie mit '-'. Nur stdout lesen, Exitcode prüfen, Zahl per TryParse.
+    $counted = & $git.Source -C $source rev-list --count $resolvedRange 2>$null
+    if ($LASTEXITCODE -ne 0) { Exit-Tool 2 "Abgebrochen: Commit-Bereich '$Range' nicht lesbar." }
+    $commitCount = 0
+    if (-not [int]::TryParse(("$counted").Trim(), [ref] $commitCount)) { Exit-Tool 3 'Fehler: git rev-list lieferte keine Zahl, die Prüfung ist nicht aussagekräftig.' }
+    if ($commitCount -eq 0) { Exit-Tool 0 "Keine Funde: keine Commits im Bereich $Range, nichts zu prüfen." }
 }
 
 # --- gitleaks ---------------------------------------------------------------------------------

@@ -264,6 +264,17 @@ Describe 'Invoke-SecretScan leere Werte, Umgebung, Arbeitsordner' {
         $run.Calls.Count | Should -Be 0
     }
 
+    It '.gitleaksignore in einem fremden Unterordner des Arbeitsordners führt nicht zum Abbruch (nur flach geprüft)' {
+        $work = Join-Path $TestDrive 'ign-flat-work'
+        $dir = Join-Path $work 'target'
+        $other = Join-Path $work 'other'
+        New-Item -ItemType Directory -Path $dir, $other | Out-Null
+        Set-Content -LiteralPath (Join-Path $other '.gitleaksignore') -Value 'x'
+        $run = Invoke-Tool -Cwd $work -Arguments @('-Path', $dir)
+        $run.Exit | Should -Be 0
+        $run.Calls.Count | Should -Be 1
+    }
+
     It 'GITLEAKS_CONFIG aus der Umgebung erreicht gitleaks nicht' {
         $run = Invoke-Tool -Cwd (New-Repo 'envconfig') -Env @{ GITLEAKS_CONFIG = (Join-Path $TestDrive 'boese.toml') } -Arguments @()
         $run.Exit | Should -Be 0
