@@ -119,8 +119,8 @@ Describe 'Invoke-SecretScan -Staged' {
         $run.Exit | Should -Be 0
         $call = $run.Calls[0]
         $cfg = $call[[array]::IndexOf($call, '--config') + 1]
-        (Get-Item -LiteralPath $cfg).Name | Should -Be '.gitleaks.toml'
-        (Get-Item -LiteralPath $cfg).Directory.FullName | Should -Be (Get-Item -LiteralPath $repo).FullName
+        (Get-Item -LiteralPath $cfg -Force).Name | Should -Be '.gitleaks.toml'
+        (Get-Item -LiteralPath $cfg -Force).Directory.FullName | Should -Be (Get-Item -LiteralPath $repo).FullName
     }
 
     It 'ohne .gitleaks.toml: kein --config, Hinweis auf die Standardregeln' {
