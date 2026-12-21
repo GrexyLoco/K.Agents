@@ -410,7 +410,10 @@ Describe 'Invoke-SecretScan -Path' {
         $run = Invoke-Tool -Cwd $TestDrive -State @{ report = @($finding) } -Arguments @('-Path', $dir)
         $run.Exit | Should -Be 1
         $run.Output | Should -Match ([regex]::Escape(($IsWindows ? 'SRC/A.TXT' : 'src/a.txt')) + ':7')
-        $run.Output | Should -Not -BeLike "*$($TestDrive.Replace('\', '/'))*"
+        # Nur die Fundzeile prüfen: die Kopfzeile nennt den Ordner absichtlich vollständig.
+        $findingLine = @(($run.Output -split '\r?\n') | Where-Object { $_ -like '*:7 Regel*' })
+        $findingLine | Should -HaveCount 1
+        $findingLine[0] | Should -Not -BeLike "*$($TestDrive.Replace('\', '/'))*"
     }
 
     It 'Ordner existiert nicht: Exitcode 2' {
