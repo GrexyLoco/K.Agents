@@ -52,3 +52,10 @@ feat(blazor): benutzer-tabelle mit sortierung
 
 Ref #42
 ```
+
+## 1.7 Geheimnisse prüfen
+Vor `git commit`: `& "${CLAUDE_PLUGIN_ROOT}/tools/security/Invoke-SecretScan.ps1" -Staged`
+- Exit 1: nicht committen, Datei bereinigen oder aus dem Staging nehmen.
+- Exit 3 (gitleaks fehlt oder Fehler): User informieren, nicht stillschweigend weitermachen.
+
+`${CLAUDE_PLUGIN_ROOT}` setzt Claude Code beim Laden des Skills ein. In Programmen, die den Platzhalter nicht ersetzen (z. B. Copilot), den Pfad des installierten Plugins verwenden.
