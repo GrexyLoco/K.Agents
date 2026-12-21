@@ -302,16 +302,18 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
             (Join-Path $expectedRoot 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1') | Should -Exist
         }
 
-        It 'entfernt den Erklaersatz zum Platzhalter aus den Skill-Kopien' {
+        It 'laesst in allen kopierten Skills und Agents weder Platzhalter noch Erklaersatz zurueck' {
             & $script:InstallScript @script:Arguments *>&1 | Out-Null
 
-            foreach ($name in 'github-text', 'releaseflow-conflict-fix', 'releaseflow-push', 'releaseflow-train-status') {
-                $text = Get-Content -LiteralPath (Join-Path $script:SkillsPath $name 'SKILL.md') -Raw
-                $text | Should -Not -Match 'setzt Claude Code beim Laden des Skills ein' -Because $name
-                $text | Should -Not -Match 'Pfad des installierten Plugins' -Because $name
+            $copies = @(Get-ChildItem -LiteralPath $script:SkillsPath, $script:AgentsPath -Recurse -File)
+            $copies.Count | Should -BeGreaterThan 0
+            foreach ($file in $copies) {
+                $text = Get-Content -LiteralPath $file.FullName -Raw
+                $text | Should -Not -BeLike "*$($script:Placeholder)*" -Because $file.FullName
+                $text | Should -Not -Match 'setzt Claude Code beim Laden des Skills ein' -Because $file.FullName
+                $text | Should -Not -Match 'Pfad des installierten Plugins' -Because $file.FullName
             }
         }
-
         It 'laesst die Quelldateien im Repo unveraendert' {
             & $script:InstallScript @script:Arguments *>&1 | Out-Null
 

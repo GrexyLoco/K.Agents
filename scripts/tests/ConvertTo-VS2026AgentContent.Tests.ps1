@@ -65,6 +65,17 @@ Describe 'ConvertTo-VS2026PluginRootContent und Get-VS2026PluginRoot (#363)' {
         ConvertTo-VS2026PluginRootContent -Content $content -PluginRoot 'C:/x/kagents' | Should -BeExactly $expected
     }
 
+    It 'entfernt den Erklaersatz auch als letzte Zeile ohne Zeilenumbruch (LF und CRLF)' -ForEach @(
+        @{ Nl = "`n" }
+        @{ Nl = "`r`n" }
+    ) {
+        $sentence = '`${CLAUDE_PLUGIN_ROOT}` setzt Claude Code beim Laden des Skills ein. In Programmen, die den Platzhalter nicht ersetzen (z. B. Copilot), den Pfad des installierten Plugins verwenden.'
+        $content = "# Titel$Nl$Nl$sentence"
+        $result = ConvertTo-VS2026PluginRootContent -Content $content -PluginRoot 'C:/x/kagents'
+        $result | Should -Not -Match 'setzt Claude Code beim Laden des Skills ein'
+        $result | Should -BeExactly "# Titel$Nl$Nl"
+    }
+
     It 'laesst Text ohne Platzhalter unveraendert' {
         ConvertTo-VS2026PluginRootContent -Content "Nur Text`n" -PluginRoot 'C:/x' | Should -BeExactly "Nur Text`n"
     }

@@ -136,7 +136,7 @@ function ConvertTo-VS2026PluginRootContent {
 
     $Content = [regex]::Replace(
         $Content,
-        '(?m)^`\$\{CLAUDE_PLUGIN_ROOT\}` setzt Claude Code beim Laden des Skills ein\.[^\r\n]*\r?\n(?:\r?\n)?',
+        '(?m)^`\$\{CLAUDE_PLUGIN_ROOT\}` setzt Claude Code beim Laden des Skills ein\.[^\r\n]*(?:\r?\n(?:\r?\n)?|\z)',
         '')
     return $Content.Replace('${CLAUDE_PLUGIN_ROOT}', $PluginRoot)
 }
