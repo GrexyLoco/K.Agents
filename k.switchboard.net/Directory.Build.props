@@ -8,6 +8,5 @@
     <LangVersion>preview</LangVersion>
     <RootNamespace>K.Switchboard</RootNamespace>
     <VersionPrefix>1.26.0</VersionPrefix>
-    <VersionSuffix>alpha6</VersionSuffix>
   </PropertyGroup>
 </Project>
