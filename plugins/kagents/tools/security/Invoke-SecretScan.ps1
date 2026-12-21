@@ -223,8 +223,8 @@ if ($findings.Count -eq 0) { Exit-Tool 0 "Keine Funde ($scope; $ruleInfo)." }
 $lines = @("$($findings.Count) Fund(e) in $scope ($ruleInfo). Nicht committen: Datei bereinigen oder aus dem Staging nehmen.")
 foreach ($finding in $findings) {
     $file = "$($finding.File)" -replace '\\', '/'
-    $rootFwd = $source -replace '\\', '/'
-    if ($file.StartsWith("$rootFwd/")) { $file = $file.Substring($rootFwd.Length + 1) }
+    $rootPrefix = ($source -replace '\\', '/').TrimEnd('/') + '/'
+    if ($file.StartsWith($rootPrefix, $pathComparison)) { $file = $file.Substring($rootPrefix.Length) }
     $commit = ''
     if ($finding.PSObject.Properties['Commit'] -and $finding.Commit) { $commit = " Commit $("$($finding.Commit)".Substring(0, [Math]::Min(7, "$($finding.Commit)".Length)))" }
     $lines += "  ${file}:$($finding.StartLine) Regel $($finding.RuleID)$commit"

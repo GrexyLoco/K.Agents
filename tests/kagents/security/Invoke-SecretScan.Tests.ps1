@@ -400,6 +400,19 @@ Describe 'Invoke-SecretScan -Path' {
         $run.Output | Should -Not -BeLike "*$($script:Secret)*"
     }
 
+    It 'Fund: absoluter Dateipfad wird relativ zum Ordner gekürzt, unter Windows auch bei anderer Schreibweise' {
+        $dir = Join-Path $TestDrive 'short-path'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $absolute = Join-Path $dir 'src' 'a.txt'
+        if ($IsWindows) { $absolute = $absolute.ToUpperInvariant() }
+        $finding = Get-Finding
+        $finding['File'] = $absolute
+        $run = Invoke-Tool -Cwd $TestDrive -State @{ report = @($finding) } -Arguments @('-Path', $dir)
+        $run.Exit | Should -Be 1
+        $run.Output | Should -Match ([regex]::Escape(($IsWindows ? 'SRC/A.TXT' : 'src/a.txt')) + ':7')
+        $run.Output | Should -Not -BeLike "*$($TestDrive.Replace('\', '/'))*"
+    }
+
     It 'Ordner existiert nicht: Exitcode 2' {
         (Invoke-Tool -Cwd $TestDrive -Arguments @('-Path', (Join-Path $TestDrive 'gibt-es-nicht'))).Exit | Should -Be 2
     }
@@ -462,7 +475,8 @@ Describe 'Invoke-SecretScan Pfadnormalisierung (ConvertTo-NormalizedPath, Test-S
         $parsed = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptUnderTest, [ref]$null, [ref]$null)
         $pieces = @($parsed.FindAll({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$pathComparison') -or ($n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('ConvertTo-NormalizedPath', 'Test-SamePath')) }, $true))
         $pieces.Count | Should -Be (1 + @('ConvertTo-NormalizedPath', 'Test-SamePath').Count)
-        . ([scriptblock]::Create(($pieces | ForEach-Object { $_.Extent.Text }) -join "`n"))    }
+        . ([scriptblock]::Create(($pieces | ForEach-Object { $_.Extent.Text }) -join "`n"))
+    }
 
     It 'Wurzelordner behält den Trenner (C:\ bzw. /), nicht "C:" oder leer' {
         $root = [System.IO.Path]::GetPathRoot($TestDrive)

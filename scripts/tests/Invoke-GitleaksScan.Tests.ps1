@@ -210,11 +210,12 @@ Describe 'Invoke-GitleaksScan (#364)' {
     Context 'Pfadnormalisierung (ConvertTo-NormalizedPath, aus dem Skript geladen)' {
         BeforeAll {
             $script:ScriptUnderTest = $script:ScriptPath
-        # Helfer per AST aus dem Skript holen (kein Nachbau im Test): $pathComparison und die genannten Funktionen
-        $parsed = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptUnderTest, [ref]$null, [ref]$null)
-        $pieces = @($parsed.FindAll({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$pathComparison') -or ($n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('ConvertTo-NormalizedPath')) }, $true))
-        $pieces.Count | Should -Be (1 + @('ConvertTo-NormalizedPath').Count)
-        . ([scriptblock]::Create(($pieces | ForEach-Object { $_.Extent.Text }) -join "`n"))        }
+            # Helfer per AST aus dem Skript holen (kein Nachbau im Test): $pathComparison und die genannten Funktionen
+            $parsed = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptUnderTest, [ref]$null, [ref]$null)
+            $pieces = @($parsed.FindAll({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$pathComparison') -or ($n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('ConvertTo-NormalizedPath')) }, $true))
+            $pieces.Count | Should -Be (1 + @('ConvertTo-NormalizedPath').Count)
+            . ([scriptblock]::Create(($pieces | ForEach-Object { $_.Extent.Text }) -join "`n"))
+        }
 
         It 'Wurzelordner behält den Trenner (C:\ bzw. /), nicht "C:" oder leer' {
             $root = [IO.Path]::GetPathRoot($TestDrive)
@@ -234,6 +235,7 @@ Describe 'Invoke-GitleaksScan (#364)' {
             [string]::Equals('/a/B', '/a/b', $pathComparison) | Should -BeFalse
         }
     }
+
     Context 'Ergebnis' {
         It 'Fund: Exitcode 1, Zusammenfassung nennt Datei, Zeile, Regel und Commit, nicht das Geheimnis' {
             $finding = $script:Finding.Clone()

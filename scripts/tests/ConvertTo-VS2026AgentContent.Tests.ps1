@@ -253,5 +253,14 @@ Describe 'Resolve-VS2026LinkedPath und Resolve-VS2026ToolsPath mit Links (#375)'
         Resolve-VS2026LinkedPath -Path (Join-Path $script:Work 'mixed' 'tools') |
             Should -BeExactly (Join-Path (Resolve-VS2026LinkedPath -Path $script:Work) 'MiXeD' 'tools')
     }
-}
 
+    It 'behandelt Platzhalterzeichen im Ordnernamen als Literal (nur Linux/macOS)' -Skip:$IsWindows {
+        $wild = Join-Path $script:Work 'a*b'
+        $plain = Join-Path $script:Work 'axb'
+        [System.IO.Directory]::CreateDirectory($wild) | Out-Null
+        [System.IO.Directory]::CreateDirectory($plain) | Out-Null
+        $expected = Join-Path (Resolve-VS2026LinkedPath -Path $script:Work) 'a*b' 'tools'
+        { Resolve-VS2026LinkedPath -Path (Join-Path $wild 'tools') } | Should -Not -Throw
+        Resolve-VS2026LinkedPath -Path (Join-Path $wild 'tools') | Should -BeExactly $expected
+    }
+}

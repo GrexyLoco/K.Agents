@@ -77,9 +77,10 @@ function Resolve-VS2026LinkedPath {
             $target = [System.IO.FileInfo]::new($candidate).LinkTarget
             $exists = $target -or [System.IO.Path]::Exists($candidate)
             if ($exists) {
-                # Echten Namen auf der Platte verwenden: loest 8.3-Kurznamen (Windows) auf und gleicht die
-                # Schreibweise an (Windows, macOS). Platzhalterzeichen im Namen (Linux erlaubt * und ?)
-                # duerfen nie als Suchmuster wirken: dann wird der Elternordner aufgelistet.
+                # 8.3-Kurznamen (Windows) loest GetFullPath oben auf (muss bleiben); die Aufzaehlung hier gleicht
+                # nur die Schreibweise an den Namen auf der Platte an (Windows, macOS) und bricht bei 0 oder
+                # mehr als 1 Treffer ab. Platzhalterzeichen im Namen (Linux erlaubt * und ?) duerfen nie als
+                # Suchmuster wirken: dann wird der Elternordner aufgelistet.
                 $entries = @(if ($segment.IndexOfAny([char[]]@('*', '?')) -ge 0) {
                     @([System.IO.Directory]::GetFileSystemEntries($resolved) |
                         Where-Object { [System.IO.Path]::GetFileName($_) -ceq $segment })
