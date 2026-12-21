@@ -24,11 +24,14 @@ targetRules = ["generic-api-key"]
 paths = ['''k\.switchboard/tests/test_passthrough\.py''']
 regexes = ['''^sk-prod-key-12345$''']
 
-# Gelöschter Skill code-security-review: dasselbe Beispiel steht nur noch in drei alten Commits (zwei Commits und ein Merge).
+# Gelöschter Skill code-security-review: dasselbe Beispiel steht nur noch in der Git-Historie (drei alte Commits).
+# Der Pfad existiert nicht mehr, daher genügen Pfad UND Inhalt; Commit-Nummern sind nicht nötig. Gemessen mit
+# gitleaks 8.30.0 (#375): ohne Commit-Einschränkung 0 Funde in der vollen Historie (mit --diff-merges=first-parent),
+# ohne diese Ausnahme 3 Funde; ein anderer Schlüssel am selben Pfad und derselbe Platzhalter an anderem Pfad werden
+# weiterhin gemeldet.
 [[allowlists]]
-description = "Platzhalter sk-1234567890 im gelöschten Skill code-security-review (Commits 8f9413c, 6190593 und Merge 7dc0115)"
+description = "Platzhalter sk-1234567890 im gelöschten Skill code-security-review (nur noch in der Git-Historie)"
 condition = "AND"
 targetRules = ["generic-api-key"]
-commits = ["8f9413c270bf8b09a011352a33cdd57255125442", "6190593aaa2e346ad51b82a27a03540222f7b7b7", "7dc01155c09dbef46befd89f9434f6dfe47b3519"]
 paths = ['''plugins/kagents/skills/code-security-review/SKILL\.md''']
 regexes = ['''^sk-1234567890$''']
