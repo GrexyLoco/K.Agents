@@ -76,6 +76,19 @@ Describe 'ConvertTo-VS2026PluginRootContent und Get-VS2026PluginRoot (#363)' {
         $result | Should -BeExactly "# Titel$Nl$Nl"
     }
 
+    It 'Copy-VS2026Skill ersetzt den Platzhalter auch in Punkt-Dateien' {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-dot-$(New-Guid)"
+        try {
+            $src = Join-Path $tmp 'quelle'
+            New-Item -ItemType Directory -Path $src -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $src '.versteckt.md') -Value 'Pfad ${CLAUDE_PLUGIN_ROOT}/tools/a.ps1' -NoNewline
+            $dst = Join-Path $tmp 'ziel'
+            Copy-VS2026Skill -Source $src -Destination $dst -PluginRoot 'C:/x/kagents'
+            Get-Content -LiteralPath (Join-Path $dst '.versteckt.md') -Raw | Should -BeExactly 'Pfad C:/x/kagents/tools/a.ps1'
+        } finally {
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
     It 'laesst Text ohne Platzhalter unveraendert' {
         ConvertTo-VS2026PluginRootContent -Content "Nur Text`n" -PluginRoot 'C:/x' | Should -BeExactly "Nur Text`n"
     }

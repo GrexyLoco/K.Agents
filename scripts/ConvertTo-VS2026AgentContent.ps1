@@ -159,7 +159,7 @@ function Copy-VS2026Skill {
     }
     Copy-Item -LiteralPath $Source -Destination $Destination -Recurse -Force
 
-    foreach ($file in Get-ChildItem -LiteralPath $Destination -Recurse -File) {
+    foreach ($file in Get-ChildItem -LiteralPath $Destination -Recurse -File -Force) {
         if ($file.Extension -cnotin $script:VS2026TextExtensions) { continue }
         $text = Get-Content -LiteralPath $file.FullName -Raw
         if ([string]::IsNullOrEmpty($text) -or -not $text.Contains('${CLAUDE_PLUGIN_ROOT}')) { continue }
