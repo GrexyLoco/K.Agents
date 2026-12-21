@@ -104,7 +104,7 @@ Seit v1.23.0 (#318) sind 49 Skills auf 31 zusammengelegt. Die Inhalte der alten 
 
 ## 1.4 Tools
 
-Ausführbare PowerShell-Scripts für KI-Agenten: deterministische ReleaseFlow-Steuerung und sicheres Schreiben nach GitHub (Skill `github-text`).
+Ausführbare PowerShell-Scripts für KI-Agenten: deterministische ReleaseFlow-Steuerung, sicheres Schreiben nach GitHub (Skill `github-text`) und Geheimnisprüfung vor dem Commit (Skill `conventional-commits`).
 
 | Tool | Beschreibung |
 |------|-------------|
@@ -113,6 +113,7 @@ Ausführbare PowerShell-Scripts für KI-Agenten: deterministische ReleaseFlow-St
 | `github/Set-GhText` | Issue-, PR- und Kommentartext aus einer UTF-8-Datei schreiben, zurücklesen und vergleichen (neu, Kommentar, ersetzen, Zeilen einfügen); prüft Referenzlisten nach der ReleaseFlow-Regel; Phasen-Labels bei `-New -Labels` sind gesperrt (`-ProtectedLabels`) und werden zurückgelesen |
 | `github/Set-GhRelation` | Blocker-Relationen und Labels setzen oder entfernen, idempotent und zurückgelesen; Phasen-Labels sind gesperrt (`-ProtectedLabels`) |
 | `github/GhCommon` | gemeinsamer Code beider Werkzeuge (kein eigener Aufruf) |
+| `security/Invoke-SecretScan` | prüft vorgemerkte Änderungen vor dem Commit mit GitLeaks auf Geheimnisse (Ersatz für die Push Protection); installiert nichts, die Ausgabe nennt nie das Geheimnis |
 
 ## 1.5 Skill-Mechanismus
 

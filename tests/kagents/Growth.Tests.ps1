@@ -27,4 +27,36 @@ Describe 'Measure-Growth' {
             if ($script:Calls % 3 -eq 0) { $time * 10 } else { $time }
         } | Should -BeLessThan 8
     }
+    # Kuenstliche Laufzeiten ohne Warten: kleine Menge 50 ms, grosse (vierfach) 200 ms, also Verhaeltnis 4
+    Context 'Nachmessen bei Ueberschreitung (#362)' {
+        BeforeEach { $script:LargeCalls = 0 }
+        It 'misst einmal nach und gibt das kleinere Verhaeltnis zurueck, wenn nur die erste Messung gestoert war' {
+            # Repeat 3: die ersten drei grossen Laeufe gehoeren zur ersten Messung und dauern scheinbar 600 ms (Verhaeltnis 12)
+            $ratio = Measure-Growth -Count 100 -Repeat 3 -Run {
+                param([int]$Size)
+                if ($Size -lt 400) { return 50.0 }
+                $script:LargeCalls++
+                if ($script:LargeCalls -le 3) { 600.0 } else { 200.0 }
+            } -InformationVariable info
+            $ratio | Should -BeLessThan 8
+            $ratio | Should -Be 4
+            ($info | Where-Object { "$_" -like 'Menge*' }).Count | Should -Be 2
+        }
+        It 'bleibt ueber der Schwelle, wenn auch die zweite Messung darueber liegt' {
+            $ratio = Measure-Growth -Count 100 -Repeat 3 -Run {
+                param([int]$Size)
+                if ($Size -lt 400) { 50.0 } else { 600.0 }
+            }
+            $ratio | Should -BeGreaterOrEqual 8
+        }
+        It 'misst ohne Ueberschreitung nur einmal' {
+            Measure-Growth -Count 100 -Repeat 3 -Run {
+                param([int]$Size)
+                if ($Size -lt 400) { return 50.0 }
+                $script:LargeCalls++
+                200.0
+            } | Should -Be 4
+            $script:LargeCalls | Should -Be 3
+        }
+    }
 }

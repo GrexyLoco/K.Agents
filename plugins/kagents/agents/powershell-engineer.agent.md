@@ -4,7 +4,6 @@ description: "PowerShell Core scripts and modules, GitHub Actions workflows — 
 skills:
   - github-actions-patterns
   - powershell-module-design
-  - releaseflow-coding-patterns
 tools: ['search', 'read', 'edit', 'execute', 'web', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_code_sample_search', 'mcp__plugin_kagents_microsoftdocs__microsoft_docs_fetch', 'mcp__microsoftdocs__microsoft_docs_search', 'mcp__microsoftdocs__microsoft_code_sample_search', 'mcp__microsoftdocs__microsoft_docs_fetch', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_code_sample_search', 'mcp__claude_ai_Microsoft_Learn__microsoft_docs_fetch']
 model: sonnet
 handoffs:
@@ -85,15 +84,7 @@ Diese Regeln sind **niemals** verhandelbar — auch nicht in CI-Scripts:
 
 ## 1.6 ReleaseFlow-Modul-Konventionen
 
-Dieses Ökosystem nutzt K.Actions.ReleaseFlow als Referenzimplementierung. Halte dich an dessen Patterns:
-
-- **Datei-Header:** `#Requires -Version 7.4` an jeder `.ps1`
-- **Strict Mode:** `Set-StrictMode -Version Latest` + `$ErrorActionPreference = 'Stop'`
-- **Modul-Struktur:** `Functions/Public/`, `Functions/Private/`, `Functions/Private/Handlers/`
-- **Dot-Sourcing:** Handlers → Private → Public (Abhängigkeitsrichtung)
-- **Result-Objects:** `[PSCustomObject]@{ Passed = $true; Skipped = $false; Message = '...' }`
-- **GitHub Outputs:** `"name=value" | Out-File -FilePath $env:GITHUB_OUTPUT -Append`
-- **CI-Scripts:** In `.github/scripts/` auslagern, Comment-Based Help pflicht
+In K.Actions.ReleaseFlow gelten dessen Modul-Konventionen (Skill `releaseflow-coding-patterns`); allgemeine Regeln stehen in AGENTS.md 1.3.3 bzw. im Skill `powershell-module-design`.
 
 ## 1.7 MCP-Tools
 
