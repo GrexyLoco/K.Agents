@@ -6,6 +6,7 @@ Set-StrictMode -Version Latest
 # Die gitleaks-CLI ist durch Fake-Gitleaks.ps1 ersetzt; Funde sind vorgefertigtes JSON.
 
 BeforeAll {
+    $script:Pwsh = (Get-Process -Id $PID).Path # absolut, damit Tests mit leerem PATH pwsh noch starten
     $script:ScriptPath = Join-Path $PSScriptRoot '..' 'Invoke-GitleaksScan.ps1'
     $script:FakePath = Join-Path $PSScriptRoot 'Fake-Gitleaks.ps1'
     $script:Config = Join-Path ([IO.Path]::GetTempPath()) "gl-cfg-$([guid]::NewGuid().ToString('N')).toml"
@@ -40,7 +41,7 @@ BeforeAll {
             foreach ($key in $Arguments.Keys) { $params[$key] = $Arguments[$key] }
             $argList = @('-NoProfile', '-File', $script:ScriptPath)
             foreach ($key in $params.Keys) { $argList += @("-$key", $params[$key]) }
-            $out = & pwsh @argList 2>&1 | ForEach-Object { "$_" }
+            $out = & $script:Pwsh @argList 2>&1 | ForEach-Object { "$_" }
             $code = $LASTEXITCODE
         } finally {
             Remove-Item Env:KAGENTS_FAKE_GITLEAKS_STATE -ErrorAction SilentlyContinue
@@ -86,6 +87,37 @@ Describe 'Invoke-GitleaksScan (#364)' {
             $r.Summary | Should -Match ([regex]::Escape($script:Shas[0].Substring(0, 7)))
         }
 
+        It 'pull_request: Warnungen von git auf stderr verfaelschen die Commit-Zaehlung nicht (kein Exit 1)' {
+            # GIT_TRACE schreibt Zeilen auf stderr; sie duerfen nicht in den Zaehlwert gelangen
+            $env:GIT_TRACE = '1'
+            try {
+                $r = Invoke-Scan -Arguments @{ EventName = 'pull_request'; BaseSha = $script:Shas[0]; HeadSha = $script:Shas[2] }
+            } finally {
+                Remove-Item Env:GIT_TRACE -ErrorAction SilentlyContinue
+            }
+            $r.ExitCode | Should -Be 0
+            $r.Summary | Should -Match 'Geprüfte Commits.*\b2\b'
+        }
+        It 'gitleaks nicht gefunden: Exit 2 mit klarer Meldung (nicht Exit 1)' {
+            $r = Invoke-Scan -Arguments @{ EventName = 'pull_request'; BaseSha = $script:Shas[0]; HeadSha = $script:Shas[2]; GitleaksPath = 'gibt-es-nicht-gitleaks-xyz' }
+            $r.ExitCode | Should -Be 2
+            $r.Output | Should -Match 'gitleaks.*nicht'
+        }
+
+        It 'git nicht gefunden: Exit 2 mit klarer Meldung (nicht Exit 1)' {
+            $emptyDir = Join-Path ([IO.Path]::GetTempPath()) "gl-nopath-$([guid]::NewGuid().ToString('N'))"
+            New-Item -ItemType Directory -Path $emptyDir | Out-Null
+            $oldPath = $env:PATH
+            $env:PATH = $emptyDir
+            try {
+                $r = Invoke-Scan -Arguments @{ EventName = 'pull_request'; BaseSha = $script:Shas[0]; HeadSha = $script:Shas[2] }
+            } finally {
+                $env:PATH = $oldPath
+                Remove-Item -LiteralPath $emptyDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            $r.ExitCode | Should -Be 2
+            $r.Output | Should -Match 'git.*nicht'
+        }
         It 'push: scannt before..sha inkl. Merge-Commits' {
             $r = Invoke-Scan -Arguments @{ EventName = 'push'; Before = $script:Shas[1]; Sha = $script:Shas[2] }
             $r.ExitCode | Should -Be 0

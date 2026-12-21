@@ -84,8 +84,8 @@ Describe 'Install/Update-KAgentsVS.ps1 - Legacy-Cleanup bei aktivem Plugin' {
         & $script:InstallScript @script:InstallArguments *>&1 | Out-Null
 
         $source = Join-Path $script:RepoRoot 'plugins' 'kagents' 'skills'
-        $expected = Get-ChildItem -Path $source -Recurse -File | ForEach-Object { [System.IO.Path]::GetRelativePath($source, $_.FullName) } | Sort-Object
-        $actual = Get-ChildItem -Path $script:SkillsPath -Recurse -File | ForEach-Object { [System.IO.Path]::GetRelativePath($script:SkillsPath, $_.FullName) } |
+        $expected = Get-ChildItem -Path $source -Recurse -File -Force | ForEach-Object { [System.IO.Path]::GetRelativePath($source, $_.FullName) } | Sort-Object
+        $actual = Get-ChildItem -Path $script:SkillsPath -Recurse -File -Force | ForEach-Object { [System.IO.Path]::GetRelativePath($script:SkillsPath, $_.FullName) } |
             Where-Object { $_ -notlike 'eigener-skill*' } | Sort-Object
         $actual | Should -Be $expected
         Get-Content -Path (Join-Path $script:SkillsPath 'security-audit' 'SKILL.md') -Raw |
@@ -231,7 +231,7 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
 
         function script:Get-RelativeFileList {
             param([Parameter(Mandatory)][string]$Root)
-            @(Get-ChildItem -LiteralPath $Root -Recurse -File |
+            @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
                 ForEach-Object { [System.IO.Path]::GetRelativePath($Root, $_.FullName) } | Sort-Object)
         }
 
@@ -287,7 +287,7 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
         It 'laesst in kopierten Skills keinen Platzhalter zurueck' {
             & $script:InstallScript @script:Arguments *>&1 | Out-Null
 
-            $left = @(Get-ChildItem -LiteralPath $script:SkillsPath -Recurse -File |
+            $left = @(Get-ChildItem -LiteralPath $script:SkillsPath -Recurse -File -Force |
                 Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -like "*$($script:Placeholder)*" })
             $left | Should -BeNullOrEmpty
         }
@@ -302,16 +302,18 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
             (Join-Path $expectedRoot 'tools' 'releaseflow' 'Get-ReleaseTrain.ps1') | Should -Exist
         }
 
-        It 'entfernt den Erklaersatz zum Platzhalter aus den Skill-Kopien' {
+        It 'laesst in allen kopierten Skills und Agents weder Platzhalter noch Erklaersatz zurueck' {
             & $script:InstallScript @script:Arguments *>&1 | Out-Null
 
-            foreach ($name in 'github-text', 'releaseflow-conflict-fix', 'releaseflow-push', 'releaseflow-train-status') {
-                $text = Get-Content -LiteralPath (Join-Path $script:SkillsPath $name 'SKILL.md') -Raw
-                $text | Should -Not -Match 'setzt Claude Code beim Laden des Skills ein' -Because $name
-                $text | Should -Not -Match 'Pfad des installierten Plugins' -Because $name
+            $copies = @(Get-ChildItem -LiteralPath $script:SkillsPath, $script:AgentsPath -Recurse -File -Force)
+            $copies.Count | Should -BeGreaterThan 0
+            foreach ($file in $copies) {
+                $text = Get-Content -LiteralPath $file.FullName -Raw
+                $text | Should -Not -BeLike "*$($script:Placeholder)*" -Because $file.FullName
+                $text | Should -Not -Match 'setzt Claude Code beim Laden des Skills ein' -Because $file.FullName
+                $text | Should -Not -Match 'Pfad des installierten Plugins' -Because $file.FullName
             }
         }
-
         It 'laesst die Quelldateien im Repo unveraendert' {
             & $script:InstallScript @script:Arguments *>&1 | Out-Null
 
@@ -402,7 +404,7 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
         It 'ersetzt den Platzhalter in Skills und Agents und entfernt den Erklaersatz' {
             & $script:UpdateScript @script:Arguments *>&1 | Out-Null
 
-            $left = @(Get-ChildItem -LiteralPath $script:SkillsPath, $script:AgentsPath -Recurse -File |
+            $left = @(Get-ChildItem -LiteralPath $script:SkillsPath, $script:AgentsPath -Recurse -File -Force |
                 Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -like "*$($script:Placeholder)*" })
             $left | Should -BeNullOrEmpty
             Get-Content -LiteralPath (Join-Path $script:SkillsPath 'github-text' 'SKILL.md') -Raw |
