@@ -201,6 +201,7 @@ Describe 'Invoke-SecretScan -Range' {
         @{ Range = '--output=pwned..HEAD' }
         @{ Range = 'HEAD~1..--output=pwned' }
         @{ Range = '--since=2099-01-01..HEAD' }
+        @{ Range = '-x..HEAD' }
         @{ Range = 'HEAD~1...HEAD' }
         @{ Range = 'HEAD~1..HEAD --all' }
         @{ Range = 'a..b..c' }
@@ -210,6 +211,40 @@ Describe 'Invoke-SecretScan -Range' {
         $run.Exit | Should -Be 2
         $run.Calls.Count | Should -Be 0
         Get-ChildItem -LiteralPath $repo -Force | Where-Object Name -Like 'pwned*' | Should -BeNullOrEmpty
+    }
+
+    It 'Revision @{u}: wird aufgelöst, gitleaks bekommt nur die SHAs (Zweig mit Upstream, ein Commit voraus)' {
+        $repo = New-Repo 'range-upstream' -Commits 1
+        $remote = Join-Path $TestDrive 'range-upstream-remote.git'
+        & git init --bare --quiet $remote 2>&1 | Out-Null
+        & git -C $repo remote add origin $remote 2>&1 | Out-Null
+        & git -C $repo push --quiet --set-upstream origin HEAD 2>&1 | Out-Null
+        & git -C $repo -c user.name=t -c user.email=t@example.test commit --allow-empty --quiet -m voraus 2>&1 | Out-Null
+        $head = (& git -C $repo rev-parse HEAD).Trim()
+        $base = (& git -C $repo rev-parse 'HEAD~1').Trim()
+        $run = Invoke-Tool -Cwd $repo -Arguments @('-Range', '@{u}..HEAD')
+        $run.Exit | Should -Be 0
+        $run.Calls.Count | Should -Be 1
+        $call = $run.Calls[0]
+        $call[[array]::IndexOf($call, '--log-opts') + 1] | Should -Be "--diff-merges=first-parent $base..$head"
+        ($call -join ' ') | Should -Not -Match '@\{u\}'
+    }
+
+    It 'Revision @ (kurz für HEAD): HEAD~1..@ wird aufgelöst' {
+        $repo = New-Repo 'range-at' -Commits 2
+        $head = (& git -C $repo rev-parse HEAD).Trim()
+        $base = (& git -C $repo rev-parse 'HEAD~1').Trim()
+        $run = Invoke-Tool -Cwd $repo -Arguments @('-Range', 'HEAD~1..@')
+        $run.Exit | Should -Be 0
+        $call = $run.Calls[0]
+        $call[[array]::IndexOf($call, '--log-opts') + 1] | Should -Be "--diff-merges=first-parent $base..$head"
+    }
+
+    It '@{u}..HEAD ohne Upstream: Exitcode 2 "nicht auflösbar", gitleaks wird nicht gestartet' {
+        $run = Invoke-Tool -Cwd (New-Repo 'range-no-upstream' -Commits 2) -Arguments @('-Range', '@{u}..HEAD')
+        $run.Exit | Should -Be 2
+        $run.Output | Should -Match 'nicht auflösbar'
+        $run.Calls.Count | Should -Be 0
     }
 
     It 'kein Git-Repo: Exitcode 2' {
@@ -260,6 +295,46 @@ Describe 'Invoke-SecretScan leere Werte, Umgebung, Arbeitsordner' {
         New-Item -ItemType Directory -Path $dir, $work | Out-Null
         Set-Content -LiteralPath (Join-Path $work '.gitleaksignore') -Value 'x'
         $run = Invoke-Tool -Cwd $work -Arguments @('-Path', $dir)
+        $run.Exit | Should -Be 2
+        $run.Calls.Count | Should -Be 0
+    }
+
+    It '.gitleaksignore in .git/ führt nicht zum Abbruch (git-Verwaltungsdaten, nie gescannt)' {
+        $repo = New-Repo 'ignore-in-dotgit'
+        New-Item -ItemType Directory -Path (Join-Path $repo '.git' 'info'), (Join-Path $repo '.git' 'x') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo '.git' 'info' '.gitleaksignore') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $repo '.git' 'x' '.gitleaksignore') -Value 'x'
+        $run = Invoke-Tool -Cwd $repo -Arguments @()
+        $run.Exit | Should -Be 0
+        $run.Calls.Count | Should -Be 1
+    }
+
+    It 'per .gitignore ignorierte .gitleaksignore im Wurzelordner: Exitcode 2 (gitleaks liest sie trotzdem)' {
+        $repo = New-Repo 'ignore-ignored'
+        Set-Content -LiteralPath (Join-Path $repo '.gitignore') -Value '.gitleaksignore'
+        Set-Content -LiteralPath (Join-Path $repo '.gitleaksignore') -Value 'x'
+        $run = Invoke-Tool -Cwd $repo -Arguments @()
+        $run.Exit | Should -Be 2
+        $run.Output | Should -Match '\.gitleaksignore'
+        $run.Calls.Count | Should -Be 0
+    }
+
+    It 'nicht ignorierte, ungetrackte .gitleaksignore in einem Unterordner: Exitcode 2 (git-Dateiliste enthält sie)' {
+        $repo = New-Repo 'ignore-untracked-sub'
+        New-Item -ItemType Directory -Path (Join-Path $repo 'tief') | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'tief' '.gitleaksignore') -Value 'x'
+        $run = Invoke-Tool -Cwd $repo -Arguments @()
+        $run.Exit | Should -Be 2
+        $run.Calls.Count | Should -Be 0
+    }
+
+    It 'Arbeitsordner = -Path in anderer Schreibweise (abschließender Trenner): .gitleaksignore wird abgelehnt (Schutznetz, Vergleich siehe Pfadnormalisierung)' {
+        $dir = Join-Path $TestDrive 'ign-variant'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir '.gitleaksignore') -Value 'x'
+        $variant = $dir + [System.IO.Path]::DirectorySeparatorChar
+        if ($IsWindows) { $variant = $variant.ToUpperInvariant() }
+        $run = Invoke-Tool -Cwd $dir -Arguments @('-Path', $variant)
         $run.Exit | Should -Be 2
         $run.Calls.Count | Should -Be 0
     }
@@ -325,6 +400,22 @@ Describe 'Invoke-SecretScan -Path' {
         $run.Output | Should -Not -BeLike "*$($script:Secret)*"
     }
 
+    It 'Fund: absoluter Dateipfad wird relativ zum Ordner gekürzt, unter Windows auch bei anderer Schreibweise' {
+        $dir = Join-Path $TestDrive 'short-path'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $absolute = Join-Path $dir 'src' 'a.txt'
+        if ($IsWindows) { $absolute = $absolute.ToUpperInvariant() }
+        $finding = Get-Finding
+        $finding['File'] = $absolute
+        $run = Invoke-Tool -Cwd $TestDrive -State @{ report = @($finding) } -Arguments @('-Path', $dir)
+        $run.Exit | Should -Be 1
+        $run.Output | Should -Match ([regex]::Escape(($IsWindows ? 'SRC/A.TXT' : 'src/a.txt')) + ':7')
+        # Nur die Fundzeile prüfen: die Kopfzeile nennt den Ordner absichtlich vollständig.
+        $findingLine = @(($run.Output -split '\r?\n') | Where-Object { $_ -like '*:7 Regel*' })
+        $findingLine | Should -HaveCount 1
+        $findingLine[0] | Should -Not -BeLike "*$($TestDrive.Replace('\', '/'))*"
+    }
+
     It 'Ordner existiert nicht: Exitcode 2' {
         (Invoke-Tool -Cwd $TestDrive -Arguments @('-Path', (Join-Path $TestDrive 'gibt-es-nicht'))).Exit | Should -Be 2
     }
@@ -377,5 +468,39 @@ Describe 'Invoke-SecretScan Betriebsart und Fehler' {
 
     It 'leeres JSON-Array ist sauber: Exitcode 0' {
         (Invoke-Tool -Cwd (New-Repo 'emptyarr') -State @{ reportRaw = '[]' } -Arguments @()).Exit | Should -Be 0
+    }
+}
+
+Describe 'Invoke-SecretScan Pfadnormalisierung (ConvertTo-NormalizedPath, Test-SamePath, aus dem Skript geladen)' {
+    BeforeAll {
+        $script:ScriptUnderTest = $script:Tool
+        # Helfer per AST aus dem Skript holen (kein Nachbau im Test): $pathComparison und die genannten Funktionen
+        $parsed = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptUnderTest, [ref]$null, [ref]$null)
+        $pieces = @($parsed.FindAll({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$pathComparison') -or ($n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('ConvertTo-NormalizedPath', 'Test-SamePath')) }, $true))
+        $pieces.Count | Should -Be (1 + @('ConvertTo-NormalizedPath', 'Test-SamePath').Count)
+        . ([scriptblock]::Create(($pieces | ForEach-Object { $_.Extent.Text }) -join "`n"))
+    }
+
+    It 'Wurzelordner behält den Trenner (C:\ bzw. /), nicht "C:" oder leer' {
+        $root = [System.IO.Path]::GetPathRoot($TestDrive)
+        ConvertTo-NormalizedPath $root | Should -Be $root
+        Test-SamePath $root $root | Should -BeTrue
+    }
+
+    It 'abschließender Trenner entfällt bei einem Ordner, der keine Wurzel ist' {
+        ConvertTo-NormalizedPath ($TestDrive + [System.IO.Path]::DirectorySeparatorChar) | Should -Not -Match '[\\/]$'
+        Test-SamePath ($TestDrive + [System.IO.Path]::DirectorySeparatorChar) $TestDrive | Should -BeTrue
+    }
+
+    It 'verschiedene Ordner sind nicht gleich' {
+        Test-SamePath $TestDrive (Join-Path $TestDrive 'sub') | Should -BeFalse
+    }
+
+    It 'Groß-/Kleinschreibung wird unter Windows ignoriert' -Skip:(-not $IsWindows) {
+        Test-SamePath $TestDrive.ToUpperInvariant() $TestDrive.ToLowerInvariant() | Should -BeTrue
+    }
+
+    It 'Groß-/Kleinschreibung zählt außerhalb von Windows' -Skip:$IsWindows {
+        Test-SamePath '/tmp/A' '/tmp/a' | Should -BeFalse
     }
 }
