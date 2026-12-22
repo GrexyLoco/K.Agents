@@ -35,9 +35,11 @@ function Add-ReleaseUpdateNote {
 
 $note = [IO.File]::ReadAllText($NotePath, [Text.UTF8Encoding]::new($false))
 
-$lines = gh release view $Tag --repo $Repository --json body --jq .body
+# JSON statt --jq: PowerShell zerlegt native Ausgabe an CRLF; das JSON maskiert \r\n und bleibt beim Zusammenfuegen verlustfrei.
+$json = gh release view $Tag --repo $Repository --json body
 if ($LASTEXITCODE -ne 0) { throw "gh release view $Tag ist fehlgeschlagen (Exitcode $LASTEXITCODE)." }
-$body = if ($null -eq $lines) { '' } else { ($lines -join "`n") }
+$parsed = ($json -join "`n") | ConvertFrom-Json
+$body = if ($null -eq $parsed -or $null -eq $parsed.body) { '' } else { [string]$parsed.body }
 
 $newBody = Add-ReleaseUpdateNote -Body $body -Note $note
 if ($newBody -ceq $body) {

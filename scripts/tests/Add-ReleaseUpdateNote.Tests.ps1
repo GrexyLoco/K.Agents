@@ -51,13 +51,13 @@ Describe 'Add-ReleaseUpdateNote (Funktion)' {
 Describe 'Add-ReleaseUpdateNote.ps1 (Skriptteil mit gemocktem gh)' {
     BeforeEach {
         # Zustand der Attrappe: ueber die dynamische Bereichskette sichtbar (kein script:/global:)
-        $ghState = @{ Calls = [System.Collections.Generic.List[string]]::new(); EditedText = $null; GhBody = ''; GhFailOn = '' }
+        $ghState = @{ Calls = [System.Collections.Generic.List[string]]::new(); EditedText = $null; GhBody = ''; GhRaw = $null; GhFailOn = '' }
         function gh {
             $a = $args -join ' '
             $ghState.Calls.Add($a)
             $global:LASTEXITCODE = 0
             if ($ghState.GhFailOn -and $a -like "*$($ghState.GhFailOn)*") { $global:LASTEXITCODE = 1; return }
-            if ($a -like 'release view*') { return $ghState.GhBody }
+            if ($a -like 'release view*') { if ($ghState.GhRaw) { return $ghState.GhRaw }; return @((@{ body = $ghState.GhBody } | ConvertTo-Json) -split "`r?`n") }
             if ($a -like 'release edit*') {
                 $file = $args[($args.IndexOf('--notes-file') + 1)]
                 $ghState.EditedText = [IO.File]::ReadAllText($file)
@@ -72,6 +72,22 @@ Describe 'Add-ReleaseUpdateNote.ps1 (Skriptteil mit gemocktem gh)' {
         @($ghState.Calls | Where-Object { $_ -like 'release edit v1.2.3 --repo o/r --notes-file *' }).Count | Should -Be 1
         $ghState.EditedText | Should -BeLike "*$($script:Marker)*"
         $ghState.EditedText.StartsWith("## Aenderungen`n- eins") | Should -BeTrue
+    }
+
+    It 'behaelt CRLF im Body Byte fuer Byte (Skriptpfad)' {
+        $ghState.GhBody = "## A`r`n- eins`r`n"
+        & $script:ScriptPath -Tag 'v1' -Repository 'o/r' -NotePath $script:NotePath
+        $ghState.EditedText.StartsWith("## A`r`n- eins`n`n---`n`n") | Should -BeTrue
+    }
+
+    It 'schreibt bei leerem oder fehlendem Body nur den Hinweis' -ForEach @(
+        @{ Json = '{ "body": "" }' }
+        @{ Json = '{ "body": null }' }
+    ) {
+        $ghState.GhRaw = $Json -split "`n"
+        & $script:ScriptPath -Tag 'v1' -Repository 'o/r' -NotePath $script:NotePath
+        @($ghState.Calls | Where-Object { $_ -like 'release edit*' }).Count | Should -Be 1
+        $ghState.EditedText | Should -BeExactly $script:Note
     }
 
     It 'ruft nie gh release edit, wenn der Hinweis schon da ist' {
