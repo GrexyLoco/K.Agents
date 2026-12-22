@@ -115,6 +115,74 @@ function Resolve-VS2026LinkedPath {
     return [System.IO.Path]::TrimEndingDirectorySeparator($resolved)
 }
 
+function Test-VS2026PathOverlap {
+    <#
+    .SYNOPSIS
+        Prueft per Textvergleich, ob zwei (bereits aufgeloeste) Pfade gleich sind oder einer im anderen liegt (#379).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$PathA,
+
+        [Parameter(Mandatory)]
+        [string]$PathB
+    )
+
+    $comparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    $separator = [string][System.IO.Path]::DirectorySeparatorChar
+    return ($PathA.Equals($PathB, $comparison) -or
+        ($PathA + $separator).StartsWith($PathB + $separator, $comparison) -or
+        ($PathB + $separator).StartsWith($PathA + $separator, $comparison))
+}
+
+function Test-VS2026ProbeVisible {
+    <#
+    .SYNOPSIS
+        Legt eine Probe-Datei in einem Ordner an und sucht sie unter einer Wurzel (#379).
+
+    .DESCRIPTION
+        Liefert $true, wenn die Probe unter der Wurzel auftaucht (der Ordner ist dann ueber einen zweiten
+        Namen Teil der Wurzel). Anlegen und Loeschen laufen mit .NET und nicht mit New-Item/Remove-Item:
+        Die Aufrufer laufen mit -WhatIf, und $WhatIfPreference wuerde New-Item unterdruecken; die Probe
+        fehlte, die Suche fiele stumm durch. Die Suche folgt keinen Links. Laesst sich die Probe nicht
+        anlegen oder die Wurzel nicht durchsuchen, bricht die Funktion ab (lieber abbrechen als durchlassen).
+        Die Probe wird in jedem Fall wieder geloescht.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ProbeFolder,
+
+        [Parameter(Mandatory)]
+        [string]$SearchRoot
+    )
+
+    $name = ".kagents-toolspath-probe-$([guid]::NewGuid().ToString('N'))"
+    $probe = Join-Path $ProbeFolder $name
+    try {
+        try {
+            [System.IO.File]::WriteAllText($probe, 'kagents toolspath probe')
+        } catch {
+            throw "Quellschutz: Probe-Datei laesst sich nicht anlegen, Abbruch (lieber abbrechen als durchlassen): $probe ($($_.Exception.Message))"
+        }
+        try {
+            $found = @(Get-ChildItem -LiteralPath $SearchRoot -Recurse -Force -Filter $name -ErrorAction Stop)
+        } catch {
+            throw "Quellschutz: Suche nach der Probe-Datei unter '$SearchRoot' ist fehlgeschlagen, Abbruch: $($_.Exception.Message)"
+        }
+        return ($found.Count -gt 0)
+    } finally {
+        try {
+            [System.IO.File]::Delete($probe)
+        } catch {
+            Write-Warning "Probe-Datei laesst sich nicht loeschen, bitte entfernen: $probe ($($_.Exception.Message))"
+        }
+    }
+}
+
 function Resolve-VS2026ToolsPath {
     <#
     .SYNOPSIS
@@ -126,6 +194,23 @@ function Resolve-VS2026ToolsPath {
         umgekehrt), bricht die Funktion ab: Sonst wuerde die Quelle geloescht. Verglichen werden
         die Pfade mit aufgeloesten Links (Resolve-VS2026LinkedPath, #375); zurueckgegeben wird der
         Pfad, den der Nutzer gemeint hat.
+
+        Mit -RepoRoot (die Aufrufer uebergeben immer die Repo-Wurzel) gilt zusaetzlich (#379):
+        1. Textvergleich gegen die Repo-Wurzel in beide Richtungen: ToolsPath darf nicht die Repo-Wurzel
+           sein, nicht darin liegen und sie nicht enthalten (sonst loescht der Installer beliebige
+           Repo-Ordner).
+        2. Probe-Datei gegen einen zweiten Namen ohne Link (subst, eingehaengte Volumes, Bind-Mounts):
+           (a) Probe in ToolsPath (oder, falls es ihn nicht gibt, im naechsten vorhandenen Elternordner)
+           anlegen und unter RepoRoot rekursiv suchen; gefunden -> Abbruch. (b) Existiert ToolsPath:
+           Probe in RepoRoot anlegen und unter ToolsPath suchen; gefunden -> Abbruch. Die Probe heisst
+           '.kagents-toolspath-probe-<Guid>', laeuft auch bei -WhatIf und wird immer geloescht.
+           Laesst sie sich nicht anlegen, bricht die Funktion ab.
+        Ohne -RepoRoot bleibt es bei der Pruefung gegen SourcePath.
+
+        Restrisiko: Eingehaengte Volumes sind nicht durch einen eigenen Test abgedeckt (brauchen
+        Adminrechte, in CI nicht testbar), werden aber vom selben Probe-Mechanismus erfasst. Links
+        innerhalb des Repos werden bei der Suche nicht verfolgt. Der Installer legt kurz eine
+        Probe-Datei in ToolsPath (bzw. dessen Elternordner) und in der Repo-Wurzel an.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -133,7 +218,9 @@ function Resolve-VS2026ToolsPath {
         [Parameter(Mandatory)]
         [string]$ToolsPath,
 
-        [string]$SourcePath
+        [string]$SourcePath,
+
+        [string]$RepoRoot
     )
 
     $full = [System.IO.Path]::TrimEndingDirectorySeparator($PSCmdlet.GetUnresolvedProviderPathFromPSPath($ToolsPath))
@@ -141,16 +228,40 @@ function Resolve-VS2026ToolsPath {
         throw "ToolsPath muss auf einen Ordner namens 'tools' mit uebergeordnetem Ordner zeigen (die Skills rufen <Ordner>/tools/... auf): $ToolsPath"
     }
 
+    $realFull = $null
     if ($SourcePath) {
         $source = [System.IO.Path]::TrimEndingDirectorySeparator($PSCmdlet.GetUnresolvedProviderPathFromPSPath($SourcePath))
         $realFull = Resolve-VS2026LinkedPath -Path $full
         $realSource = Resolve-VS2026LinkedPath -Path $source
-        $comparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
-        $separator = [string][System.IO.Path]::DirectorySeparatorChar
-        if ($realFull.Equals($realSource, $comparison) -or
-            ($realFull + $separator).StartsWith($realSource + $separator, $comparison) -or
-            ($realSource + $separator).StartsWith($realFull + $separator, $comparison)) {
+        if (Test-VS2026PathOverlap -PathA $realFull -PathB $realSource) {
             throw "ToolsPath darf nicht die Werkzeug-Quelle des Repos sein oder sie enthalten: $full"
+        }
+    }
+
+    if ($RepoRoot) {
+        $repo = [System.IO.Path]::TrimEndingDirectorySeparator($PSCmdlet.GetUnresolvedProviderPathFromPSPath($RepoRoot))
+        if (-not $realFull) { $realFull = Resolve-VS2026LinkedPath -Path $full }
+        $realRepo = Resolve-VS2026LinkedPath -Path $repo
+        if (Test-VS2026PathOverlap -PathA $realFull -PathB $realRepo) {
+            throw "ToolsPath darf nicht die Repo-Wurzel sein, darin liegen oder sie enthalten (Quellschutz): $full"
+        }
+
+        # Probe (a): ToolsPath (oder naechster vorhandener Elternordner) liegt ueber einen zweiten Namen im Repo
+        $probeFolder = $full
+        while (-not [System.IO.Directory]::Exists($probeFolder)) {
+            $parent = Split-Path -Parent $probeFolder
+            if (-not $parent -or $parent -ceq $probeFolder) {
+                throw "Quellschutz: kein vorhandener Ordner oberhalb von ToolsPath gefunden, Abbruch: $full"
+            }
+            $probeFolder = $parent
+        }
+        if (Test-VS2026ProbeVisible -ProbeFolder $probeFolder -SearchRoot $repo) {
+            throw "ToolsPath liegt ueber einen zweiten Namen (Laufwerk, Mount) im Repo, Abbruch (Quellschutz): $full"
+        }
+
+        # Probe (b): das Repo liegt ueber einen zweiten Namen in ToolsPath
+        if ([System.IO.Directory]::Exists($full) -and (Test-VS2026ProbeVisible -ProbeFolder $repo -SearchRoot $full)) {
+            throw "Das Repo liegt ueber einen zweiten Namen (Laufwerk, Mount) in ToolsPath, Abbruch (Quellschutz): $full"
         }
     }
     return $full

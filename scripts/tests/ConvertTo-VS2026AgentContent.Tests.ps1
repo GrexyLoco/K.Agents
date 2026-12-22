@@ -324,7 +324,7 @@ Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#37
         $tools = Join-Path $script:Work 'tools'
         $repo = Join-Path $tools 'repo'
         [System.IO.Directory]::CreateDirectory($repo) | Out-Null
-        { Resolve-VS2026ToolsPath -ToolsPath $tools -SourcePath (Join-Path $repo 'plugins' 'kagents' 'tools') -RepoRoot $repo } |
+        { Resolve-VS2026ToolsPath -ToolsPath $tools -RepoRoot $repo } |
             Should -Throw -ExpectedMessage '*Repo-Wurzel*'
     }
 
@@ -350,7 +350,7 @@ Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#37
         script:Get-ProbeLeftover -Folder @($script:Repo, (Split-Path -Parent $tools)) | Should -BeNullOrEmpty
     }
 
-    It 'subst auf plugins/kagents, ToolsPath <L>:\tools -> Abbruch (zweiter Name der Quelle)' -Skip:(-not $IsWindows) {
+    It 'subst auf plugins/kagents, ToolsPath L:\tools -> Abbruch (zweiter Name der Quelle)' -Skip:(-not $IsWindows) {
         $script:Drive = script:Get-FreeDriveLetter
         & subst "$($script:Drive):" (Join-Path $script:Repo 'plugins' 'kagents') | Out-Null
         { Resolve-VS2026ToolsPath -ToolsPath "$($script:Drive):\tools" -SourcePath $script:Source -RepoRoot $script:Repo } |
@@ -358,7 +358,7 @@ Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#37
         script:Get-ProbeLeftover -Folder @("$($script:Drive):\", $script:Repo) | Should -BeNullOrEmpty
     }
 
-    It 'subst auf die Repo-Wurzel, nicht vorhandenes ToolsPath <L>:\tests\kagents\tools -> Abbruch' -Skip:(-not $IsWindows) {
+    It 'subst auf die Repo-Wurzel, nicht vorhandenes ToolsPath L:\...\tools -> Abbruch' -Skip:(-not $IsWindows) {
         $script:Drive = script:Get-FreeDriveLetter
         & subst "$($script:Drive):" $script:Repo | Out-Null
         { Resolve-VS2026ToolsPath -ToolsPath "$($script:Drive):\nirgends\tools" -SourcePath $script:Source -RepoRoot $script:Repo } |
@@ -378,7 +378,7 @@ Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#37
         $old = $WhatIfPreference
         try {
             $WhatIfPreference = $WhatIf
-            { Resolve-VS2026ToolsPath -ToolsPath "$($script:Drive):\tools" -SourcePath (Join-Path $repo 'plugins' 'kagents' 'tools') -RepoRoot $repo } |
+            { Resolve-VS2026ToolsPath -ToolsPath "$($script:Drive):\tools"  -RepoRoot $repo } |
                 Should -Throw -ExpectedMessage '*zweiten Namen*'
         } finally {
             $WhatIfPreference = $old

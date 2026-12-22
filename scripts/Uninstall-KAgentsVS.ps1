@@ -41,7 +41,7 @@ $ErrorActionPreference = 'Stop'
 
 # Nur einen Ordner namens 'tools' entfernen (Schutz vor einem falschen Pfad)
 . (Join-Path $PSScriptRoot 'ConvertTo-VS2026AgentContent.ps1')
-$ToolsPath = Resolve-VS2026ToolsPath -ToolsPath $ToolsPath -SourcePath (Join-Path (Split-Path -Parent $PSScriptRoot) 'plugins' 'kagents' 'tools')
+$ToolsPath = Resolve-VS2026ToolsPath -ToolsPath $ToolsPath -SourcePath (Join-Path (Split-Path -Parent $PSScriptRoot) 'plugins' 'kagents' 'tools') -RepoRoot (Split-Path -Parent $PSScriptRoot)
 
 $scriptRoot = Split-Path -Parent $PSScriptRoot
 $pluginRoot = Join-Path $scriptRoot 'plugins' 'kagents'
