@@ -112,3 +112,155 @@ Describe 'ConvertTo-VS2026PluginRootContent und Get-VS2026PluginRoot (#363)' {
         { Get-VS2026PluginRoot -ToolsPath (Join-Path ([System.IO.Path]::GetTempPath()) 'a' 'werkzeuge') } | Should -Throw
     }
 }
+
+Describe 'Textendungen der Platzhalter-Ersetzung (#375)' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '..' 'ConvertTo-VS2026AgentContent.ps1')
+        $script:PluginSource = Join-Path $PSScriptRoot '..' '..' 'plugins' 'kagents'
+
+        # Liefert Dateien unter den Wurzeln, die den Platzhalter nennen, deren Endung aber nicht in der Liste steht.
+        # Die Liste kommt aus dem Skript ($script:VS2026TextExtensions), nicht aus einer Kopie.
+        function script:Get-PlaceholderFilesWithoutTextExtension {
+            param([Parameter(Mandatory)][string[]]$Root)
+            @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
+                Where-Object { $_.Extension -cnotin $script:VS2026TextExtensions } |
+                Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -like '*${CLAUDE_PLUGIN_ROOT}*' } |
+                ForEach-Object { $_.FullName })
+        }
+    }
+
+    It 'kennt fuer jede Datei in tools und skills mit Platzhalter die Endung' {
+        $roots = @('tools', 'skills') | ForEach-Object { Join-Path $script:PluginSource $_ }
+        Get-PlaceholderFilesWithoutTextExtension -Root $roots | Should -BeNullOrEmpty
+    }
+
+    It 'meldet eine Datei mit Platzhalter, deren Endung fehlt (Probeordner)' {
+        $probe = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-ext-$(New-Guid)"
+        try {
+            New-Item -ItemType Directory -Path $probe -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $probe 'bekannt.md') -Value '${CLAUDE_PLUGIN_ROOT}/tools/a.ps1'
+            Set-Content -LiteralPath (Join-Path $probe 'fehlt.sh') -Value '${CLAUDE_PLUGIN_ROOT}/tools/a.sh'
+            Set-Content -LiteralPath (Join-Path $probe 'ohne-platzhalter.sh') -Value 'nichts'
+            $found = @(Get-PlaceholderFilesWithoutTextExtension -Root $probe)
+            $found | Should -HaveCount 1
+            $found[0] | Should -BeLike '*fehlt.sh'
+        } finally {
+            Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Describe 'Resolve-VS2026LinkedPath und Resolve-VS2026ToolsPath mit Links (#375)' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '..' 'ConvertTo-VS2026AgentContent.ps1')
+        $script:LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+    }
+
+    BeforeEach {
+        $script:Work = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-link-$(New-Guid)"
+        $script:Target = Join-Path $script:Work 'ziel'
+        New-Item -ItemType Directory -Path $script:Target -Force | Out-Null
+        $script:Links = @()
+    }
+
+    AfterEach {
+        # Links zuerst ohne Rekursion entfernen, damit nie ueber einen Link ins Ziel geloescht wird
+        foreach ($link in $script:Links) {
+            if ([System.IO.Directory]::Exists($link)) { [System.IO.Directory]::Delete($link, $false) }
+        }
+        Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'loest einen Link auf einem uebergeordneten Ordner auf, auch wenn der Rest nicht existiert' {
+        $link = Join-Path $script:Work 'link'
+        New-Item -ItemType $script:LinkType -Path $link -Target $script:Target | Out-Null
+        $script:Links += $link
+
+        $resolved = Resolve-VS2026LinkedPath -Path (Join-Path $link 'neu' 'tools')
+        $resolved | Should -Be (Join-Path (Resolve-VS2026LinkedPath -Path $script:Target) 'neu' 'tools')
+    }
+
+    It 'bricht bei einem Zyklus von Links mit einem Fehler ab' {
+        $a = Join-Path $script:Work 'a'
+        $b = Join-Path $script:Work 'b'
+        New-Item -ItemType $script:LinkType -Path $a -Target $script:Target | Out-Null
+        New-Item -ItemType $script:LinkType -Path $b -Target $a | Out-Null
+        [System.IO.Directory]::Delete($a, $false)
+        New-Item -ItemType $script:LinkType -Path $a -Target $b | Out-Null
+        $script:Links += $a, $b
+
+        { Resolve-VS2026LinkedPath -Path (Join-Path $a 'tools') } | Should -Throw -ExpectedMessage '*Zyklus*'
+    }
+
+    It 'Resolve-VS2026ToolsPath gibt den gemeinten, nicht den aufgeloesten Pfad zurueck' {
+        $link = Join-Path $script:Work 'link'
+        New-Item -ItemType $script:LinkType -Path $link -Target $script:Target | Out-Null
+        $script:Links += $link
+        $source = Join-Path $script:Work 'quelle' 'tools'
+
+        Resolve-VS2026ToolsPath -ToolsPath (Join-Path $link 'tools') -SourcePath $source | Should -Be (Join-Path $link 'tools')
+    }
+
+    It 'loest ein relatives Linkziel gegen den Ordner des Links auf' {
+        $sub = Join-Path $script:Work 'sub'
+        New-Item -ItemType Directory -Path $sub -Force | Out-Null
+        $link = Join-Path $sub 'link'
+        try {
+            # Unter Windows braucht ein Verzeichnis-Symlink Adminrechte oder den Entwicklermodus
+            New-Item -ItemType SymbolicLink -Path $link -Target (Join-Path '..' 'ziel') -ErrorAction Stop | Out-Null
+        } catch {
+            Set-ItResult -Skipped -Because "Symlink nicht erstellbar: $($_.Exception.Message)"
+            return
+        }
+        $script:Links += $link
+
+        Resolve-VS2026LinkedPath -Path (Join-Path $link 'tools') |
+            Should -Be (Join-Path (Resolve-VS2026LinkedPath -Path $script:Target) 'tools')
+    }
+
+    It 'normalisiert . und .. im Pfad' {
+        Resolve-VS2026LinkedPath -Path (Join-Path $script:Target 'a' '..' '.' 'b') |
+            Should -Be (Join-Path (Resolve-VS2026LinkedPath -Path $script:Target) 'b')
+    }
+
+    It 'weist die Quelle auch ueber einen Windows-Kurznamen (8.3) ab' {
+        if (-not $IsWindows) {
+            Set-ItResult -Skipped -Because 'Kurznamen gibt es nur unter Windows'
+            return
+        }
+        $long = Join-Path $script:Work 'ein langer ordnername' 'tools'
+        New-Item -ItemType Directory -Path $long -Force | Out-Null
+        $longParent = Split-Path -Parent $long
+        $short = (& cmd /c "for %I in (`"$longParent`") do @echo %~sI") | Select-Object -First 1
+        if (-not $short -or $short -eq $longParent) {
+            Set-ItResult -Skipped -Because 'Auf diesem Laufwerk gibt es keine 8.3-Kurznamen'
+            return
+        }
+
+        { Resolve-VS2026ToolsPath -ToolsPath (Join-Path $short 'tools') -SourcePath $long } |
+            Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+        { Resolve-VS2026ToolsPath -ToolsPath $long -SourcePath (Join-Path $short 'tools') } |
+            Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+    }
+
+    It 'gleicht die Gross-/Kleinschreibung vorhandener Abschnitte an die Platte an' {
+        $mixed = Join-Path $script:Work 'MiXeD'
+        New-Item -ItemType Directory -Path $mixed -Force | Out-Null
+        if (-not [System.IO.Directory]::Exists((Join-Path $script:Work 'mixed'))) {
+            Set-ItResult -Skipped -Because 'Dateisystem unterscheidet Gross-/Kleinschreibung'
+            return
+        }
+        Resolve-VS2026LinkedPath -Path (Join-Path $script:Work 'mixed' 'tools') |
+            Should -BeExactly (Join-Path (Resolve-VS2026LinkedPath -Path $script:Work) 'MiXeD' 'tools')
+    }
+
+    It 'behandelt Platzhalterzeichen im Ordnernamen als Literal (nur Linux/macOS)' -Skip:$IsWindows {
+        $wild = Join-Path $script:Work 'a*b'
+        $plain = Join-Path $script:Work 'axb'
+        [System.IO.Directory]::CreateDirectory($wild) | Out-Null
+        [System.IO.Directory]::CreateDirectory($plain) | Out-Null
+        $expected = Join-Path (Resolve-VS2026LinkedPath -Path $script:Work) 'a*b' 'tools'
+        { Resolve-VS2026LinkedPath -Path (Join-Path $wild 'tools') } | Should -Not -Throw
+        Resolve-VS2026LinkedPath -Path (Join-Path $wild 'tools') | Should -BeExactly $expected
+    }
+}

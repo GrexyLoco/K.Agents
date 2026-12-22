@@ -2,6 +2,34 @@
 Set-StrictMode -Version Latest
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
+BeforeAll {
+    # Gemeinsame Helfer fuer alle Describe-Bloecke dieser Datei
+    function script:Get-RelativeFileList {
+        param([Parameter(Mandatory)][string]$Root)
+        @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
+            ForEach-Object { [System.IO.Path]::GetRelativePath($Root, $_.FullName) } | Sort-Object)
+    }
+
+    # -WhatIf meldet ueber den Host ("What If: ..."), das laesst sich im selben Prozess nicht
+    # umleiten (*>&1 faengt es nicht). Deshalb laeuft der Aufruf in einem Kindprozess (derselbe pwsh);
+    # seine Ausgabe wird zurueckgegeben und kann geprueft werden. Bool-Werte sind Schalter:
+    # $true wird als blanker Schalter uebergeben, $false entfaellt.
+    function script:Invoke-ScriptWhatIf {
+        param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][hashtable]$Arguments)
+        $list = foreach ($key in $Arguments.Keys) {
+            if ($Arguments[$key] -is [bool]) {
+                if ($Arguments[$key]) { "-$key" }
+            } else {
+                "-$key"
+                [string]$Arguments[$key]
+            }
+        }
+        $output = & ([System.Environment]::ProcessPath) -NoProfile -NonInteractive -File $Path @list -WhatIf -InformationAction Continue 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "WhatIf-Aufruf von $Path endete mit Exitcode ${LASTEXITCODE}: $output" }
+        return $output
+    }
+}
+
 Describe 'Install/Update-KAgentsVS.ps1 - Legacy-Cleanup bei aktivem Plugin' {
 
     BeforeAll {
@@ -101,7 +129,7 @@ Describe 'Install/Update-KAgentsVS.ps1 - Legacy-Cleanup bei aktivem Plugin' {
     }
 
     It 'aendert mit -WhatIf nichts' {
-        & $script:InstallScript @script:InstallArguments -WhatIf *>&1 | Out-Null
+        Invoke-ScriptWhatIf -Path $script:InstallScript -Arguments $script:InstallArguments | Out-Null
 
         (Get-ChildItem -Path $script:SkillsPath -Directory | Sort-Object Name).Name |
             Should -Be @('eigener-skill', 'releaseflow-domain', 'security-audit', 'solution-layer-design')
@@ -229,12 +257,6 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
         $script:SkillsSource = Join-Path $script:PluginSource 'skills'
         $script:Placeholder = '${CLAUDE_PLUGIN_ROOT}'
 
-        function script:Get-RelativeFileList {
-            param([Parameter(Mandatory)][string]$Root)
-            @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
-                ForEach-Object { [System.IO.Path]::GetRelativePath($Root, $_.FullName) } | Sort-Object)
-        }
-
         $script:OriginalUserProfile = $env:USERPROFILE
         $script:OriginalHome = $env:HOME
     }
@@ -341,7 +363,7 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
         }
 
         It 'aendert mit -WhatIf nichts' {
-            & $script:InstallScript @script:Arguments -WhatIf *>&1 | Out-Null
+            Invoke-ScriptWhatIf -Path $script:InstallScript -Arguments $script:Arguments | Out-Null
 
             Test-Path $script:ToolsPath | Should -BeFalse
             Test-Path $script:KagentsDir | Should -BeFalse
@@ -381,7 +403,9 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
         }
 
         It 'meldet das Kopieren der Werkzeuge mit -WhatIf nicht' {
-            (& $script:InstallScript @script:Arguments -WhatIf 6>&1 *>&1 | Out-String) | Should -Not -Match 'Werkzeuge kopiert'
+            $output = Invoke-ScriptWhatIf -Path $script:InstallScript -Arguments $script:Arguments
+            $output | Should -Match 'What If' -Because 'der Aufruf lief wirklich mit -WhatIf'
+            $output | Should -Not -Match 'Werkzeuge kopiert'
         }
     }
 
@@ -431,11 +455,28 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
             Get-RelativeFileList -Root $script:ToolsSource | Should -Be $before
         }
 
+        It 'loest einen relativen ToolsPath gegen den aktuellen Ordner auf (#375)' {
+            New-Item -ItemType Directory -Force -Path (Join-Path $script:ToolsPath 'alt') | Out-Null
+            Set-Content -LiteralPath (Join-Path $script:ToolsPath 'Stale.ps1') -Value 'alt'
+            Set-Content -LiteralPath (Join-Path $script:KagentsDir 'fremd.txt') -Value 'bleibt'
+            Push-Location $script:KagentsDir
+            try {
+                $a = $script:Arguments.Clone(); $a.ToolsPath = './tools'
+                & $script:UpdateScript @a *>&1 | Out-Null
+            } finally { Pop-Location }
+
+            Test-Path (Join-Path $script:ToolsPath 'Stale.ps1') | Should -BeFalse
+            Get-RelativeFileList -Root $script:ToolsPath | Should -Be (Get-RelativeFileList -Root $script:ToolsSource)
+            Test-Path (Join-Path $script:KagentsDir 'fremd.txt') | Should -BeTrue
+            Get-Content -LiteralPath (Join-Path $script:SkillsPath 'github-text' 'SKILL.md') -Raw |
+                Should -BeLike "*$($script:KagentsDir -replace '\\', '/')/tools/github/Set-GhText.ps1*"
+        }
+
         It 'aendert mit -WhatIf nichts an vorhandenen Werkzeugen' {
             New-Item -ItemType Directory -Force -Path $script:ToolsPath | Out-Null
             Set-Content -LiteralPath (Join-Path $script:ToolsPath 'Stale.ps1') -Value 'alt'
 
-            & $script:UpdateScript @script:Arguments -WhatIf *>&1 | Out-Null
+            Invoke-ScriptWhatIf -Path $script:UpdateScript -Arguments $script:Arguments | Out-Null
 
             Test-Path (Join-Path $script:ToolsPath 'Stale.ps1') | Should -BeTrue
         }
@@ -480,6 +521,19 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
             Get-RelativeFileList -Root $script:ToolsSource | Should -Be $before
         }
 
+        It 'loest einen relativen ToolsPath gegen den aktuellen Ordner auf (#375)' {
+            & $script:InstallScript @script:Arguments *>&1 | Out-Null
+            Set-Content -LiteralPath (Join-Path $script:KagentsDir 'fremd.txt') -Value 'bleibt'
+
+            Push-Location $script:KagentsDir
+            try {
+                & $script:UninstallScript -AgentsPath $script:AgentsPath -SkillsPath $script:SkillsPath -ToolsPath './tools' *>&1 | Out-Null
+            } finally { Pop-Location }
+
+            Test-Path $script:ToolsPath | Should -BeFalse
+            Test-Path (Join-Path $script:KagentsDir 'fremd.txt') | Should -BeTrue
+        }
+
         It 'kommt ohne installierte Werkzeuge zurecht' {
             { & $script:UninstallScript -AgentsPath $script:AgentsPath -SkillsPath $script:SkillsPath -ToolsPath $script:ToolsPath *>&1 | Out-Null } |
                 Should -Not -Throw
@@ -488,9 +542,142 @@ Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Werkzeuge und Platzhalter (#3
         It 'aendert mit -WhatIf nichts' {
             & $script:InstallScript @script:Arguments *>&1 | Out-Null
 
-            & $script:UninstallScript -AgentsPath $script:AgentsPath -SkillsPath $script:SkillsPath -ToolsPath $script:ToolsPath -WhatIf *>&1 | Out-Null
+            Invoke-ScriptWhatIf -Path $script:UninstallScript -Arguments @{ AgentsPath = $script:AgentsPath; SkillsPath = $script:SkillsPath; ToolsPath = $script:ToolsPath } | Out-Null
 
             Test-Path (Join-Path $script:ToolsPath 'github' 'Set-GhText.ps1') | Should -BeTrue
+        }
+    }
+}
+
+Describe 'Install/Update/Uninstall-KAgentsVS.ps1 - Links in der Quellpruefung (#375)' {
+
+    BeforeAll {
+        $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+        $script:RealScripts = Join-Path $script:RepoRoot 'scripts'
+        $script:RealPlugin = Join-Path $script:RepoRoot 'plugins' 'kagents'
+
+        # Windows: Junction (ohne Adminrechte), sonst symbolischer Link
+        function script:New-TestLink {
+            param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Target)
+            $type = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+            New-Item -ItemType $type -Path $Path -Target $Target | Out-Null
+            $script:TestLinks += $Path
+        }
+
+        $script:OriginalUserProfile = $env:USERPROFILE
+        $script:OriginalHome = $env:HOME
+    }
+
+    AfterAll {
+        $env:USERPROFILE = $script:OriginalUserProfile
+        $env:HOME = $script:OriginalHome
+    }
+
+    BeforeEach {
+        # Die Skripte laufen NUR als Kopie im Temp-Ordner: Ihre Quelle ($PSScriptRoot/../plugins/kagents)
+        # ist dann die Kopie. Ein roter Test kann so keine Dateien im echten Repo loeschen.
+        $script:Work = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-375-test-$(New-Guid)"
+        $script:TestLinks = @()
+        $script:CopyRoot = Join-Path $script:Work 'kopie'
+        $copyScripts = Join-Path $script:CopyRoot 'scripts'
+        $copyPlugin = Join-Path $script:CopyRoot 'plugins' 'kagents'
+        New-Item -ItemType Directory -Path $copyScripts, $copyPlugin -Force | Out-Null
+        Get-ChildItem -LiteralPath $script:RealScripts -Filter '*.ps1' -File | Copy-Item -Destination $copyScripts
+        foreach ($folder in 'agents', 'skills', 'tools') {
+            Copy-Item -LiteralPath (Join-Path $script:RealPlugin $folder) -Destination (Join-Path $copyPlugin $folder) -Recurse
+        }
+        $script:CopiedPlugin = $copyPlugin
+        $script:CopiedTools = Join-Path $copyPlugin 'tools'
+        $script:SourceBefore = Get-RelativeFileList -Root $script:CopiedTools
+
+        $profileRoot = Join-Path $script:Work 'profil'
+        $env:USERPROFILE = $profileRoot
+        $env:HOME = $profileRoot
+        $script:AgentsPath = Join-Path $profileRoot 'agents'
+        $script:SkillsPath = Join-Path $profileRoot 'skills'
+
+        # Ruft die KOPIE eines Skripts auf (Install, Update oder Uninstall)
+        function script:Invoke-CopiedScript {
+            param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$ToolsPath)
+            $arguments = @{ AgentsPath = $script:AgentsPath; SkillsPath = $script:SkillsPath; ToolsPath = $ToolsPath }
+            if ($Name -ne 'Uninstall') { $arguments.SkipInstructions = $true }
+            & (Join-Path $script:CopyRoot 'scripts' "$Name-KAgentsVS.ps1") @arguments *>&1 | Out-Null
+        }
+    }
+
+    AfterEach {
+        # Links zuerst und ohne Rekursion entfernen, damit nie ueber einen Link in ein Ziel geloescht wird
+        foreach ($link in $script:TestLinks) {
+            if ([System.IO.Directory]::Exists($link)) { [System.IO.Directory]::Delete($link, $false) }
+        }
+        Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'arbeitet nur mit einer Kopie: Skripte und Quelle liegen im Temp-Ordner, nicht im Repo' {
+        $script:CopyRoot | Should -BeLike "$([System.IO.Path]::GetTempPath())*"
+        $script:CopyRoot | Should -Not -BeLike "$($script:RepoRoot)*"
+        $script:SourceBefore | Should -Not -BeNullOrEmpty
+    }
+
+    Context '<Action>' -ForEach @(
+        @{ Action = 'Install' }
+        @{ Action = 'Update' }
+        @{ Action = 'Uninstall' }
+    ) {
+
+        It 'weist einen Link auf den Quellordner des Plugins als Elternordner von ToolsPath ab' {
+            $link = Join-Path $script:Work 'link'
+            New-TestLink -Path $link -Target $script:CopiedPlugin
+
+            { Invoke-CopiedScript -Name $Action -ToolsPath (Join-Path $link 'tools') } |
+                Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+            Get-RelativeFileList -Root $script:CopiedTools | Should -Be $script:SourceBefore
+        }
+
+        It 'weist einen Link auf einen uebergeordneten Ordner der Quelle ab' {
+            $link = Join-Path $script:Work 'link'
+            New-TestLink -Path $link -Target (Join-Path $script:CopyRoot 'plugins')
+
+            { Invoke-CopiedScript -Name $Action -ToolsPath (Join-Path $link 'kagents' 'tools') } |
+                Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+            Get-RelativeFileList -Root $script:CopiedTools | Should -Be $script:SourceBefore
+        }
+
+        It 'weist einen Link namens tools auf die Quelle ab' {
+            $parent = Join-Path $script:Work 'eltern'
+            New-Item -ItemType Directory -Path $parent -Force | Out-Null
+            $link = Join-Path $parent 'tools'
+            New-TestLink -Path $link -Target $script:CopiedTools
+
+            { Invoke-CopiedScript -Name $Action -ToolsPath $link } |
+                Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+            Get-RelativeFileList -Root $script:CopiedTools | Should -Be $script:SourceBefore
+        }
+
+        It 'weist eine Kette von Links ab, die auf die Quelle endet' {
+            $inner = Join-Path $script:Work 'innen'
+            $outer = Join-Path $script:Work 'aussen'
+            New-TestLink -Path $inner -Target $script:CopiedPlugin
+            New-TestLink -Path $outer -Target $inner
+
+            { Invoke-CopiedScript -Name $Action -ToolsPath (Join-Path $outer 'tools') } |
+                Should -Throw -ExpectedMessage '*Werkzeug-Quelle*'
+            Get-RelativeFileList -Root $script:CopiedTools | Should -Be $script:SourceBefore
+        }
+
+        It 'erlaubt einen Link auf einen fremden Ordner' {
+            $foreign = Join-Path $script:Work 'fremd'
+            New-Item -ItemType Directory -Path $foreign -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $foreign 'bleibt.txt') -Value 'x'
+            $link = Join-Path $script:Work 'link'
+            New-TestLink -Path $link -Target $foreign
+
+            { Invoke-CopiedScript -Name $Action -ToolsPath (Join-Path $link 'tools') } | Should -Not -Throw
+            Test-Path (Join-Path $foreign 'bleibt.txt') | Should -BeTrue
+            Get-RelativeFileList -Root $script:CopiedTools | Should -Be $script:SourceBefore
+            if ($Action -ne 'Uninstall') {
+                Test-Path (Join-Path $foreign 'tools' 'github' 'Set-GhText.ps1') | Should -BeTrue
+            }
         }
     }
 }
