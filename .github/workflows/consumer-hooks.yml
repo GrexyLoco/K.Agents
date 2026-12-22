@@ -10,6 +10,7 @@ name: Consumer Hooks
 # Aktuelle Hooks:
 #   - releaseflow-prepare-promotion → bump-on-promotion-pr  (K.Actions.ReleaseFlow v1.10+)
 #   - releaseflow-stable           → update-plugin-metadata (Fallback / Safety-Net)
+#                                    + Update-Hinweis am Release-Text (scripts/Add-ReleaseUpdateNote.ps1, #381)
 on:
   repository_dispatch:
     types:
@@ -240,6 +241,14 @@ jobs:
           git commit -m "chore(plugin): version auf $NEW_VERSION aktualisiert [skip ci]" \
             -m "- Auffangweg nach dem Stable: Manifeste auf $NEW_VERSION gesetzt"
           git push origin master
+
+      - name: Update-Hinweis an Release-Text anhaengen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ github.event.client_payload.tag }}
+        run: |
+          ./scripts/Add-ReleaseUpdateNote.ps1 -Tag $env:TAG -Repository '${{ github.repository }}'
 
       - name: Summary
         if: always()

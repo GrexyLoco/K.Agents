@@ -160,7 +160,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -SkipPublisherCheck
-          $results = foreach ($path in 'plugins/kagents', 'tests/kagents', 'evals/kagents') {
+          $results = foreach ($path in 'plugins/kagents', 'tests/kagents', 'evals/kagents', 'scripts') {
             Invoke-ScriptAnalyzer `
               -Path $path `
               -Recurse `
@@ -169,7 +169,7 @@ jobs:
           }
 
           if ($results) {
-            $results | Format-Table -AutoSize | Out-String | Write-Output
+            $results | Format-Table -AutoSize -Property RuleName, Severity, ScriptName, Line, @{ Name = 'Pfad'; Expression = { [System.IO.Path]::GetRelativePath((Get-Location).Path, $_.ScriptPath) } }, Message | Out-String -Width 300 | Write-Output
             $errorCount = @($results | Where-Object { $_.Severity -eq 'Error' }).Count
             Write-Output "::warning::PSScriptAnalyzer: $($results.Count) Findings ($errorCount Error)"
             if ($errorCount -gt 0) {
@@ -266,7 +266,7 @@ jobs:
             echo ""
             echo "| Check | Status |"
             echo "|-------|--------|"
-            echo "| PSScriptAnalyzer (plugins/kagents, tests/kagents, evals/kagents) | ${{ job.status }} |"
+            echo "| PSScriptAnalyzer (plugins/kagents, tests/kagents, evals/kagents, scripts) | ${{ job.status }} |"
             echo "| Plugin-Manifest-Validation | ${{ job.status }} |"
             echo "| Skill- und Agent-Frontmatter | ${{ job.status }} |"
             echo "| Plugin-Version (nur Release-PR gegen master/main) | ${{ job.status }} |"

@@ -28,3 +28,6 @@ hw-profile.json
 
 # K.Switchboard per-install Live-Telemetrie (maschinenspezifisch, nie committen)
 learned-stats.json
+
+# Probe-Datei des VS-Installers (Quellschutz #379), falls ein harter Abbruch sie liegen laesst
+.kagents-toolspath-probe-*
