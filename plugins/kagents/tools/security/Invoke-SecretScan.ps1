@@ -44,8 +44,9 @@ $mode = if ($given.Count -eq 0) { 'staged' } else { $given[0].ToLowerInvariant()
 if ($mode -eq 'range' -and [string]::IsNullOrWhiteSpace($Range)) { Exit-Tool 2 'Abgebrochen: -Range darf nicht leer sein.' }
 if ($mode -eq 'path' -and [string]::IsNullOrWhiteSpace($Path)) { Exit-Tool 2 'Abgebrochen: -Path darf nicht leer sein.' }
 
-# Revisionen: kein führendes '-' (sonst Option für git), nur Zeichen, die in Refs und SHAs vorkommen.
-$revPattern = '^[A-Za-z0-9_][A-Za-z0-9_./@{}~^+-]*$'
+# Revisionen: kein führendes '-' (sonst Option für git), nur Zeichen, die in Refs und SHAs vorkommen. '@' darf vorn stehen
+# ('@' = HEAD, '@{u}' = Upstream): die Rohrevision geht nur an 'git rev-parse --verify', an rev-list und gitleaks gehen nur SHAs.
+$revPattern = '^[A-Za-z0-9_@][A-Za-z0-9_./@{}~^+-]*$'
 $rangeParts = $null
 if ($mode -eq 'range') {
     $rangeParts = @([regex]::Split($Range, '\.\.'))
@@ -56,6 +57,18 @@ if ($mode -eq 'range') {
 
 # --- Quelle und Wurzelordner ------------------------------------------------------------------
 $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+# Pfade normalisiert vergleichen: voller Pfad ohne abschließenden Trenner (Wurzeln wie 'C:\' und '/' bleiben heil);
+# Groß-/Kleinschreibung nur unter Windows ignorieren.
+$pathComparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+function ConvertTo-NormalizedPath {
+    param([string] $Value)
+    [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($Value))
+}
+function Test-SamePath {
+    param([string] $Left, [string] $Right)
+    [string]::Equals((ConvertTo-NormalizedPath $Left), (ConvertTo-NormalizedPath $Right), $pathComparison)
+}
+
 function Get-GitRoot {
     param([string] $Folder)
     if (-not $git) { return $null }
@@ -70,10 +83,10 @@ $roots = [System.Collections.Generic.List[string]]::new()
 if ($mode -eq 'path') {
     $source = if ([System.IO.Path]::IsPathRooted($Path)) { $Path } else { Join-Path $callerDir $Path }
     if (-not (Test-Path -LiteralPath $source -PathType Container)) { Exit-Tool 2 "Abgebrochen: Ordner nicht gefunden: $Path" }
-    $source = [System.IO.Path]::GetFullPath($source).TrimEnd('\', '/')
+    $source = ConvertTo-NormalizedPath $source
     $roots.Add($source)
     $repoRoot = Get-GitRoot $source
-    if ($repoRoot -and $repoRoot -ne $source) { $roots.Add($repoRoot) }
+    if ($repoRoot -and -not (Test-SamePath $repoRoot $source)) { $roots.Add($repoRoot) }
 } else {
     $source = Get-GitRoot $callerDir
     if (-not $source) { Exit-Tool 2 "Abgebrochen: kein Git-Repository (-$(if ($mode -eq 'range') { 'Range' } else { 'Staged' }) braucht eines; für einen Ordner ohne Git -Path verwenden)." }
@@ -83,15 +96,43 @@ if ($mode -eq 'path') {
 # Eine .gitleaksignore würde Funde still unterdrücken (gitleaks liest sie aus dem Arbeitsordner und dem
 # Quellordner). Wie die CI: rekursiv in den geprüften Ordnern außerhalb von .git. Der Arbeitsordner des Aufrufers
 # nur flach: gitleaks liest dort nach --gitleaks-ignore-path (leer) nichts mehr, eine tiefe Suche wäre langsam.
-$hits = @(foreach ($root in $roots) {
-    Get-ChildItem -LiteralPath $root -Recurse -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue |
+# In einem Git-Repo kommt die Dateiliste von git (schnell, ohne .git und ohne ignorierte Ordner wie node_modules);
+# außerhalb von Git oder bei einem Fehler von git bleibt es bei der rekursiven Suche (im Zweifel ablehnen).
+# Die git-Suche in verschachtelten Ordnern ist Absicherung zusätzlich: gitleaks liest .gitleaksignore nur aus dem
+# Quellordner (und --gitleaks-ignore-path); das CI-Skript sucht strenger.
+function Find-IgnoreFile {
+    param([string] $Folder)
+    if ($git) {
+        $listed = & $git.Source -C $Folder ls-files --cached --others --exclude-standard -z 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $match = @(("$(@($listed) -join "`n")" -split "`0") | Where-Object {
+                    $_ -and [string]::Equals([System.IO.Path]::GetFileName($_), '.gitleaksignore', $pathComparison)
+                } | Select-Object -First 1)
+            if ($match.Count -gt 0) { return (Join-Path $Folder $match[0]) }
+            return $null
+        }
+    }
+    $found = Get-ChildItem -LiteralPath $Folder -Recurse -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } | Select-Object -First 1
-})
-if ($hits.Count -eq 0 -and $callerDir -notin $roots) {
-    $hits = @(Get-ChildItem -LiteralPath $callerDir -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue)
+    if ($found) { $found.FullName }
 }
-if ($hits.Count -gt 0) {
-    Exit-Tool 2 "Abgebrochen: '$($hits[0].FullName)' ist nicht erlaubt: gitleaks liest sie und würde Funde still unterdrücken. Ausnahmen gehören nur in .gitleaks.toml."
+# Flach (ohne -Recurse, mit -Force): gitleaks liest die Datei aus dem Quellordner auch dann, wenn .gitignore sie
+# ausnimmt (die git-Dateiliste übersieht sie) oder git nichts liefert.
+function Find-IgnoreFileFlat {
+    param([string] $Folder)
+    $found = Get-ChildItem -LiteralPath $Folder -Force -File -Filter '.gitleaksignore' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { $found.FullName }
+}
+$hit = $null
+foreach ($root in $roots) {
+    $hit = Find-IgnoreFile $root
+    if (-not $hit) { $hit = Find-IgnoreFileFlat $root }
+    if ($hit) { break }
+}
+# Arbeitsordner immer flach prüfen (billig, auch bei Groß-/Kleinschreibung auf Windows sicher)
+if (-not $hit) { $hit = Find-IgnoreFileFlat $callerDir }
+if ($hit) {
+    Exit-Tool 2 "Abgebrochen: '$hit' ist nicht erlaubt: gitleaks liest sie und würde Funde still unterdrücken. Ausnahmen gehören nur in .gitleaks.toml."
 }
 
 # --- Bereich (-Range): auflösen, sonst meldet gitleaks fälschlich "keine Funde" -----------------
@@ -182,8 +223,8 @@ if ($findings.Count -eq 0) { Exit-Tool 0 "Keine Funde ($scope; $ruleInfo)." }
 $lines = @("$($findings.Count) Fund(e) in $scope ($ruleInfo). Nicht committen: Datei bereinigen oder aus dem Staging nehmen.")
 foreach ($finding in $findings) {
     $file = "$($finding.File)" -replace '\\', '/'
-    $rootFwd = $source -replace '\\', '/'
-    if ($file.StartsWith("$rootFwd/")) { $file = $file.Substring($rootFwd.Length + 1) }
+    $rootPrefix = ($source -replace '\\', '/').TrimEnd('/') + '/'
+    if ($file.StartsWith($rootPrefix, $pathComparison)) { $file = $file.Substring($rootPrefix.Length) }
     $commit = ''
     if ($finding.PSObject.Properties['Commit'] -and $finding.Commit) { $commit = " Commit $("$($finding.Commit)".Substring(0, [Math]::Min(7, "$($finding.Commit)".Length)))" }
     $lines += "  ${file}:$($finding.StartLine) Regel $($finding.RuleID)$commit"

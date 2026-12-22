@@ -1,7 +1,9 @@
 #Requires -Version 7.4
 Set-StrictMode -Version Latest
-# Test-Attrappe für die gitleaks-CLI (Invoke-SecretScan.Tests.ps1). Das echte gitleaks wird nie gestartet.
-# Die Tests legen sie als 'gitleaks.ps1' (Windows) bzw. über einen sh-Aufrufer namens 'gitleaks' an den Anfang von PATH.
+# Gemeinsame Test-Attrappe für die gitleaks-CLI (Invoke-SecretScan.Tests.ps1 und scripts/tests/Invoke-GitleaksScan.Tests.ps1).
+# Das echte gitleaks wird nie gestartet.
+# Invoke-SecretScan.Tests legt sie über ein Shim namens 'gitleaks' an den Anfang von PATH; Invoke-GitleaksScan.Tests
+# übergibt sie direkt als -GitleaksPath.
 # Zustand: JSON-Datei, Pfad in KAGENTS_FAKE_GITLEAKS_STATE (jeder Aufruf ist ein eigener Prozess).
 #   exit      : Exitcode der Attrappe (Standard 0)
 #   report    : Liste der Funde, wird als JSON nach --report-path geschrieben (Standard: leere Liste)
