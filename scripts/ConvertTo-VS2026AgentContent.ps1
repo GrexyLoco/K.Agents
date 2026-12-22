@@ -132,9 +132,12 @@ function Test-VS2026PathOverlap {
 
     $comparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
     $separator = [string][System.IO.Path]::DirectorySeparatorChar
+    # Eine Laufwerks- oder Dateisystemwurzel (C:\, /) endet schon auf den Trenner: nicht doppelt anhaengen
+    $withA = if ($PathA.EndsWith($separator, $comparison)) { $PathA } else { $PathA + $separator }
+    $withB = if ($PathB.EndsWith($separator, $comparison)) { $PathB } else { $PathB + $separator }
     return ($PathA.Equals($PathB, $comparison) -or
-        ($PathA + $separator).StartsWith($PathB + $separator, $comparison) -or
-        ($PathB + $separator).StartsWith($PathA + $separator, $comparison))
+        $withA.StartsWith($withB, $comparison) -or
+        $withB.StartsWith($withA, $comparison))
 }
 
 function Test-VS2026ProbeVisible {
@@ -166,7 +169,7 @@ function Test-VS2026ProbeVisible {
         try {
             [System.IO.File]::WriteAllText($probe, 'kagents toolspath probe')
         } catch {
-            throw "Quellschutz: Probe-Datei laesst sich nicht anlegen, Abbruch (lieber abbrechen als durchlassen): $probe ($($_.Exception.Message))"
+            throw "Quellschutz: Probe-Datei laesst sich nicht anlegen, Abbruch (lieber abbrechen als durchlassen; wahrscheinlich fehlt der Ordner oder ist nicht beschreibbar): $probe ($($_.Exception.Message))"
         }
         try {
             $found = @(Get-ChildItem -LiteralPath $SearchRoot -Recurse -Force -Filter $name -ErrorAction Stop)
@@ -209,7 +212,8 @@ function Resolve-VS2026ToolsPath {
 
         Restrisiko: Eingehaengte Volumes sind nicht durch einen eigenen Test abgedeckt (brauchen
         Adminrechte, in CI nicht testbar), werden aber vom selben Probe-Mechanismus erfasst. Links
-        innerhalb des Repos werden bei der Suche nicht verfolgt. Der Installer legt kurz eine
+        innerhalb des Repos und innerhalb von ToolsPath (Junction oder Symlink in ToolsPath, der ins
+        Repo zeigt) werden bei der Suche nicht verfolgt. Der Installer legt kurz eine
         Probe-Datei in ToolsPath (bzw. dessen Elternordner) und in der Repo-Wurzel an.
     #>
     [CmdletBinding()]

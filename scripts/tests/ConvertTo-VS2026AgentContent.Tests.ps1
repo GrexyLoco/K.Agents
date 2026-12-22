@@ -289,13 +289,24 @@ Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#37
             throw 'Kein freier Laufwerksbuchstabe'
         }
 
-        $script:CanSudo = $false
-        if ($IsLinux) {
-            & sudo -n true 2>$null
-            $script:CanSudo = ($LASTEXITCODE -eq 0)
-        }
+        # Werden erst in der Laufphase gebraucht (Skip per Set-ItResult im Test, nicht per -Skip: bei der Entdeckung)
         $script:IsRoot = $false
-        if ($IsLinux) { $script:IsRoot = ((& id -u) -eq '0') }
+        $script:CanMount = $false
+        if ($IsLinux) {
+            $script:IsRoot = ((& id -u) -eq '0')
+            if ($script:IsRoot) {
+                $script:CanMount = $true
+            } else {
+                & sudo -n true 2>$null
+                $script:CanMount = ($LASTEXITCODE -eq 0)
+            }
+        }
+
+        # Fuehrt einen Befehl als root aus: direkt, wenn schon root, sonst ueber sudo -n
+        function script:Invoke-Privileged {
+            param([Parameter(Mandatory)][string]$Command, [string[]]$Argument)
+            if ($script:IsRoot) { & $Command @Argument } else { & sudo -n $Command @Argument }
+        }
     }
 
     BeforeEach {
@@ -310,7 +321,7 @@ Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#37
 
     AfterEach {
         if ($script:Drive) { & subst "$($script:Drive):" /D | Out-Null }
-        if ($script:Mount) { & sudo -n umount $script:Mount 2>$null }
+        if ($script:Mount) { script:Invoke-Privileged -Command 'umount' -Argument @($script:Mount) 2>$null }
         Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue
     }
 
@@ -386,16 +397,25 @@ Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#37
         script:Get-ProbeLeftover -Folder @("$($script:Drive):\tools", $repo) | Should -BeNullOrEmpty
     }
 
-    It 'Bind-Mount der Quelle-Umgebung als ToolsPath-Elternordner -> Abbruch (nur Linux, sudo)' -Skip:(-not ($IsLinux -and $script:CanSudo)) {
+    It 'Bind-Mount von plugins/kagents als Elternordner von ToolsPath -> Abbruch (nur Linux, root oder sudo)' -Skip:(-not $IsLinux) {
+        if (-not $script:CanMount) {
+            Set-ItResult -Skipped -Because 'weder root noch sudo -n verfuegbar'
+            return
+        }
         $script:Mount = Join-Path $script:Work 'mnt'
         [System.IO.Directory]::CreateDirectory($script:Mount) | Out-Null
-        & sudo -n mount --bind (Join-Path $script:Repo 'plugins' 'kagents') $script:Mount
+        script:Invoke-Privileged -Command 'mount' -Argument @('--bind', (Join-Path $script:Repo 'plugins' 'kagents'), $script:Mount)
         $LASTEXITCODE | Should -Be 0
         { Resolve-VS2026ToolsPath -ToolsPath (Join-Path $script:Mount 'tools') -SourcePath $script:Source -RepoRoot $script:Repo } |
             Should -Throw -ExpectedMessage '*zweiten Namen*'
+        script:Get-ProbeLeftover -Folder @($script:Mount, $script:Repo) | Should -BeNullOrEmpty
     }
 
-    It 'bricht ab, wenn die Probe nicht angelegt werden kann (nur Linux, nicht root)' -Skip:(-not ($IsLinux -and -not $script:IsRoot)) {
+    It 'bricht ab, wenn die Probe nicht angelegt werden kann (nur Linux, nicht root)' -Skip:(-not $IsLinux) {
+        if ($script:IsRoot) {
+            Set-ItResult -Skipped -Because 'als root ist jeder Ordner beschreibbar'
+            return
+        }
         $tools = Join-Path $script:Work 'aussen' 'tools'
         [System.IO.Directory]::CreateDirectory($tools) | Out-Null
         & chmod 555 $tools
@@ -405,5 +425,15 @@ Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#37
         } finally {
             & chmod 755 $tools
         }
+        script:Get-ProbeLeftover -Folder @($tools, $script:Repo) | Should -BeNullOrEmpty
+    }
+
+    It 'Textvergleich erkennt eine Wurzel (Laufwerk, /) als Eltern jedes Pfads' {
+        $x = Join-Path ([System.IO.Path]::GetTempPath()) 'a' 'b'
+        $root = [System.IO.Path]::GetPathRoot($x)
+        Test-VS2026PathOverlap -PathA $x -PathB $root | Should -BeTrue
+        Test-VS2026PathOverlap -PathA $root -PathB $x | Should -BeTrue
+        Test-VS2026PathOverlap -PathA $root -PathB $root | Should -BeTrue
+        Test-VS2026PathOverlap -PathA $x -PathB (Join-Path ([System.IO.Path]::GetTempPath()) 'ab') | Should -BeFalse
     }
 }
