@@ -65,7 +65,7 @@ $toolsSource = Join-Path $pluginRoot 'tools'
 . (Join-Path $PSScriptRoot 'ConvertTo-VS2026AgentContent.ps1')
 
 # Ordner, der 'tools' enthaelt: ersetzt ${CLAUDE_PLUGIN_ROOT} in Skills und Agents (#363)
-$ToolsPath = Resolve-VS2026ToolsPath -ToolsPath $ToolsPath -SourcePath $toolsSource
+$ToolsPath = Resolve-VS2026ToolsPath -ToolsPath $ToolsPath -SourcePath $toolsSource -RepoRoot (Split-Path -Parent $PSScriptRoot)
 $toolsPluginRoot = Get-VS2026PluginRoot -ToolsPath $ToolsPath
 
 # Quellverzeichnisse pruefen

@@ -264,3 +264,183 @@ Describe 'Resolve-VS2026LinkedPath und Resolve-VS2026ToolsPath mit Links (#375)'
         Resolve-VS2026LinkedPath -Path (Join-Path $wild 'tools') | Should -BeExactly $expected
     }
 }
+
+Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#379)' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '..' 'ConvertTo-VS2026AgentContent.ps1')
+
+        # Liefert Probe-Dateien, die in den Ordnern liegen (nicht rekursiv, Punkt-Dateien mit -Force)
+        function script:Get-ProbeLeftover {
+            param([Parameter(Mandatory)][string[]]$Folder)
+            @(foreach ($f in $Folder) {
+                if (Test-Path -LiteralPath $f -PathType Container) {
+                    Get-ChildItem -LiteralPath $f -Force -Filter '.kagents-toolspath-probe-*'
+                }
+            })
+        }
+
+        # Freier Laufwerksbuchstabe (nur Windows)
+        function script:Get-FreeDriveLetter {
+            $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() })
+            $subst = @(& subst | ForEach-Object { $_.Substring(0, 1).ToUpperInvariant() })
+            foreach ($l in [char[]]'ZYXWVUTSRQPONMLKJIHGFED') {
+                if ("$l" -notin $used -and "$l" -notin $subst) { return "$l" }
+            }
+            throw 'Kein freier Laufwerksbuchstabe'
+        }
+
+        # Werden erst in der Laufphase gebraucht (Skip per Set-ItResult im Test, nicht per -Skip: bei der Entdeckung)
+        $script:IsRoot = $false
+        $script:CanMount = $false
+        if ($IsLinux) {
+            $script:IsRoot = ((& id -u) -eq '0')
+            if ($script:IsRoot) {
+                $script:CanMount = $true
+            } else {
+                & sudo -n true 2>$null
+                $script:CanMount = ($LASTEXITCODE -eq 0)
+            }
+        }
+
+        # Fuehrt einen Befehl als root aus: direkt, wenn schon root, sonst ueber sudo -n
+        function script:Invoke-Privileged {
+            param([Parameter(Mandatory)][string]$Command, [string[]]$Argument)
+            if ($script:IsRoot) { & $Command @Argument } else { & sudo -n $Command @Argument }
+        }
+    }
+
+    BeforeEach {
+        $script:Work = Join-Path ([System.IO.Path]::GetTempPath()) "kagents-guard-$(New-Guid)"
+        $script:Repo = Join-Path $script:Work 'repo'
+        [System.IO.Directory]::CreateDirectory((Join-Path $script:Repo 'plugins' 'kagents' 'tools')) | Out-Null
+        [System.IO.Directory]::CreateDirectory((Join-Path $script:Repo 'tests' 'kagents')) | Out-Null
+        $script:Source = Join-Path $script:Repo 'plugins' 'kagents' 'tools'
+        $script:Drive = $null
+        $script:Mount = $null
+    }
+
+    AfterEach {
+        if ($script:Drive) { & subst "$($script:Drive):" /D | Out-Null }
+        if ($script:Mount) {
+            script:Invoke-Privileged -Command 'umount' -Argument @($script:Mount) 2>$null
+            & mountpoint -q $script:Mount
+            if ($LASTEXITCODE -eq 0) {
+                # Noch eingehaengt: Remove-Item wuerde durch den Mount ins Repo loeschen, deshalb nichts loeschen
+                throw "Aufraeumen abgebrochen: $($script:Mount) ist noch eingehaengt (umount fehlgeschlagen). Nichts geloescht."
+            }
+        }
+        Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'bricht ab, wenn ToolsPath im Repo liegt (anderer Ordner als die Quelle)' {
+        $tools = Join-Path $script:Repo 'tests' 'kagents' 'tools'
+        { Resolve-VS2026ToolsPath -ToolsPath $tools -SourcePath $script:Source -RepoRoot $script:Repo } |
+            Should -Throw -ExpectedMessage '*Repo-Wurzel*'
+    }
+
+    It 'bricht ab, wenn die Repo-Wurzel in ToolsPath liegt' {
+        $tools = Join-Path $script:Work 'tools'
+        $repo = Join-Path $tools 'repo'
+        [System.IO.Directory]::CreateDirectory($repo) | Out-Null
+        { Resolve-VS2026ToolsPath -ToolsPath $tools -RepoRoot $repo } |
+            Should -Throw -ExpectedMessage '*Repo-Wurzel*'
+    }
+
+    It 'laesst ToolsPath ausserhalb zu und hinterlaesst keine Probe' {
+        $tools = Join-Path $script:Work 'aussen' 'tools'
+        [System.IO.Directory]::CreateDirectory($tools) | Out-Null
+        Resolve-VS2026ToolsPath -ToolsPath $tools -SourcePath $script:Source -RepoRoot $script:Repo | Should -Be $tools
+        script:Get-ProbeLeftover -Folder @($tools, (Split-Path -Parent $tools), $script:Repo) | Should -BeNullOrEmpty
+    }
+
+    It 'laesst ein nicht vorhandenes ToolsPath ausserhalb zu und hinterlaesst keine Probe im Elternordner' {
+        $parent = Join-Path $script:Work 'aussen'
+        [System.IO.Directory]::CreateDirectory($parent) | Out-Null
+        $tools = Join-Path $parent 'neu' 'tools'
+        Resolve-VS2026ToolsPath -ToolsPath $tools -SourcePath $script:Source -RepoRoot $script:Repo | Should -Be $tools
+        script:Get-ProbeLeftover -Folder @($parent, $script:Repo) | Should -BeNullOrEmpty
+        Test-Path -LiteralPath (Join-Path $parent 'neu') | Should -BeFalse
+    }
+
+    It 'laeuft ohne -RepoRoot wie bisher (nur Quellpruefung)' {
+        $tools = Join-Path $script:Repo 'tests' 'kagents' 'tools'
+        Resolve-VS2026ToolsPath -ToolsPath $tools -SourcePath $script:Source | Should -Be $tools
+        script:Get-ProbeLeftover -Folder @($script:Repo, (Split-Path -Parent $tools)) | Should -BeNullOrEmpty
+    }
+
+    It 'subst auf plugins/kagents, ToolsPath L:\tools -> Abbruch (zweiter Name der Quelle)' -Skip:(-not $IsWindows) {
+        $script:Drive = script:Get-FreeDriveLetter
+        & subst "$($script:Drive):" (Join-Path $script:Repo 'plugins' 'kagents') | Out-Null
+        { Resolve-VS2026ToolsPath -ToolsPath "$($script:Drive):\tools" -SourcePath $script:Source -RepoRoot $script:Repo } |
+            Should -Throw -ExpectedMessage '*zweiten Namen*'
+        script:Get-ProbeLeftover -Folder @("$($script:Drive):\", $script:Repo) | Should -BeNullOrEmpty
+    }
+
+    It 'subst auf die Repo-Wurzel, nicht vorhandenes ToolsPath L:\...\tools -> Abbruch' -Skip:(-not $IsWindows) {
+        $script:Drive = script:Get-FreeDriveLetter
+        & subst "$($script:Drive):" $script:Repo | Out-Null
+        { Resolve-VS2026ToolsPath -ToolsPath "$($script:Drive):\nirgends\tools" -SourcePath $script:Source -RepoRoot $script:Repo } |
+            Should -Throw -ExpectedMessage '*zweiten Namen*'
+        script:Get-ProbeLeftover -Folder @("$($script:Drive):\", $script:Repo) | Should -BeNullOrEmpty
+    }
+
+    It 'Fall (b): Repo liegt ueber subst in ToolsPath -> Abbruch, auch mit WhatIf' -Skip:(-not $IsWindows) -ForEach @(
+        @{ WhatIf = $false }
+        @{ WhatIf = $true }
+    ) {
+        $outer = Join-Path $script:Work 'outer'
+        $repo = Join-Path $outer 'tools' 'repo'
+        [System.IO.Directory]::CreateDirectory((Join-Path $repo 'plugins' 'kagents' 'tools')) | Out-Null
+        $script:Drive = script:Get-FreeDriveLetter
+        & subst "$($script:Drive):" $outer | Out-Null
+        $old = $WhatIfPreference
+        try {
+            $WhatIfPreference = $WhatIf
+            { Resolve-VS2026ToolsPath -ToolsPath "$($script:Drive):\tools"  -RepoRoot $repo } |
+                Should -Throw -ExpectedMessage '*zweiten Namen*'
+        } finally {
+            $WhatIfPreference = $old
+        }
+        script:Get-ProbeLeftover -Folder @("$($script:Drive):\tools", $repo) | Should -BeNullOrEmpty
+    }
+
+    It 'Bind-Mount von plugins/kagents als Elternordner von ToolsPath -> Abbruch (nur Linux, root oder sudo)' -Skip:(-not $IsLinux) {
+        if (-not $script:CanMount) {
+            Set-ItResult -Skipped -Because 'weder root noch sudo -n verfuegbar'
+            return
+        }
+        $script:Mount = Join-Path $script:Work 'mnt'
+        [System.IO.Directory]::CreateDirectory($script:Mount) | Out-Null
+        script:Invoke-Privileged -Command 'mount' -Argument @('--bind', (Join-Path $script:Repo 'plugins' 'kagents'), $script:Mount)
+        $LASTEXITCODE | Should -Be 0
+        { Resolve-VS2026ToolsPath -ToolsPath (Join-Path $script:Mount 'tools') -SourcePath $script:Source -RepoRoot $script:Repo } |
+            Should -Throw -ExpectedMessage '*zweiten Namen*'
+        script:Get-ProbeLeftover -Folder @($script:Mount, $script:Repo) | Should -BeNullOrEmpty
+    }
+
+    It 'bricht ab, wenn die Probe nicht angelegt werden kann (nur Linux, nicht root)' -Skip:(-not $IsLinux) {
+        if ($script:IsRoot) {
+            Set-ItResult -Skipped -Because 'als root ist jeder Ordner beschreibbar'
+            return
+        }
+        $tools = Join-Path $script:Work 'aussen' 'tools'
+        [System.IO.Directory]::CreateDirectory($tools) | Out-Null
+        & chmod 555 $tools
+        try {
+            { Resolve-VS2026ToolsPath -ToolsPath $tools -SourcePath $script:Source -RepoRoot $script:Repo } |
+                Should -Throw -ExpectedMessage '*Probe*'
+        } finally {
+            & chmod 755 $tools
+        }
+        script:Get-ProbeLeftover -Folder @($tools, $script:Repo) | Should -BeNullOrEmpty
+    }
+
+    It 'Textvergleich erkennt eine Wurzel (Laufwerk, /) als Eltern jedes Pfads' {
+        $x = Join-Path ([System.IO.Path]::GetTempPath()) 'a' 'b'
+        $root = [System.IO.Path]::GetPathRoot($x)
+        Test-VS2026PathOverlap -PathA $x -PathB $root | Should -BeTrue
+        Test-VS2026PathOverlap -PathA $root -PathB $x | Should -BeTrue
+        Test-VS2026PathOverlap -PathA $root -PathB $root | Should -BeTrue
+        Test-VS2026PathOverlap -PathA $x -PathB (Join-Path ([System.IO.Path]::GetTempPath()) 'ab') | Should -BeFalse
+    }
+}
