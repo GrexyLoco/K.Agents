@@ -16,7 +16,8 @@ BeforeAll {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Add-ReleaseUpdateNote' }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
 
-    $script:Note = (Get-Content -LiteralPath $script:NotePath -Raw -Encoding utf8)
+    # Auf LF normalisiert, wie das Skript es tut (Checkout mit autocrlf liefert CRLF)
+    $script:Note = ((Get-Content -LiteralPath $script:NotePath -Raw -Encoding utf8) -replace "`r`n", "`n").TrimEnd() + "`n"
     $script:Pwsh = (Get-Process -Id $PID).Path
 }
 
@@ -88,6 +89,23 @@ Describe 'Add-ReleaseUpdateNote.ps1 (Skriptteil mit gemocktem gh)' {
         & $script:ScriptPath -Tag 'v1' -Repository 'o/r' -NotePath $script:NotePath
         @($ghState.Calls | Where-Object { $_ -like 'release edit*' }).Count | Should -Be 1
         $ghState.EditedText | Should -BeExactly $script:Note
+    }
+
+    It 'liefert mit CRLF- und LF-Hinweisdatei denselben Release-Text' {
+        $ghState.GhBody = "## A`n- eins"
+        $lf = Join-Path ([IO.Path]::GetTempPath()) "note-lf-$([guid]::NewGuid().ToString('N')).md"
+        $crlf = Join-Path ([IO.Path]::GetTempPath()) "note-crlf-$([guid]::NewGuid().ToString('N')).md"
+        try {
+            $enc = [Text.UTF8Encoding]::new($false)
+            [IO.File]::WriteAllText($lf, $script:Note, $enc)
+            [IO.File]::WriteAllText($crlf, ($script:Note -replace "`n", "`r`n"), $enc)
+            & $script:ScriptPath -Tag 'v1' -Repository 'o/r' -NotePath $lf
+            $fromLf = $ghState.EditedText
+            & $script:ScriptPath -Tag 'v1' -Repository 'o/r' -NotePath $crlf
+            $ghState.EditedText | Should -BeExactly $fromLf
+            $fromLf | Should -Not -Match "`r"
+        }
+        finally { Remove-Item -LiteralPath $lf, $crlf -Force -ErrorAction SilentlyContinue }
     }
 
     It 'ruft nie gh release edit, wenn der Hinweis schon da ist' {

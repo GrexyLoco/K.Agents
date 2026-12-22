@@ -33,7 +33,8 @@ function Add-ReleaseUpdateNote {
     return $Body.TrimEnd() + "`n`n---`n`n" + $noteText
 }
 
-$note = [IO.File]::ReadAllText($NotePath, [Text.UTF8Encoding]::new($false))
+# Hinweis auf LF normalisieren: der Text im Release darf nicht vom Checkout (autocrlf) abhaengen.
+$note = ([IO.File]::ReadAllText($NotePath, [Text.UTF8Encoding]::new($false)) -replace "`r`n", "`n").TrimEnd() + "`n"
 
 # JSON statt --jq: PowerShell zerlegt native Ausgabe an CRLF; das JSON maskiert \r\n und bleibt beim Zusammenfuegen verlustfrei.
 $json = gh release view $Tag --repo $Repository --json body
