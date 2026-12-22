@@ -321,7 +321,14 @@ Describe 'Resolve-VS2026ToolsPath Quellschutz mit -RepoRoot und Probe-Datei (#37
 
     AfterEach {
         if ($script:Drive) { & subst "$($script:Drive):" /D | Out-Null }
-        if ($script:Mount) { script:Invoke-Privileged -Command 'umount' -Argument @($script:Mount) 2>$null }
+        if ($script:Mount) {
+            script:Invoke-Privileged -Command 'umount' -Argument @($script:Mount) 2>$null
+            & mountpoint -q $script:Mount
+            if ($LASTEXITCODE -eq 0) {
+                # Noch eingehaengt: Remove-Item wuerde durch den Mount ins Repo loeschen, deshalb nichts loeschen
+                throw "Aufraeumen abgebrochen: $($script:Mount) ist noch eingehaengt (umount fehlgeschlagen). Nichts geloescht."
+            }
+        }
         Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue
     }
 
