@@ -37,7 +37,7 @@ Bot = `k-releaseflow[bot]`.
 | Plugin-JSON-Bump | Stable-Release | `consumer-hooks.yml` |
 | Dev- und Release-Branch, Draft-Promotion-PR, Milestone | `plan-release.yml` Dispatch | Bot |
 | Labels `phase:in-alpha`, `phase:in-beta` | Alpha-, Beta-Release | Phasen-Workflow |
-| Auto-PR auf Train laut Milestone | Push auf `feature/**` oder `fix/**` | `auto-pr.yml` |
+| Auto-PR auf aktiven Train | Push auf `feature/**` oder `fix/**` | `auto-pr.yml` |
 
 ### 1.2.2 Was die KI TUN DARF
 
