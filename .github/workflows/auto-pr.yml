@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Auto-PR Pipeline
-# version: v1.18.0
-# commit: d22c650
-# updated: 2026-08-16
-# content-hash: A245988F
+# version: v1.19.0
+# commit: 50e63f1
+# updated: 2026-12-28
+# content-hash: BE2248B8
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
@@ -65,9 +65,6 @@ jobs:
             ${{ github.event.repository.name }},K.Actions.ReleaseFlow
 
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          fetch-tags: true  # (#410) Tag-basierte Beta-Detection braucht lokale Tags
 
       # Cross-Repo-Checkout (#390): private K.Actions.ReleaseFlow ist fuer
       # Consumer-Runner nicht ueber 'uses: <repo>@ref' aufloesbar.
@@ -106,92 +103,60 @@ jobs:
             echo "has_issue=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Smart Milestone-Binding: auto-assign issue to active train (#200)
-      - name: Issue-Milestone auflösen / zuordnen
-        id: milestone-binding
-        if: steps.branch.outputs.has_issue == 'true'
+      - name: Existierenden PR prüfen
+        id: existing-pr
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_BRANCH: ${{ steps.branch.outputs.branch }}
+        shell: bash
+        run: |
+          # Ein API-Fehler darf nicht wie "kein PR" aussehen: drei Versuche,
+          # dann Abbruch. Die Fehlermeldung von gh bleibt sichtbar.
+          for attempt in 1 2 3; do
+            if EXISTING=$(gh pr list \
+              --repo "${{ github.repository }}" \
+              --head "$HEAD_BRANCH" \
+              --state open \
+              --json number,url \
+              --jq '.[0].url // empty'); then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Offene PRs des Branches $HEAD_BRANCH sind nicht abrufbar (3 Versuche). Lauf wiederholen: gh workflow run auto-pr.yml --ref $HEAD_BRANCH"
+              exit 1
+            fi
+            sleep 5
+          done
+
+          if [ -n "$EXISTING" ]; then
+            echo "exists=true"      >> "$GITHUB_OUTPUT"
+            echo "pr_url=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "::notice::PR existiert bereits: $EXISTING — kein Auto-PR nötig."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Milestone zuordnen (#200) und Ziel-Branch bestimmen (#663) in EINEM
+      # Action-Aufruf. Welcher Train das Ziel ist, entscheidet das Modul (siehe
+      # USAGE.md, Abschnitt Auto-PR). Besteht schon ein PR, wird nur noch der
+      # Milestone zugeordnet, damit der Lauf nicht an der Zielwahl scheitert.
+      - name: Milestone zuordnen und Ziel bestimmen
+        id: target
+        if: steps.existing-pr.outputs.exists != 'true' || steps.branch.outputs.has_issue == 'true'
         uses: ./.releaseflow
         with:
-          action:       resolve-milestone
+          action:       ${{ steps.existing-pr.outputs.exists == 'true' && 'resolve-milestone' || 'resolve-pr-target' }}
           github-token: ${{ steps.app-token.outputs.token }}
           issue-number: ${{ steps.branch.outputs.issue }}
           branch-name:  ${{ steps.branch.outputs.branch }}
 
-      - name: Aktiven Release-Train ermitteln
-        id: train
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          BRANCH_TYPE: ${{ steps.branch.outputs.type }}
-        shell: bash
-        run: |
-          REPO="${{ github.repository }}"
-
-          # Draft Release Intent lesen (kanonische Quelle)
-          INTENT=$(gh api "repos/$REPO/releases" \
-            --jq '[.[] | select(.draft == true and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | sort_by(.created_at) | last' \
-            2>/dev/null || true)
-
-          if [ -z "$INTENT" ] || [ "$INTENT" = "null" ]; then
-            echo "::error::Kein aktiver Draft Release Intent gefunden."
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-
-          TAG=$(echo "$INTENT" | jq -r '.tag_name')
-          VERSION="${TAG#v}"
-          DEV_BRANCH="dev/v$VERSION"
-          REL_BRANCH="release/v$VERSION"
-
-          echo "version=$VERSION"       >> "$GITHUB_OUTPUT"
-          echo "dev_branch=$DEV_BRANCH" >> "$GITHUB_OUTPUT"
-          echo "rel_branch=$REL_BRANCH" >> "$GITHUB_OUTPUT"
-          echo "found=true"             >> "$GITHUB_OUTPUT"
-
-          # Beta-Erkennung (#410): Tag-basiert, nicht Branch-basiert.
-          # Branch release/vX.Y.Z kann durch Legacy-Setup oder manuellen Anlage
-          # existieren, OHNE dass jemals ein Freeze-Dispatch lief — dann wäre
-          # eine Branch-basierte Phase-Detection ein false positive (Beta ohne
-          # echten Freeze). Der Freeze-Tag vX.Y.Z-freeze wird dagegen nur durch
-          # erfolgreichen Freeze-Dispatch gesetzt — Tag-Präsenz ist das echte
-          # Beta-Signal.
-          FREEZE_TAG=$(git tag -l "${TAG}-freeze" 2>/dev/null)
-          BETA_TAGS=$(git tag -l "${TAG}-beta.*" 2>/dev/null)
-
-          if [ -n "$FREEZE_TAG" ] || [ -n "$BETA_TAGS" ]; then
-            echo "phase=beta" >> "$GITHUB_OUTPUT"
-          else
-            echo "phase=alpha" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Ziel-Branch bestimmen
-        id: target
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          BRANCH_TYPE: ${{ steps.branch.outputs.type }}
-          PHASE: ${{ steps.train.outputs.phase }}
-          DEV_BRANCH: ${{ steps.train.outputs.dev_branch }}
-          REL_BRANCH: ${{ steps.train.outputs.rel_branch }}
-        shell: bash
-        run: |
-          if [ "$BRANCH_TYPE" = "feature" ]; then
-            echo "base=$DEV_BRANCH" >> "$GITHUB_OUTPUT"
-          elif [ "$BRANCH_TYPE" = "fix" ] && [ "$PHASE" = "beta" ]; then
-            REL_EXISTS=$(gh api "repos/${{ github.repository }}/branches/$REL_BRANCH" --jq '.name' 2>/dev/null || true)
-            if [ -n "$REL_EXISTS" ]; then
-              echo "base=$REL_BRANCH" >> "$GITHUB_OUTPUT"
-            else
-              echo "base=$DEV_BRANCH" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "base=$DEV_BRANCH" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: PR erstellen (idempotent)
         id: pr
+        if: steps.existing-pr.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           HEAD_BRANCH: ${{ steps.branch.outputs.branch }}
-          BASE_BRANCH: ${{ steps.target.outputs.base }}
+          BASE_BRANCH: ${{ steps.target.outputs.base-branch }}
           ISSUE_NR: ${{ steps.branch.outputs.issue }}
           HAS_ISSUE: ${{ steps.branch.outputs.has_issue }}
           BRANCH_TYPE: ${{ steps.branch.outputs.type }}
@@ -309,11 +274,11 @@ jobs:
         if: success() && steps.pr.outputs.pr_created == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          VERSION: ${{ steps.train.outputs.tag || format('v{0}', steps.train.outputs.version) }}
+          VERSION: ${{ steps.target.outputs.train-tag }}
           BRANCH_TYPE: ${{ steps.branch.outputs.type }}
-          PHASE: ${{ steps.train.outputs.phase }}
+          PHASE: ${{ steps.target.outputs.phase }}
           HEAD_BRANCH: ${{ steps.branch.outputs.branch }}
-          BASE_BRANCH: ${{ steps.target.outputs.base }}
+          BASE_BRANCH: ${{ steps.target.outputs.base-branch }}
           PR_URL: ${{ steps.pr.outputs.pr_url }}
         shell: bash
         run: |
@@ -357,21 +322,22 @@ jobs:
         if: always()
         env:
           HEAD_BRANCH: ${{ steps.branch.outputs.branch }}
-          BASE_BRANCH: ${{ steps.target.outputs.base }}
-          PR_URL: ${{ steps.pr.outputs.pr_url }}
+          BASE_BRANCH: ${{ steps.target.outputs.base-branch }}
+          PR_URL: ${{ steps.pr.outputs.pr_url || steps.existing-pr.outputs.pr_url }}
           PR_CREATED: ${{ steps.pr.outputs.pr_created }}
           ISSUE_NR: ${{ steps.branch.outputs.issue }}
           HAS_ISSUE: ${{ steps.branch.outputs.has_issue }}
-          TRAIN_FOUND: ${{ steps.train.outputs.found }}
-          PHASE: ${{ steps.train.outputs.phase }}
-          VERSION: ${{ steps.train.outputs.version }}
+          PR_EXISTS: ${{ steps.existing-pr.outputs.exists }}
+          TARGET_OUTCOME: ${{ steps.target.outcome }}
+          TRAIN_TAG: ${{ steps.target.outputs.train-tag }}
+          PHASE: ${{ steps.target.outputs.phase }}
         shell: bash
         run: |
           REPO_URL="https://github.com/${{ github.repository }}"
 
           echo "## 🤖 Auto-PR" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "> 💡 Branch `$HEAD_BRANCH` wurde gepusht — PR wird automatisch auf den aktiven Release-Train erstellt." >> $GITHUB_STEP_SUMMARY
+          echo "> 💡 Branch \`$HEAD_BRANCH\` wurde gepusht — PR wird automatisch auf den passenden Release-Train erstellt." >> $GITHUB_STEP_SUMMARY
           echo ">" >> $GITHUB_STEP_SUMMARY
           echo "> 📖 [Zur Dokumentation](https://github.com/GrexyLoco/K.Actions.ReleaseFlow/blob/master/USAGE.md#auto-pr-auto-pryml)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
@@ -385,10 +351,12 @@ jobs:
             echo "| **Target** | — |" >> $GITHUB_STEP_SUMMARY
           fi
 
-          if [ "$TRAIN_FOUND" = "true" ]; then
-            echo "| **Train** | v$VERSION ($PHASE) |" >> $GITHUB_STEP_SUMMARY
+          if [ -n "$TRAIN_TAG" ] && [ -n "$PHASE" ]; then
+            echo "| **Train** | $TRAIN_TAG ($PHASE) |" >> $GITHUB_STEP_SUMMARY
+          elif [ "$PR_EXISTS" = "true" ]; then
+            echo "| **Train** | — (PR besteht schon) |" >> $GITHUB_STEP_SUMMARY
           else
-            echo "| **Train** | ❌ Kein aktiver Train gefunden |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Train** | ❌ Kein Ziel bestimmt |" >> $GITHUB_STEP_SUMMARY
           fi
 
           if [ "$HAS_ISSUE" = "true" ]; then
@@ -405,4 +373,12 @@ jobs:
             fi
           else
             echo "| **PR** | — |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [ -z "$PR_URL" ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "**❌ Kein PR angelegt — der Grund steht im Abschnitt „Kein PR angelegt“ oder im Log des fehlgeschlagenen Schritts.**" >> $GITHUB_STEP_SUMMARY
+          elif [ "$TARGET_OUTCOME" = "failure" ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "**❌ Der Vorgang hat keinen Milestone bekommen — siehe den fehlgeschlagenen Schritt im Log.**" >> $GITHUB_STEP_SUMMARY
           fi

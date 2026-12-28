@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Stable-PR Closes Guard
-# version: v1.18.0
-# commit: d22c650
-# updated: 2026-08-16
-# content-hash: 880C3119
+# version: v1.19.0
+# commit: 50e63f1
+# updated: 2026-12-28
+# content-hash: F4F73129
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
