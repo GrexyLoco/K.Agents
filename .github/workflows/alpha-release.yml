@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Alpha Release Pipeline
-# version: v1.18.0
-# commit: d22c650
-# updated: 2026-08-16
-# content-hash: BC23FDD6
+# version: v1.19.0
+# commit: 50e63f1
+# updated: 2026-12-28
+# content-hash: A4434668
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
