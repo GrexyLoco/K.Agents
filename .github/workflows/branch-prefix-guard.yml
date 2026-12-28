@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Branch-Prefix Guard
-# version: v1.18.0
-# commit: d22c650
-# updated: 2026-08-16
-# content-hash: D8E74C56
+# version: v1.19.0
+# commit: 50e63f1
+# updated: 2026-12-28
+# content-hash: 8CB839BA
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
@@ -14,7 +14,7 @@
 name: "RF: Branch-Prefix Guard"
 
 # Verhindert PRs mit falschen Branch-Prefixen auf dev/v* und release/v*.
-# Erlaubt: feature/*, fix/*, dev/v* (Promotion), release/v* (Stable).
+# Erlaubt: feature/*, fix/*, dev/v* (Promotion), release/v* (Stable), backflow/* (nach dev/v* und release/v*, #684).
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -101,6 +101,13 @@ jobs:
             exit 1
           fi
 
+          # Backflow-Branches mit angeglichener Versionszeile (#684): backflow/* → dev/v* oder release/v*
+          if [[ "$HEAD_REF" =~ ^backflow/ ]] && [[ "$BASE_REF" =~ ^(dev|release)/v ]]; then
+            echo "✅ Backflow-Branch erkannt (backflow → dev/release). Erlaubt."
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           # Alles andere ist verboten
           echo "::error::❌ Branch-Prefix '$HEAD_REF' ist nicht erlaubt!"
           echo ""
@@ -116,8 +123,14 @@ jobs:
       - name: Summary
         if: always()
         shell: bash
+        # PR values go through env only: inside the script text bash would evaluate them
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          OUTCOME: ${{ steps.validate.outcome }}
         run: |
-          if [ "${{ steps.validate.outcome }}" = "success" ]; then
+          if [ "$OUTCOME" = "success" ]; then
             TITLE="## ✅ Branch-Prefix Guard"
             RESULT="✅ Erlaubt"
             DETAIL="Branch-Prefix ist erlaubt."
@@ -130,14 +143,14 @@ jobs:
           cat >> "$GITHUB_STEP_SUMMARY" << EOF
           $TITLE
 
-          > 🛡️ PR #${{ github.event.pull_request.number }} — Branch `${{ github.head_ref }}` wurde gegen `${{ github.base_ref }}` geprüft.
+          > 🛡️ PR #$PR_NUMBER — Branch \`$HEAD_REF\` wurde gegen \`$BASE_REF\` geprüft.
           > $DETAIL
           >
           > 📖 [Zur Dokumentation](https://github.com/GrexyLoco/K.Actions.ReleaseFlow/blob/master/USAGE.md#branch-prefix-guard)
 
           | Feld | Wert |
           |------|------|
-          | **Head** | `${{ github.head_ref }}` |
-          | **Base** | `${{ github.base_ref }}` |
+          | **Head** | \`$HEAD_REF\` |
+          | **Base** | \`$BASE_REF\` |
           | **Ergebnis** | $RESULT |
           EOF

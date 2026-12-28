@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Push Sentinel (Audit)
-# version: v1.18.0
-# commit: d22c650
-# updated: 2026-08-16
-# content-hash: 9DFD8E9A
+# version: v1.19.0
+# commit: 50e63f1
+# updated: 2026-12-28
+# content-hash: A967A1E3
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
