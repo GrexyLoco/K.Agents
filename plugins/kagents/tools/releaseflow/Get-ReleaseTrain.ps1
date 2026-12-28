@@ -420,7 +420,7 @@ function ConvertTo-ReleaseTrainResult {
 
     # ── 2. Phase + Version ───────────────────────────────────────────────────
     if ($activeTrain) {
-        # Aktiver Train gefunden: Phase steht schon fest (Get-ActiveReleaseTrain, aus den Tags des Trains)
+        # Aktiver Train gefunden: Phase steht schon fest (Get-TrainCandidateState, aus den Tags des Trains)
         $trainVersion = $activeTrain.Version
         $phase   = $TrainInfo.Phase
     } elseif ($trainState -eq 'Unknown') {
@@ -674,7 +674,9 @@ function Invoke-GetReleaseTrain {
         $result | Format-List | Out-Host
 
         if ($result.BlockingIssues.Count -gt 0) {
-            Write-Warning "Blocking Issues ($($result.BlockingIssues.Count)):"
+            # Bei -All sagt die Überschrift, zu welchem Train die Liste gehört
+            $ofTrain = if ($All) { " v$($result.Version)" } else { '' }
+            Write-Warning "Blocking Issues$ofTrain ($($result.BlockingIssues.Count)):"
             foreach ($bi in $result.BlockingIssues) {
                 Write-Warning "  #$($bi.Number) $($bi.Title)  $($bi.Url)"
             }

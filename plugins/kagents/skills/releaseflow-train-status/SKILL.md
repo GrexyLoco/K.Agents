@@ -43,4 +43,4 @@ Interpretiere den Output:
 
 **PushAllowed = YES?** → Gilt nur für `AllowedBranches`. In `Freeze` und `Beta` steht dort `fix/* only`: kein `feature/*` pushen, der Guardrail blockiert es.
 
-**PushAllowed = NO?** → Kein Train aktiv: Ursache aus `TrainReason` lesen, korrigieren, erneut prüfen.
+**PushAllowed = NO?** → Kein Train aktiv: Ursache aus `TrainReason` lesen, korrigieren, erneut prüfen. Mit `-Version` gilt `None` nur für diese Version: `TrainReason` lesen, deswegen keinen neuen Train starten.

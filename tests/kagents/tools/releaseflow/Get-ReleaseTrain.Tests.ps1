@@ -43,6 +43,7 @@ BeforeAll {
                 return (ConvertTo-Json -InputObject @($f.Milestones) -Compress)
             }
             if ($joined -match 'api .*/releases') {
+                if ($f.Fail -eq 'releases') { $script:LASTEXITCODE = 1; return 'gh: HTTP 500' }
                 $script:LASTEXITCODE = 0
                 return (ConvertTo-Json -InputObject @($f.Drafts | ForEach-Object { @{ tag_name = $_; draft = $true } }) -Compress)
             }
@@ -60,7 +61,11 @@ BeforeAll {
                 $script:LASTEXITCODE = 0
                 return "[{""ref"":""refs/tags/${version}-${suffix}""}]"
             }
-            if ($joined -match 'jq .permissions\.push') { $script:LASTEXITCODE = 0; return "$($f.Push)".ToLowerInvariant() }
+            if ($joined -match 'jq .permissions\.push') {
+                if ($f.Fail -eq 'permission') { $script:LASTEXITCODE = 1; return 'gh: HTTP 500' }
+                $script:LASTEXITCODE = 0
+                return "$($f.Push)".ToLowerInvariant()
+            }
             $script:LASTEXITCODE = 1
             return 'unerwartet'
         }
@@ -672,6 +677,19 @@ Describe 'Get-ActiveReleaseTrain -All (#387)' {
         $r[0].State | Should -Be 'Unknown'
     }
 
+    It 'liefert mit <Modus> genau ein Unknown, wenn <Fall> scheitert' -ForEach @(
+        @{ Modus = '-Version'; Query = @{ Version = '1.9.0' }; Fall = 'die Release-Abfrage'; Fail = 'releases' }
+        @{ Modus = '-All'; Query = @{ All = $true }; Fall = 'die Release-Abfrage'; Fail = 'releases' }
+        @{ Modus = '-Version'; Query = @{ Version = '1.9.0' }; Fall = 'die Rechte-Abfrage'; Fail = 'permission' }
+        @{ Modus = '-All'; Query = @{ All = $true }; Fall = 'die Rechte-Abfrage'; Fail = 'permission' }
+    ) {
+        # Ohne Drafts, damit die Rechte-Abfrage überhaupt gestellt wird
+        New-Fake @('v1.9.0', 'v1.10.0') @() @('dev/v1.9.0', 'release/v1.9.0', 'dev/v1.10.0', 'release/v1.10.0') -Fail $Fail
+        $r = @(Get-ActiveReleaseTrain -Repo 'Owner/Repo' @Query)
+        $r.Count | Should -Be 1
+        $r[0].State | Should -Be 'Unknown'
+    }
+
     It 'zeigt einen nicht abfragbaren Train als Unknown und behält die übrigen' {
         New-TwoTrainFake -TagError 'v1.9.0'
         $r = @(Get-ActiveReleaseTrain -Repo 'Owner/Repo' -All)
@@ -730,6 +748,27 @@ Describe 'Invoke-GetReleaseTrain mit mehreren Trains (#387)' {
         $r.Version | Should -Be '1.10.0'
         @($w).Count | Should -Be 1
         "$($w[0])" | Should -Match ([regex]::Escape('v1.9.0 (nicht abfragbar)'))
+    }
+
+    It 'bleibt Unknown, wenn der höchste nicht abfragbar ist, und nennt den älteren' {
+        New-TwoTrainFake -BranchError 'dev/v1.10.0'
+        $r = @(Invoke-GetReleaseTrain -Repo 'Owner/Repo' -WarningVariable w -WarningAction SilentlyContinue)
+        $r.Count | Should -Be 1
+        $r[0].TrainState | Should -Be 'Unknown'
+        $r[0].Version | Should -BeNullOrEmpty
+        $others = @($w | Where-Object { "$_" -match 'Weitere aktive Trains' })
+        $others.Count | Should -Be 1
+        "$($others[0])" | Should -Match ([regex]::Escape('v1.9.0 (Freeze)'))
+    }
+
+    It 'nennt bei <Modus> die Blocker-Überschriften <Expected>' -ForEach @(
+        @{ Modus = '-All'; Query = @{ All = $true }; Expected = 'Blocking Issues v1.9.0 (1):|Blocking Issues v1.10.0 (2):' }
+        @{ Modus = '-Version'; Query = @{ Version = '1.9.0' }; Expected = 'Blocking Issues (1):' }
+        @{ Modus = 'ohne Parameter'; Query = @{}; Expected = 'Blocking Issues (2):' }
+    ) {
+        New-TwoTrainFake -Issues @{ 'v1.9.0' = @(7); 'v1.10.0' = @(8, 9) }
+        $null = Invoke-GetReleaseTrain -Repo 'Owner/Repo' @Query -WarningVariable w -WarningAction SilentlyContinue
+        (@($w | ForEach-Object { "$_" } | Where-Object { $_ -match '^Blocking Issues' }) -join '|') | Should -BeExactly $Expected
     }
 
     It 'liefert bei einem Train mit und ohne -Version dasselbe und warnt nicht' {

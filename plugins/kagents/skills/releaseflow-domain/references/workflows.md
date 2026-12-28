@@ -19,6 +19,8 @@
 | `branch-prefix-guard.yml` | PR-Events auf `dev/v*`, `release/v*`, `master`, `main` | Policy-Enforcement (erlaubte Prefixes) |
 | `push-sentinel.yml` | Push auf `dev/v*`, `release/v*`, `master`, `main` | Detective-Control (unerwartete Pushes → Audit-Issue) |
 
+Die Promotion-PR `dev/v*` → `release/v*` (spätestens als Draft mit dem ersten Alpha) und die Stable-PR legt ReleaseFlow selbst an.
+
 ## 2. Phase-Labels
 
 `alpha-release.yml` und `beta-release.yml` parsen Closing-Keywords (`closes #N`, `fixes #N`, etc.) aus PR-Bodies und labeln die Issues:

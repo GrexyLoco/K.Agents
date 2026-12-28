@@ -28,7 +28,7 @@ Zuerst `TrainState` lesen (`Active`, `None`, `Unknown`); `PushAllowed` und `Phas
 | `TrainState` | `PushAllowed` | `Phase` | Aktion |
 |--------------|---------------|---------|--------|
 | `Unknown` | `UNKNOWN` | Unknown | GitHub war nicht erreichbar (Netz, Anmeldung, API). Nicht blind pushen: kurz warten, Abfrage wiederholen, ggf. `gh auth status` prüfen |
-| `None` | `NO` | Stable/None | Kein Train (auch bei verwaistem Alpha-Tag): neuen Train starten via `plan-release.yml` |
+| `None` | `NO` | Stable/None | Kein Train (auch bei verwaistem Alpha-Tag): neuen Train starten via `plan-release.yml`. Mit `-Version` gilt `None` nur für diese Version: `TrainReason` lesen, deswegen keinen neuen Train starten |
 | `Active` | `YES` | Alpha | `git push -u origin <branch>` — PR geht nach `dev/vX.Y.Z` |
 | `Active` | `YES` | Freeze, Beta | Nur `fix/*`: `git push -u origin <branch>`, PR geht nach `release/vX.Y.Z`. `feature/*` gehört in einen Train in Alpha; gibt es keinen, warten: der Guardrail blockiert den Push |
 
@@ -38,4 +38,4 @@ Zuerst `TrainState` lesen (`Active`, `None`, `Unknown`); `PushAllowed` und `Phas
 git push -u origin <branch-name>
 ```
 
-**Erlaubte Branch-Prefixes:** `feature/*` (nur Alpha) und `fix/*` — andere Prefixes werden vom CI-Guard abgelehnt.
+**Erlaubte Branch-Prefixes:** `feature/*` (nur Alpha) und `fix/*` — andere Prefixes werden vom CI-Guard abgelehnt. Ausnahme: `backflow/*` → `dev/v*`, `release/v*` legt ReleaseFlow selbst an (ab v1.19.0), nicht von Hand.

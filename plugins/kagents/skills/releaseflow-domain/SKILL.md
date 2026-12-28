@@ -16,13 +16,13 @@ Aktiver Train: offener Milestone `vX.Y.Z` + Draft-Release `vX.Y.Z` + `dev/`- und
 
 Ab `vX.Y.Z-freeze` nimmt der Train kein `feature/*` mehr an, nur `fix/*`.
 
-**Versetzte Trains** (K.Actions.ReleaseFlow ab v1.19.0): Ist Train A eingefroren, darf Train B mit höherer Version schon Alpha laufen. Höchstens ein Train ist eingefroren, A geht vor B auf Stable. `auto-pr.yml` wählt das Ziel dann nach dem Milestone des Vorgangs; `fix/*` ohne Milestone bekommt keinen PR, die Meldung nennt die offenen Trains. Nach jeder Beta von A überträgt ReleaseFlow den Stand über `backflow/vA-to-dev-vB` per Draft-PR nach `dev/vB`. Diesen PR nur mit Merge-Commit übernehmen (nie Squash), Konflikte im `backflow/*`-Branch lösen, nie in `dev/vB`.
+**Versetzte Trains** (K.Actions.ReleaseFlow ab v1.19.0): Neben dem eingefrorenen Train A darf B (höhere Version) in Alpha laufen; höchstens einer ist eingefroren, A geht zuerst auf Stable. `auto-pr.yml` wählt nach dem Milestone des Vorgangs; `fix/*` ohne Milestone bekommt keinen PR (Meldung nennt die offenen Trains). Jede Beta von A kommt per Draft-PR `backflow/vA-to-dev-vB` nach `dev/vB`: nur Merge-Commit (nie Squash), Konflikte im `backflow/*`-Branch lösen, nie in `dev/vB`.
 
 `branch-prefix-guard.yml` lässt durch: `feature/*`, `fix/*` mit jeder Base (nur der Head zählt), `dev/v*` → `release/v*`, `release/v*` → `master`/`main`, Head `master`/`main` (Backflow), `backflow/*` → `dev/v*`, `release/v*`; alles andere blockiert.
 
 ## 1.2 KI-Verhalten
 
-### 1.2.1 Was ReleaseFlow AUTOMATISCH erledigt (KI nicht eingreifen!)
+### 1.2.1 Was ReleaseFlow AUTOMATISCH erledigt
 
 Bot = `k-releaseflow[bot]`.
 
@@ -33,28 +33,21 @@ Bot = `k-releaseflow[bot]`.
 | Beta-Tag + Pre-Release | PR-Merge `fix/*` → `release/v*` | Bot |
 | Stable-Release | Merge `release/v*` → `master` | Bot |
 | Smart Tags (vX, vX.Y, latest) | Stable-Merge | K.PSGallery.Smartagr |
-| Backflow PRs | Stable-Merge; ab v1.19.0 auch Beta, wenn ein neuerer Train offen ist | Bot |
+| Backflow PRs | Stable-Merge; ab v1.19.0 auch Beta bei neuerem Train | Bot |
 | Plugin-JSON-Bump | Stable-Release | `consumer-hooks.yml` |
 | Dev- und Release-Branch, Draft-Promotion-PR, Milestone | `plan-release.yml` Dispatch | Bot |
 | Labels `phase:in-alpha`, `phase:in-beta` | Alpha-, Beta-Release | Phasen-Workflow |
-| Auto-PR auf aktiven Train (bei mehreren: laut Milestone des Vorgangs) | Push auf `feature/**` oder `fix/**` | `auto-pr.yml` |
-
-Issues bleiben offen bis zum Stable-Merge, dann Bulk-Close über Closing-Keywords im Stable-Promo-PR.
+| Auto-PR auf Train laut Milestone | Push auf `feature/**` oder `fix/**` | `auto-pr.yml` |
 
 ### 1.2.2 Was die KI TUN DARF
 
 | Aktion | Befehl |
 |---|---|
-| Status überwachen | `gh release list`, `gh run list` |
-| Phase bestimmen | Tag-Suffix analysieren |
 | Guardrail-Fehler fixen | Fix-Commit auf bestehendem Branch |
 | PR für `feature/*`, `fix/*` | Nichts tun: `auto-pr.yml` legt ihn beim Push an. Retry: `gh workflow run auto-pr.yml --ref <branch>` |
-| Promotion-PR `dev/vX.Y.Z` → `release/vX.Y.Z`, Stable-PR `release/vX.Y.Z` → `master` | Nichts tun: ReleaseFlow legt sie automatisch an (Promotion-PR als Draft mit dem ersten Alpha). Die KI erstellt sie nicht |
 | Ausnahme: PR per CLI | `gh pr create --base dev/vX.Y.Z` (bei einem Beta-Fix `release/vX.Y.Z`) — Ausnahme nur in Repos ohne `auto-pr.yml` und nur auf ausdrücklichen Befehl des Users |
 | Anomalien melden | Audit-Issue öffnen, User informieren |
 | Wenn `releaseflow-guardrail` Push blockiert | Fehlermeldung lesen → `plan-release.yml` dispatchen → erneut pushen |
-
-Polling: CI ~2 Min nach Commit prüfen, dann alle ≥ 5 Min; Phase-Progression ~1 Min nach Merge, dann alle ≥ 3 Min.
 
 ### 1.2.3 Was die KI NIEMALS tun darf
 
@@ -69,8 +62,8 @@ Polling: CI ~2 Min nach Commit prüfen, dann alle ≥ 5 Min; Phase-Progression ~
 
 ## 1.3 Referenzen
 
-- [Phasen und Guardrails](references/phases-and-guardrails.md): lesen bei Guardrail-Fehlern, Tag-Fragen
-- [Workflows](references/workflows.md): lesen vor Workflow-Änderungen, bei Audit-Issues
-- [Train-Status](references/train-status.md): lesen vor Train-Prüfungen
-- [Consumer](references/consumer-setup.md): lesen beim Consumer-Setup
-- [Action](references/action-interface.md): lesen beim Aufruf der Action
+- [Phasen und Guardrails](references/phases-and-guardrails.md): bei Guardrail-Fehlern, Tag-Fragen
+- [Workflows](references/workflows.md): vor Workflow-Änderungen, bei Audit-Issues
+- [Train-Status](references/train-status.md): vor Train-Prüfungen, Polling
+- [Consumer](references/consumer-setup.md): beim Consumer-Setup
+- [Action](references/action-interface.md): beim Aufruf der Action
