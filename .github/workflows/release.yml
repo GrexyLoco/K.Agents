@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Release Pipeline (Stable)
-# version: v1.18.0
-# commit: d22c650
-# updated: 2026-08-16
-# content-hash: CDC303FB
+# version: v1.19.0
+# commit: 50e63f1
+# updated: 2026-12-28
+# content-hash: E81C979F
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
