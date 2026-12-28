@@ -13,6 +13,7 @@ gh release list --repo OWNER/REPO --limit 10
 # (offener Milestone vX.Y.Z + Draft-Release vX.Y.Z + dev/- und release/-Branch).
 # Draft-Releases sehen nur Nutzer mit Schreibrecht; ohne sie entscheiden Milestone und Branches.
 # Plugin-Skript tools/releaseflow/Get-ReleaseTrain.ps1 (Parameter -Repo OWNER/REPO, optional -ActiveOnly)
+# -Version X.Y.Z: genau dieser Train, ohne Ausweichen; -All: alle aktiven Trains, aufsteigend nach Version
 
 # Freeze-Status prüfen (Tag vorhanden?)
 gh api repos/OWNER/REPO/git/refs/tags --jq '.[].ref' | grep freeze

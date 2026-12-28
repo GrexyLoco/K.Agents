@@ -108,7 +108,7 @@ Ausführbare PowerShell-Scripts für KI-Agenten: deterministische ReleaseFlow-St
 
 | Tool | Beschreibung |
 |------|-------------|
-| `releaseflow/Get-ReleaseTrain` | Train-Status, Phase, erlaubte Branches, Milestone, blockierende Issues; enthält die eine Zug-Regel (Milestone + Draft + dev/release-Branch), die auch der Push-Guardrail nutzt |
+| `releaseflow/Get-ReleaseTrain` | Train-Status, Phase, erlaubte Branches, Milestone, blockierende Issues; enthält die eine Zug-Regel (Milestone + Draft + dev/release-Branch), die auch der Push-Guardrail nutzt; auf Wunsch einzelner Train (`-Version`) oder alle (`-All`) |
 | `releaseflow/Invoke-ReleaseConflictFix` | ReleaseFlow-spezifischer Merge-Konflikt-Workflow |
 | `github/Set-GhText` | Issue-, PR- und Kommentartext aus einer UTF-8-Datei schreiben, zurücklesen und vergleichen (neu, Kommentar, ersetzen, Zeilen einfügen); prüft Referenzlisten nach der ReleaseFlow-Regel; Phasen-Labels bei `-New -Labels` sind gesperrt (`-ProtectedLabels`) und werden zurückgelesen |
 | `github/Set-GhRelation` | Blocker-Relationen und Labels setzen oder entfernen, idempotent und zurückgelesen; Phasen-Labels sind gesperrt (`-ProtectedLabels`) |

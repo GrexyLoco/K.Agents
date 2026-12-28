@@ -16,7 +16,9 @@ Aktiver Train: offener Milestone `vX.Y.Z` + Draft-Release `vX.Y.Z` + `dev/`- und
 
 Ab `vX.Y.Z-freeze` nimmt der Train kein `feature/*` mehr an, nur `fix/*`.
 
-`branch-prefix-guard.yml` lässt durch: `feature/*`, `fix/*` mit jeder Base (nur der Head zählt), `dev/v*` → `release/v*`, `release/v*` → `master`/`main`, Head `master`/`main` (Backflow); alles andere blockiert.
+**Versetzte Trains** (K.Actions.ReleaseFlow ab v1.19.0): Ist Train A eingefroren, darf Train B mit höherer Version schon Alpha laufen. Höchstens ein Train ist eingefroren, A geht vor B auf Stable. `auto-pr.yml` wählt das Ziel dann nach dem Milestone des Vorgangs; `fix/*` ohne Milestone bekommt keinen PR, die Meldung nennt die offenen Trains. Nach jeder Beta von A überträgt ReleaseFlow den Stand über `backflow/vA-to-dev-vB` per Draft-PR nach `dev/vB`. Diesen PR nur mit Merge-Commit übernehmen (nie Squash), Konflikte im `backflow/*`-Branch lösen, nie in `dev/vB`.
+
+`branch-prefix-guard.yml` lässt durch: `feature/*`, `fix/*` mit jeder Base (nur der Head zählt), `dev/v*` → `release/v*`, `release/v*` → `master`/`main`, Head `master`/`main` (Backflow), `backflow/*` → `dev/v*`, `release/v*`; alles andere blockiert.
 
 ## 1.2 KI-Verhalten
 
@@ -31,11 +33,11 @@ Bot = `k-releaseflow[bot]`.
 | Beta-Tag + Pre-Release | PR-Merge `fix/*` → `release/v*` | Bot |
 | Stable-Release | Merge `release/v*` → `master` | Bot |
 | Smart Tags (vX, vX.Y, latest) | Stable-Merge | K.PSGallery.Smartagr |
-| Backflow PRs | Stable-Merge | Bot |
+| Backflow PRs | Stable-Merge; ab v1.19.0 auch Beta, wenn ein neuerer Train offen ist | Bot |
 | Plugin-JSON-Bump | Stable-Release | `consumer-hooks.yml` |
 | Dev- und Release-Branch, Draft-Promotion-PR, Milestone | `plan-release.yml` Dispatch | Bot |
 | Labels `phase:in-alpha`, `phase:in-beta` | Alpha-, Beta-Release | Phasen-Workflow |
-| Auto-PR auf aktiven Train | Push auf `feature/**` oder `fix/**` | `auto-pr.yml` |
+| Auto-PR auf aktiven Train (bei mehreren: laut Milestone des Vorgangs) | Push auf `feature/**` oder `fix/**` | `auto-pr.yml` |
 
 Issues bleiben offen bis zum Stable-Merge, dann Bulk-Close über Closing-Keywords im Stable-Promo-PR.
 
