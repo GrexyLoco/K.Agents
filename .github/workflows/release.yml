@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Release Pipeline (Stable)
-# version: v1.19.0
-# commit: 50e63f1
-# updated: 2026-12-28
-# content-hash: E81C979F
+# version: v1.22.0
+# commit: 6545536
+# updated: 2026-12-30
+# content-hash: A36A4328
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
@@ -54,22 +54,27 @@ jobs:
     # gemessen — ohne Limit gilt GitHubs Default von 360 Minuten.
     timeout-minutes: 15
 
-    # Concurrency backstop (#523): serializes runs per target branch in addition
-    # to the API-based tag reservation (New-PreReleaseTag / New-FreezeRelease).
+    # Concurrency backstop (#523): serializes runs in addition to the API-based
+    # tag reservation (New-PreReleaseTag / New-FreezeRelease).
+    # Stable (main/master) is serialized repo-wide with a constant key (#664):
+    # every train writes to the same default branch, so base.ref must not be part
+    # of it. All other phases stay isolated per branch.
     # GitHub keeps at most ONE pending run queued per group — if a third rapid
     # merge arrives while one run is active and another already queued, the
-    # queued middle run is displaced by the newest one. That is acceptable here
-    # because tags are cumulative: the newest run still picks up all merged
-    # changes. cancel-in-progress MUST stay false — cancelling an in-flight run
-    # would destroy that release. IMPORTANT: the group expression must stay
-    # literally identical to the one in beta-release.yml — the Freeze-Promo
-    # handled here and the Beta-Fix path handled there both target release/v*
-    # and must be serialized against each other repo-wide.
+    # queued middle run is displaced by the newest one. For pre-releases that is
+    # acceptable because tags are cumulative. A displaced stable run is NOT
+    # picked up by a later one: re-run it from the Actions tab. A waiting or
+    # repeated stable run works on the current state of the default branch,
+    # which is fast-forwarded before the version bump.
+    # cancel-in-progress MUST stay false — cancelling an in-flight run would
+    # destroy that release. IMPORTANT: the pre-release group name must evaluate
+    # to the same string as in beta-release.yml — the Freeze-Promo handled here
+    # and the Beta-Fix path handled there both target release/v*.
     # Job-level (not workflow-level): a run skipped by this job's `if:` (e.g.
     # an unrelated PR close) never enters the group, so it cannot displace a
     # queued genuine release run and cause silent release loss.
     concurrency:
-      group: releaseflow-prerelease-${{ github.event.pull_request.base.ref || github.ref_name }}
+      group: ${{ contains(fromJSON('["main","master"]'), github.event.pull_request.base.ref || github.ref_name) && 'releaseflow-stable' || format('releaseflow-prerelease-{0}', github.event.pull_request.base.ref || github.ref_name) }}
       cancel-in-progress: false
 
     permissions:
