@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Stable-PR Closes Guard
-# version: v1.19.0
-# commit: 50e63f1
-# updated: 2026-12-28
-# content-hash: F4F73129
+# version: v1.22.0
+# commit: 6545536
+# updated: 2026-12-30
+# content-hash: 4E9A1CC7
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
@@ -48,7 +48,7 @@ permissions:
 
 jobs:
   closes-guard:
-    name: Closes-Liste prüfen
+    name: Stable-PR prüfen
     if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/v')
     runs-on: ubuntu-latest
     steps:
@@ -134,11 +134,32 @@ jobs:
                   }
                   if ($drift.MissingUnlabeled.Count -gt 0) {
                       $list = ($drift.MissingUnlabeled | ForEach-Object { "#$_" }) -join ', '
-                      Write-Host "::warning::Im Milestone, aber ohne Phasen-Label — schließen beim Stable-Merge NICHT: $list"
-                      $lines += "⚠️ Im Milestone, aber ohne Phasen-Label — sie schließen beim Stable-Merge **nicht**: $list"
+                      Write-Host "::warning::Im Milestone, aber ohne Phasen-Label dieses Trains — schließen beim Stable-Merge NICHT: $list"
+                      $lines += "⚠️ Im Milestone, aber ohne Phasen-Label dieses Trains — sie schließen beim Stable-Merge **nicht**: $list"
                       $lines += ''
                       $lines += 'Bitte entscheiden: Wurde der Fix wirklich ausgeliefert? Dann Issue labeln (`phase:in-beta`) oder von Hand eine `Closes #N`-Zeile ergänzen. Wenn nicht — Milestone entfernen.'
                   }
               }
           }
           ($lines -join "`n") >> $env:GITHUB_STEP_SUMMARY
+
+      - name: 🧊 Freeze-Tag prüfen
+        # Own step (#716): the closes step ends with 0 if the PR cannot be read,
+        # which would turn "cannot be checked" into green. Runs after its failure too.
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_NUMBER: ${{ github.event.inputs.pr-number || github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          Import-Module (Join-Path $env:GITHUB_WORKSPACE '.releaseflow' 'K.Actions.ReleaseFlow.psd1') -Force
+
+          $result = Test-StablePRFreeze -Repository $env:REPO -HeadBranch "$env:HEAD_REF" -PullRequest ([int]$env:PR_NUMBER)
+          "## 🧊 Freeze-Prüfung`n`n$($result.Message)" >> $env:GITHUB_STEP_SUMMARY
+          if (-not $result.Passed) {
+              Write-Host "::error::$($result.Message -replace "`r?`n", '%0A')"
+              exit 1
+          }
+          Write-Host $result.Message
