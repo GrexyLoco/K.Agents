@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Branch-Prefix Guard
-# version: v1.19.0
-# commit: 50e63f1
-# updated: 2026-12-28
-# content-hash: 8CB839BA
+# version: v1.22.0
+# commit: 6545536
+# updated: 2026-12-30
+# content-hash: B1121C0C
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
@@ -14,10 +14,11 @@
 name: "RF: Branch-Prefix Guard"
 
 # Verhindert PRs mit falschen Branch-Prefixen auf dev/v* und release/v*.
-# Erlaubt: feature/*, fix/*, dev/v* (Promotion), release/v* (Stable), backflow/* (nach dev/v* und release/v*, #684).
+# Erlaubt: feature/*, fix/*, dev/v* (Promotion), release/v* (Stable), backflow/* (nach dev/v* und release/v*, #684),
+# release/vX.Y.Z nach dev/vX.Y.Z (#705; seit #717 kommt der Unfreeze-Backflow von backflow/*).
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, edited, synchronize, reopened]
     branches:
       - 'dev/v*'
       - 'release/v*'
@@ -30,26 +31,48 @@ permissions:
 jobs:
   branch-prefix-guard:
     name: Branch-Prefix prüfen
-    # Kostenbremse (#650): Geprueft wird ausschliesslich github.head_ref — eine
-    # Eigenschaft, die sich ueber die Lebensdauer eines PR nicht aendern kann.
-    # Ein synchronize-Lauf prueft denselben String erneut. Gemessen in K.Buddy
-    # (August 2026): 264 Laeufe auf 108 PRs, 262 abgerechnete Minuten bei ~4 s
-    # tatsaechlicher Laufzeit — GitHub rundet pro Job auf volle Minuten auf.
-    #
-    # Bewusst als Job-if und NICHT durch Streichen von 'synchronize' aus types:
-    # Ein per if uebersprungener Job kostet null Minuten, erscheint aber weiter
-    # als Check am PR. Fuehrt ein Consumer den Guard als Required Status Check,
-    # bleibt der Merge dadurch moeglich. Ein fehlender Trigger wuerde ihn
-    # dauerhaft und ohne erkennbare Ursache blockieren.
-    if: github.event.action != 'synchronize'
+    # Kostenbremse (#650, #668): GitHub rechnet jeden gelaufenen Job auf volle
+    # Minuten auf (gemessen in K.Buddy, August 2026: 264 Laeufe auf 108 PRs, 262
+    # abgerechnete Minuten bei ~4 s Laufzeit). Ein uebersprungener Job kostet
+    # nichts.
+    #   opened, reopened: immer pruefen.
+    #   Ziel-Branch geaendert (edited): immer pruefen.
+    #   synchronize und uebrige edited: nicht fuer feature/ und fix/ (das
+    #     Ergebnis kann sich nicht aendern) und nicht fuer PRs eines Bots. Deren
+    #     Versionen stimmen immer (ReleaseFlow legt sie an), und ein fehlender
+    #     Draft faellt spaetestens in G1 auf. Jeder andere PR wird erneut
+    #     geprueft: Ein uebersprungener Lauf am selben oder neuen Commit gaelte
+    #     als bestanden und die Blockade waere weg.
+    # Bewusst als Job-if und nicht ueber types: Der uebersprungene Job bleibt als
+    # Check am PR sichtbar, ein fehlender Trigger wuerde einen Required Status
+    # Check dauerhaft blockieren.
+    if: >-
+      (github.event.action != 'synchronize' && github.event.action != 'edited') ||
+      github.event.changes.base ||
+      (!startsWith(github.head_ref, 'feature/') && !startsWith(github.head_ref, 'fix/') && github.event.pull_request.user.type != 'Bot')
     runs-on: ubuntu-latest
     steps:
+      # Draft releases are only visible to a token with write access to contents,
+      # which GITHUB_TOKEN of this job does not have (#668). Only the stable path
+      # needs it; a failure is reported by the validation as "nicht prüfbar".
+      - name: GitHub App Token generieren
+        id: app-token
+        if: startsWith(github.head_ref, 'release/v') && (github.base_ref == 'master' || github.base_ref == 'main')
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASEFLOW_APP_ID }}
+          private-key: ${{ secrets.RELEASEFLOW_APP_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Branch-Prefix validieren
         id: validate
         shell: bash
         env:
           HEAD_REF: ${{ github.head_ref }}
           BASE_REF: ${{ github.base_ref }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           echo "Head: $HEAD_REF → Base: $BASE_REF"
 
@@ -60,16 +83,51 @@ jobs:
             exit 0
           fi
 
-          # Promotion-PRs: dev/v* → release/v* (Freeze)
+          # Blocks the PR and hands the reason to the summary step
+          block() {
+            echo "::error::❌ $1"
+            echo "reason=$1" >> "$GITHUB_OUTPUT"
+            echo "allowed=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          }
+
+          # Promotion-PRs: dev/v* → release/v* (Freeze), same version only (#668):
+          # merging another train's dev branch would freeze the wrong content
           if [[ "$HEAD_REF" =~ ^dev/v ]] && [[ "$BASE_REF" =~ ^release/v ]]; then
+            HEAD_VERSION="${HEAD_REF#dev/}"
+            BASE_VERSION="${BASE_REF#release/}"
+            if [ "$HEAD_VERSION" != "$BASE_VERSION" ]; then
+              block "Versionen passen nicht zusammen: Head ist $HEAD_VERSION, Ziel ist $BASE_VERSION. Richtiger Ziel-Branch: release/$HEAD_VERSION"
+            fi
             echo "✅ Promotion-PR erkannt (dev → release). Erlaubt."
             echo "allowed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          # Stable-PRs: release/v* → master/main
+          # release/vX.Y.Z → dev/vX.Y.Z, same version only (#705). Since #717 the
+          # unfreeze uses backflow/*; this stays for PRs of the earlier form.
+          if [[ "$HEAD_REF" =~ ^release/v([0-9]+\.[0-9]+\.[0-9]+)$ ]] && [ "$BASE_REF" = "dev/v${BASH_REMATCH[1]}" ]; then
+            echo "✅ Unfreeze-Backflow erkannt (release → dev, gleiche Version). Erlaubt."
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Stable-PRs: release/v* → master/main, only with the matching draft
+          # intent (#668). Matched like Get-DraftIntent: by tag name or by title.
           if [[ "$HEAD_REF" =~ ^release/v ]] && [[ "$BASE_REF" =~ ^(master|main)$ ]]; then
-            echo "✅ Stable-PR erkannt (release → master). Erlaubt."
+            VERSION="${HEAD_REF#release/}"
+            # gh writes the error body to stdout, so only its exit code counts
+            # Without a token the configuration is at fault, a rerun does not help
+            if [ -z "$GH_TOKEN" ]; then
+              block "Draft-Intent für $VERSION nicht prüfbar: kein App-Token. vars.RELEASEFLOW_APP_ID oder secrets.RELEASEFLOW_APP_PRIVATE_KEY fehlt oder ist ungültig (siehe Schritt 'GitHub App Token generieren')."
+            fi
+            if ! RELEASES=$(gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[] | [.draft, .tag_name, .name] | @tsv'); then
+              block "Draft-Intent für $VERSION nicht prüfbar (GitHub-API nicht verfügbar). Bitte den Lauf wiederholen."
+            fi
+            if ! awk -F'\t' -v version="$VERSION" '$1 == "true" && ($2 == version || $3 == "Intent: " version) { found = 1 } END { exit !found }' <<< "$RELEASES"; then
+              block "Kein Draft-Intent für $VERSION gefunden. Ein Stable-PR braucht den Draft-Release seines Trains (plan-release)."
+            fi
+            echo "✅ Stable-PR erkannt (release → master), Draft-Intent $VERSION vorhanden. Erlaubt."
             echo "allowed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -129,6 +187,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           OUTCOME: ${{ steps.validate.outcome }}
+          REASON: ${{ steps.validate.outputs.reason }}
         run: |
           if [ "$OUTCOME" = "success" ]; then
             TITLE="## ✅ Branch-Prefix Guard"
@@ -138,6 +197,11 @@ jobs:
             TITLE="## ❌ Branch-Prefix Guard — Fehlgeschlagen"
             RESULT="❌ Verboten"
             DETAIL="Branch-Prefix ist **nicht erlaubt**."
+            # Version and intent checks report their own reason
+            if [ -n "$REASON" ]; then
+              RESULT="❌ Blockiert"
+              DETAIL="$REASON"
+            fi
           fi
 
           cat >> "$GITHUB_STEP_SUMMARY" << EOF

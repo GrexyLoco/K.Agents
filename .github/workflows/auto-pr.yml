@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Auto-PR Pipeline
-# version: v1.19.0
-# commit: 50e63f1
-# updated: 2026-12-28
-# content-hash: BE2248B8
+# version: v1.22.0
+# commit: 6545536
+# updated: 2026-12-30
+# content-hash: DAFEF541
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
@@ -33,6 +33,7 @@ name: "RF: 🔧 Auto-PR"
 # landet bei ausgelasteter Kapazität genauso in der Warteschlange (4 der
 # 6 gemessenen Ausfälle WAREN Dispatches). Abhilfe: warten, bis die
 # parallele Last abgeflossen ist, dann erneut dispatchen.
+# Den Ausfall meldet der Push Sentinel (#679), siehe TROUBLESHOOTING.md.
 #
 # Voraussetzungen:
 #   vars.RELEASEFLOW_APP_ID            — GitHub App ID

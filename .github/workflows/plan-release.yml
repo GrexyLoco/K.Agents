@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Plan Release (PO Dispatch)
-# version: v1.19.0
-# commit: 50e63f1
-# updated: 2026-12-28
-# content-hash: 45A048E2
+# version: v1.22.0
+# commit: 6545536
+# updated: 2026-12-30
+# content-hash: A84A6EE8
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
@@ -25,6 +25,14 @@ on:
         required: false
         default: 'latest-stable'
         type: string
+      stable_gate_policy:
+        description: 'Stable-Gate: ci_only oder require_approval (CI + Freigabe des Stable-PR)'
+        required: false
+        type: choice
+        default: 'ci_only'
+        options:
+          - ci_only
+          - require_approval
 
 jobs:
   plan-release:
@@ -70,6 +78,7 @@ jobs:
           action: plan-release
           target-version: ${{ inputs.target_version }}
           base: ${{ inputs.base }}
+          stable_gate_policy: ${{ inputs.stable_gate_policy }}
 
       - name: Summary
         if: always()
