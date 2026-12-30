@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Alpha Release Pipeline
-# version: v1.19.0
-# commit: 50e63f1
-# updated: 2026-12-28
-# content-hash: A4434668
+# version: v1.22.0
+# commit: 6545536
+# updated: 2026-12-30
+# content-hash: A1897E2F
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
@@ -99,11 +99,17 @@ jobs:
       # The label marks issues as "integrated but not yet released" — they stay
       # open and are bulk-closed when the Stable-PR is merged into master.
       - name: Label integrated issues with phase:in-alpha
+        # Backstop: labeling must never stop the release (#673)
+        continue-on-error: true
+        # continue-on-error does not end a hanging call; this does
+        timeout-minutes: 5
         # Skip bei workflow_dispatch: kein PR-Body zum Parsen (#178)
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          REPO: ${{ github.repository }}
         shell: bash
         run: |
           # Keyword list: closes/closed/close, fixes/fixed/fix, resolves/resolved/resolve, refs/ref
@@ -123,10 +129,33 @@ jobs:
             echo "No closing keywords found — no issues to label."
             exit 0
           fi
-          REPO="${{ github.repository }}"
+          # The versioned label names the train (#673). The old form is deprecated
+          # but still set: readers and consumer automation rely on it.
+          VERSION="${BASE_REF#dev/}"
+          LABELS='phase:in-alpha'
+          if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            LABELS="$LABELS phase:$VERSION/in-alpha"
+          else
+            echo "::warning::Aus dem Ziel-Branch ließ sich keine Version lesen, es wird nur 'phase:in-alpha' gesetzt."
+          fi
+
+          # A failing label call must never stop the release
+          for LABEL in $LABELS; do
+            if ! OUTPUT=$(gh label create "$LABEL" --repo "$REPO" --color '0e8a16' --description 'Issue ist in Alpha integriert' 2>&1); then
+              case "$OUTPUT" in
+                *'already exists'*) ;;
+                *) echo "::warning::Label '$LABEL' konnte nicht angelegt werden: $OUTPUT" ;;
+              esac
+            fi
+          done
+
           for ISSUE in $ISSUE_NUMBERS; do
-            gh issue edit "$ISSUE" --repo "$REPO" --add-label 'phase:in-alpha' 2>&1 || \
-              echo "::warning::Could not label issue #$ISSUE (continuing)"
+            for LABEL in $LABELS; do
+              echo "::notice::Setze Label '$LABEL' an Issue #$ISSUE"
+              if ! gh issue edit "$ISSUE" --repo "$REPO" --add-label "$LABEL" 2>&1; then
+                echo "::warning::Label '$LABEL' ließ sich an Issue #$ISSUE nicht setzen (fehlende Berechtigung, fehlendes Label oder unbekanntes Issue). Das Release läuft weiter."
+              fi
+            done
           done
 
       - name: ReleaseFlow ausführen (Alpha)
