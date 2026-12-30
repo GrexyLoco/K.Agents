@@ -1,9 +1,9 @@
 # ═══════════════════════════════════════════════════════════════
 # K.Actions.ReleaseFlow — Push Sentinel (Audit)
-# version: v1.19.0
-# commit: 50e63f1
-# updated: 2026-12-28
-# content-hash: A967A1E3
+# version: v1.22.0
+# commit: 6545536
+# updated: 2026-12-30
+# content-hash: 516C2A6F
 #
 # ⚠️  DIESE DATEI WIRD AUTOMATISCH VERWALTET.
 # Änderungen werden beim nächsten ReleaseFlow-Update überschrieben.
@@ -38,8 +38,10 @@ on:
 permissions:
   contents: read
   issues: write
-  # Loop-breaker (#621) only — used for workflow attribution in the alarm
-  # path. If unavailable the attribution degrades, the alarm still fires.
+  # actions: read is needed by the runner starvation check (#679) and by the
+  # loop-breaker (#621) for workflow attribution in the alarm path. Without it
+  # the check reports "not verifiable" and the attribution degrades; the alarm
+  # still fires.
   actions: read
 
 jobs:
@@ -206,14 +208,19 @@ jobs:
           #
           # Cost: 0 additional API calls. The history is already checked out.
 
-          # Calibrated on 214 commits of real history, measured at every
-          # commit position:
+          # Calibrated on 214 commits of real history and re-measured with
+          # two release trains active side by side (#678), at every commit
+          # position of 17 refs in two repositories:
           #   signature chain: observed legit max 1 (never 2), plausible
           #     max 2 (bump push race) -> threshold 4 = plausible max + 2
           #   broad chain: observed legit max 7 (one pre-ruleset direct-push
           #     series) -> threshold 9 = observed max + 2
           # The broad chain is the backstop for ping-pong loops whose
-          # signatures alternate.
+          # signatures alternate. Chains are counted per branch (the pushed
+          # branch, first-parent), so a second train adds its own chain and
+          # does not lengthen this one.
+          # A false positive suppresses the break-glass release dispatch
+          # below, so measure again before lowering a threshold.
           $LoopWindowMinutes  = 60
           $SignatureThreshold = 4
           $BroadThreshold     = 9
@@ -514,3 +521,76 @@ jobs:
               gh workflow run $workflow --ref $branch
               Write-Host "::notice::Dispatched $workflow on $branch"
           }
+
+      # Runner starvation (#679): an Auto-PR run that never got a runner ends
+      # without any visible error. One query per push; details only if a run of
+      # the last 24 hours failed or was cancelled. A starved run concludes as
+      # "failure" (only its job says "cancelled"), so no status filter here.
+      # Runs last and never fails the job, so audit and dispatch are unaffected.
+      - name: Auto-PR-Läufe auf Runner-Knappheit prüfen (#679)
+        id: autopr
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          SINCE=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          # First line: total number of runs, then one line per run
+          if ! RESULT=$(gh api "repos/$REPO/actions/workflows/auto-pr.yml/runs?created=%3E%3D$SINCE&per_page=100" --jq '.total_count, (.workflow_runs[] | [.id, .conclusion, .head_branch, .created_at] | @tsv)'); then
+            echo "::warning::Auto-PR-Läufe nicht prüfbar (GitHub-API). Runner-Knappheit ist damit weder belegt noch ausgeschlossen."
+            exit 0
+          fi
+          TOTAL=$(head -n 1 <<< "$RESULT")
+          if [ "$TOTAL" -gt 100 ]; then
+            echo "::notice::$TOTAL Auto-PR-Läufe in 24 Stunden, geprüft werden nur die neuesten 100."
+          fi
+          # Candidates: failed or cancelled runs, unless the same branch had a
+          # successful run later
+          IDS=$(tail -n +2 <<< "$RESULT" | tr -d '\r' | awk -F'\t' '
+            BEGIN { n = 0 }
+            $2 == "success" { if ($4 > ok[$3]) ok[$3] = $4 }
+            $2 == "failure" || $2 == "cancelled" { id[n] = $1; branch[n] = $3; at[n] = $4; n++ }
+            END { for (i = 0; i < n; i++) if (ok[branch[i]] <= at[i]) print id[i] }
+          ')
+          echo "run-ids=$(paste -sd ' ' - <<< "$IDS")" >> "$GITHUB_OUTPUT"
+
+      # The details come from the ReleaseFlow checkout (#390), only for candidates
+      - name: Generate GitHub App token
+        id: starved-token
+        if: ${{ !cancelled() && steps.autopr.outputs.run-ids != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASEFLOW_APP_ID }}
+          private-key: ${{ secrets.RELEASEFLOW_APP_PRIVATE_KEY }}
+          owner: GrexyLoco
+          repositories: >
+            ${{ github.event.repository.name }},K.Actions.ReleaseFlow
+
+      - name: Checkout ReleaseFlow Action
+        if: ${{ !cancelled() && steps.autopr.outputs.run-ids != '' }}
+        continue-on-error: true
+        uses: actions/checkout@v6
+        with:
+          repository: GrexyLoco/K.Actions.ReleaseFlow
+          ref: v1
+          token: ${{ steps.starved-token.outputs.token }}
+          path: .releaseflow
+
+      - name: Report runner starvation (#679)
+        if: ${{ !cancelled() && steps.autopr.outputs.run-ids != '' }}
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_IDS: ${{ steps.autopr.outputs.run-ids }}
+        run: |
+          $script = './.releaseflow/.github/scripts/Find-StarvedAutoPrRun.ps1'
+          if (-not (Test-Path $script)) {
+              Write-Host "::warning::Runner-Knappheit nicht prüfbar: '$script' fehlt im ReleaseFlow-Checkout."
+              exit 0
+          }
+          & $script -Repository $env:REPO -RunId ($env:RUN_IDS -split ' ') | Out-Null
