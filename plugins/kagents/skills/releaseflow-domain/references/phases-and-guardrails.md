@@ -27,6 +27,8 @@
   - `fix/*` in Alpha → `dev/vX.Y.Z`
   - `fix/*` in Beta → `release/vX.Y.Z`, falls dieser Branch existiert, sonst `dev/vX.Y.Z`
 
+Sind zwei Trains offen (ab v1.19.0), entscheidet der Milestone des Vorgangs, nicht der jüngste Draft.
+
 Ein vorhandener `release/vX.Y.Z`-Branch allein täuscht keine Beta-Phase vor: Maßgeblich ist der Freeze- oder Beta-Tag, den nur ein erfolgreicher Freeze-Dispatch setzt.
 
 ## 2. Guardrails (G1–G5)
@@ -65,7 +67,7 @@ Ein vorhandener `release/vX.Y.Z`-Branch allein täuscht keine Beta-Phase vor: Ma
 
 ## 5. Single-Freeze-Policy
 
-Nur ein Release-Train darf gleichzeitig eingefroren sein.
+Nur ein Release-Train darf gleichzeitig eingefroren sein. Neben dem eingefrorenen ist ein zweiter Train in Alpha erlaubt (ab v1.19.0).
 
 **Freeze-Lifecycle:**
 1. Freeze-Dispatch auf `dev/vX.Y.Z` → Tag `vX.Y.Z-freeze` gesetzt

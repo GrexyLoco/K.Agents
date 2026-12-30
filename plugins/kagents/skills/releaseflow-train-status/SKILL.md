@@ -12,6 +12,10 @@ Führe aus:
 & "${CLAUDE_PLUGIN_ROOT}/tools/releaseflow/Get-ReleaseTrain.ps1"
 ```
 
+Ohne Parameter gilt die höchste Version; laufen weitere Trains, nennt sie eine Warnung. `-Version X.Y.Z`
+fragt genau einen Train ab und weicht nie auf einen anderen aus, `-All` liefert alle aktiven. Maßgeblich
+ist der Milestone des Vorgangs.
+
 Ein Train ist aktiv, wenn offener Milestone `vX.Y.Z`, Draft-Release `vX.Y.Z` sowie die Branches
 `dev/vX.Y.Z` und `release/vX.Y.Z` vorhanden sind. Ein frisch geplanter Train ohne Alpha-Tag zählt
 als aktiv (Phase `Alpha`); ein Stable-Release ohne offenen Milestone nicht. Das Feld `TrainState`
@@ -39,4 +43,4 @@ Interpretiere den Output:
 
 **PushAllowed = YES?** → Gilt nur für `AllowedBranches`. In `Freeze` und `Beta` steht dort `fix/* only`: kein `feature/*` pushen, der Guardrail blockiert es.
 
-**PushAllowed = NO?** → Kein Train aktiv: Ursache aus `TrainReason` lesen, korrigieren, erneut prüfen.
+**PushAllowed = NO?** → Kein Train aktiv: Ursache aus `TrainReason` lesen, korrigieren, erneut prüfen. Mit `-Version` gilt `None` nur für diese Version: `TrainReason` lesen, deswegen keinen neuen Train starten.
